@@ -1,0 +1,98 @@
+title: Direct-Exec BOF — child process with no shell parent (Linux)
+id: 2b9f4c17-6d83-4a52-9e71-1c4a8f0b3d62
+status: experimental
+description: |
+  Detects the "quieter run" technique (`run --bof`, pkg/bof/execbof): instead of
+  executing a command through /bin/sh -c, the implant fork()+execvp()s the target
+  binary DIRECTLY. The intended OpSec effect is to remove the intermediate shell
+  from the process tree and drop the `sh -c "<cmdline>"` command-line artifact.
+
+  Crucially, this does NOT reduce process-creation telemetry — it RESHAPES it, and
+  the new shape is itself detectable (and arguably more anomalous):
+
+    normal admin exec :  sshd/bash ── whoami            (shell/service parent)
+    shell run         :  <implant> ── /bin/sh ── whoami (a shell child of a non-shell)
+    run --bof         :  <implant> ── whoami            (a NON-SHELL binary directly
+                                                         parenting a utility/interpreter)
+
+  The durable signal is the PARENT: a long-running, non-shell, non-service process
+  (the implant) that directly spawns short-lived utilities (whoami, id, cat, uname,
+  ip, ps, curl, nc, …) WITHOUT a shell in between. Absence of a /bin/sh ancestor for
+  such utilities, under a persistent unexpected parent, is the anomaly.
+
+  This same shell-less tree is produced by BOTH delivery paths and detects identically:
+    * in-memory BOF (pkg/bof/execbof, linux+cgo) — fork()+execvp() inside the implant;
+    * native direct-exec fallback (pkg/command/directexec.go) — Go's exec on builds
+      without the BOF loader (CGO_ENABLED=0) or platforms with no object.
+  The delivery differs; the parent→utility edge this rule keys on does not.
+
+  PREREQUISITES (honest):
+    * Linux execve auditing: auditd `execve` rules, or Sysmon-for-Linux Event 1
+      (ProcessCreate) with ParentImage/parent-PID captured. Field names below
+      follow Sysmon-for-Linux; map to auditd (a2/exe/ppid) as needed.
+    * This rule is inherently baseline-sensitive: tune ParentImage to your known
+      implant/loader artifacts, or invert — alert on the listed utilities whose
+      parent is NEITHER a shell NOR a known service manager.
+references:
+  - pkg/bof/execbof/execbof.go
+  - bof-src/execbof/execbof.c
+  - pkg/command/runbof.go
+  - pkg/command/directexec.go   # pure-Go native direct-exec fallback (same tree)
+  - https://attack.mitre.org/techniques/T1059/    # Command and Scripting Interpreter
+  - https://attack.mitre.org/techniques/T1620/    # Reflective/in-memory code loading
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  # Short-lived recon/exec utilities commonly run post-exploitation.
+  utility_child:
+    Image|endswith:
+      - '/whoami'
+      - '/id'
+      - '/hostname'
+      - '/uname'
+      - '/ip'
+      - '/ss'
+      - '/netstat'
+      - '/ps'
+      - '/cat'
+      - '/curl'
+      - '/wget'
+      - '/nc'
+      - '/ncat'
+  # The tell: the parent is NOT a shell and NOT a login/cron/service manager —
+  # i.e. some other binary is directly parenting the utility (the implant).
+  shell_or_service_parent:
+    ParentImage|endswith:
+      - '/bash'
+      - '/sh'
+      - '/dash'
+      - '/zsh'
+      - '/ash'
+      - '/systemd'
+      - '/cron'
+      - '/crond'
+      - '/sshd'
+      - '/login'
+      - '/su'
+      - '/sudo'
+  condition: utility_child and not shell_or_service_parent
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - User
+falsepositives:
+  - Legitimate agents/orchestrators that spawn utilities without a shell (Ansible,
+    monitoring agents, CI runners, container runtimes). Baseline those parent
+    images; the residual — an unexpected persistent process directly spawning
+    recon utilities — is the signal.
+level: medium
+tags:
+  - attack.execution
+  - attack.t1059
+  - attack.defense_evasion
+  - attack.t1620

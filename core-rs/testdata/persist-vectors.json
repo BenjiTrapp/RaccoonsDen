@@ -1,0 +1,662 @@
+{
+  "note": "Conformance vectors for `persist`'s VERB SURFACE and its read-only `probe` verb (pkg/command/persist.go, persist_probe*.go). `persist` is ten verbs over the whole of pkg/command/persist*.go, and a count here would rot: it said 6,417 and is 9,793 today, falsified partly by the branch that shipped it. The dated measurement belongs in the ledger. lines and is ported in pieces; these are the two everything else hangs on. NORMATIVE: an implementation is correct when it splits every `split_subcommand` line the same way, treats exactly the `known_verbs` as known, renders every `probe_renders` case byte for byte, returns every `recommend` answer, and carries the same `probe_catalogue` — names, risk levels and detection hints — for each platform. AN UNKNOWN VERB IS NOT AN ERROR: it returns the usage line with no error, and so does no verb at all. The console renders a usage line and a failure differently, so a port that refused would change what an operator sees for a typo. THE VERBS ARE CASE-SENSITIVE, unlike every flag on this surface. `--wire` IS A FLAG AND NOT A VERB: the usage line does not grow, and anything that is not exactly `--wire` keeps the human output — which is the honest degradation path for a rascal older than the flag. `persist scan` IS NOT THE TOP-LEVEL `scan` COMMAND. A port that routed on the word alone would run a port sweep when asked about persistence locators. THE PROBE CATALOGUE IS A CONTRACT: the technique names are what an operator chooses by, and the risk levels and detection hints are what a detection engineer builds from. It is EXTRACTED FROM THE SOURCE by parsing all four platform files, not transcribed, because only one of them is ever compiled and a hand-copied table is the second list that drifts. The FEASIBILITY of each technique is host state and is not pinned here. `recommend` PREFERS A LOW-RISK FEASIBLE TECHNIQUE and names it with its detection hint in parentheses; failing that it returns the first feasible NAME ALONE. Two shapes from one function. With nothing feasible it returns the empty string and RenderProbes emits NO recommendation line, so a blank line cannot be read as a technique. RenderProbes COLUMN-ALIGNS the names to the longest one and marks feasibility with U+2713 and U+2717. WHAT THIS FILE DOES NOT DEFINE: every other verb's behaviour — install, remove, status, apply, revert, verify, probe-locator, scan and facts each get their own file; whether a technique is feasible on a given host; and the --wire encoding (pkg/persistwire). Regenerate with: go test ./pkg/command/ -run TestPersistVectorsFileIsCurrent -update-persist",
+  "constants": {
+    "feasible_mark": "✓",
+    "infeasible_mark": "✗",
+    "known_verbs": [
+      "apply",
+      "facts",
+      "install",
+      "probe",
+      "probe-locator",
+      "remove",
+      "revert",
+      "scan",
+      "status",
+      "verify"
+    ],
+    "no_verb_is_usage": true,
+    "proxy_unprobeable_reason": "needs a dllhunt/dylibscan finding; feasibility is per-position and is answered by probe-locator",
+    "recommend_prefers": "the first feasible technique whose risk is low, named with its detection hint; otherwise the first feasible technique's name alone",
+    "risk_levels": [
+      "low",
+      "medium",
+      "high"
+    ],
+    "unknown_verb_is_usage": true,
+    "usage": "usage: persist install|remove|status|probe|apply|revert|verify|probe-locator|scan|facts",
+    "verbs_case_sensitive": true,
+    "vscode_ext_unprobeable_reason": "needs publisher/name/version to derive a locator; feasibility is answered by probe-locator",
+    "wire_flag": "--wire"
+  },
+  "verbs": [
+    {
+      "args": "",
+      "verb": "",
+      "rest": "",
+      "known": false,
+      "why": "NO VERB RETURNS THE USAGE with a nil error — not a failure. The console renders the two differently"
+    },
+    {
+      "args": "nonsense",
+      "verb": "nonsense",
+      "rest": "",
+      "known": false,
+      "why": "AND SO DOES AN UNKNOWN VERB. A port that refused would turn a typo into an error the operator reads as a broken command"
+    },
+    {
+      "args": "INSTALL",
+      "verb": "INSTALL",
+      "rest": "",
+      "known": false,
+      "why": "THE VERBS ARE CASE-SENSITIVE: `INSTALL` is unknown and gets the usage line. Recorded because every other flag on this command surface is folded"
+    },
+    {
+      "args": "install",
+      "verb": "install",
+      "rest": "",
+      "known": true,
+      "why": "…"
+    },
+    {
+      "args": "remove",
+      "verb": "remove",
+      "rest": "",
+      "known": true,
+      "why": "…"
+    },
+    {
+      "args": "status",
+      "verb": "status",
+      "rest": "",
+      "known": true,
+      "why": "…"
+    },
+    {
+      "args": "probe",
+      "verb": "probe",
+      "rest": "",
+      "known": true,
+      "why": "the human form"
+    },
+    {
+      "args": "probe --wire",
+      "verb": "probe",
+      "rest": "--wire",
+      "known": true,
+      "why": "--wire is a FLAG, not a verb: the usage line does not grow, and anything that is not exactly `--wire` — including a typo — keeps the human output. That is the honest degradation path for a rascal older than the flag"
+    },
+    {
+      "args": "probe --wirre",
+      "verb": "probe",
+      "rest": "--wirre",
+      "known": true,
+      "why": "the typo, which must NOT be read as --wire"
+    },
+    {
+      "args": "apply",
+      "verb": "apply",
+      "rest": "",
+      "known": true,
+      "why": "…"
+    },
+    {
+      "args": "revert",
+      "verb": "revert",
+      "rest": "",
+      "known": true,
+      "why": "…"
+    },
+    {
+      "args": "verify",
+      "verb": "verify",
+      "rest": "",
+      "known": true,
+      "why": "…"
+    },
+    {
+      "args": "probe-locator",
+      "verb": "probe-locator",
+      "rest": "",
+      "known": true,
+      "why": "a verb WITH A DASH, which a port splitting on dashes would break"
+    },
+    {
+      "args": "scan",
+      "verb": "scan",
+      "rest": "",
+      "known": true,
+      "why": "`persist scan` is a different thing from the top-level `scan` command, and a port that routed on the word alone would run a port sweep"
+    },
+    {
+      "args": "facts",
+      "verb": "facts",
+      "rest": "",
+      "known": true,
+      "why": "…"
+    }
+  ],
+  "split_subcommand": [
+    {
+      "args": "install",
+      "sub": "install",
+      "rest": "",
+      "why": "a verb alone"
+    },
+    {
+      "args": "apply --locator=x",
+      "sub": "apply",
+      "rest": "--locator=x",
+      "why": "the verb is everything up to the first space, and the rest is trimmed"
+    },
+    {
+      "args": "  status  ",
+      "sub": "status",
+      "rest": "",
+      "why": "the whole string is trimmed first, so padding does not become a verb"
+    },
+    {
+      "args": "probe\t--wire",
+      "sub": "probe",
+      "rest": "--wire",
+      "why": "a TAB separates too, which matters because the console may send one"
+    },
+    {
+      "args": "probe\n--wire",
+      "sub": "probe",
+      "rest": "--wire",
+      "why": "and a newline"
+    },
+    {
+      "args": "",
+      "sub": "",
+      "rest": "",
+      "why": "nothing at all gives an empty verb, which is the usage path"
+    },
+    {
+      "args": "   ",
+      "sub": "",
+      "rest": "",
+      "why": "and so does whitespace alone"
+    }
+  ],
+  "probe_catalogue": {
+    "darwin": [
+      {
+        "name": "launchd-user-agent",
+        "risk_level": "low",
+        "detection": "new user LaunchAgent plist; T1543.001"
+      },
+      {
+        "name": "launchd-global-agent",
+        "risk_level": "medium",
+        "detection": "new /Library/LaunchAgents plist; T1543.001"
+      },
+      {
+        "name": "launchd-daemon",
+        "risk_level": "high",
+        "detection": "new LaunchDaemon plist; T1543.004"
+      },
+      {
+        "name": "login-items",
+        "risk_level": "medium",
+        "detection": "SMLoginItem / login-item change; T1547.015"
+      },
+      {
+        "name": "zshrc",
+        "risk_level": "medium",
+        "detection": "shell rc integrity monitoring; T1546.004"
+      },
+      {
+        "name": "crontab-user",
+        "risk_level": "medium",
+        "detection": "cron job creation; T1053.003"
+      },
+      {
+        "name": "dylib-proxy-weak",
+        "risk_level": "medium",
+        "detection": "proxy dylib written at a hijack position; T1574.004"
+      },
+      {
+        "name": "dylib-proxy-replace",
+        "risk_level": "high",
+        "detection": "genuine dylib renamed aside, proxy dylib written in its place; T1574.004"
+      },
+      {
+        "name": "vscode-extension-darwin",
+        "risk_level": "medium",
+        "detection": "package.json + extension dir dropped under a known VS Code extensions root, plus an extensions.json entry; T1176.002"
+      }
+    ],
+    "linux": [
+      {
+        "name": "crontab-user",
+        "risk_level": "medium",
+        "detection": "auditd watch on /var/spool/cron; T1053.003"
+      },
+      {
+        "name": "bashrc",
+        "risk_level": "medium",
+        "detection": "shell rc integrity monitoring; T1546.004"
+      },
+      {
+        "name": "zshrc",
+        "risk_level": "medium",
+        "detection": "shell rc integrity monitoring; T1546.004"
+      },
+      {
+        "name": "systemd-user",
+        "risk_level": "low",
+        "detection": "new user .service unit; systemctl --user; T1543.002"
+      },
+      {
+        "name": "systemd-system",
+        "risk_level": "medium",
+        "detection": "new /etc/systemd/system unit; T1543.002"
+      },
+      {
+        "name": "xdg-autostart",
+        "risk_level": "medium",
+        "detection": "new .desktop in autostart; T1547.013"
+      },
+      {
+        "name": "rc-local",
+        "risk_level": "high",
+        "detection": "rc.local modification; T1037"
+      },
+      {
+        "name": "ssh-authorized",
+        "risk_level": "medium",
+        "detection": "authorized_keys change; T1098.004"
+      },
+      {
+        "name": "vscode-extension-linux",
+        "risk_level": "medium",
+        "detection": "package.json + extension dir dropped under a known VS Code extensions root, plus an extensions.json entry; T1176.002"
+      }
+    ],
+    "other": [
+      {
+        "name": "unsupported",
+        "risk_level": "low",
+        "detection": "n/a"
+      }
+    ],
+    "windows": [
+      {
+        "name": "registry-run-hkcu",
+        "risk_level": "medium",
+        "detection": "autoruns HKCU Run value; T1547.001"
+      },
+      {
+        "name": "registry-run-hklm",
+        "risk_level": "medium",
+        "detection": "autoruns HKLM Run value; T1547.001"
+      },
+      {
+        "name": "schtasks-onlogon",
+        "risk_level": "medium",
+        "detection": "new scheduled task; T1053.005"
+      },
+      {
+        "name": "service",
+        "risk_level": "high",
+        "detection": "new service install; T1543.003"
+      },
+      {
+        "name": "wmi-subscription",
+        "risk_level": "high",
+        "detection": "__EventFilter/CommandLineEventConsumer; T1546.003"
+      },
+      {
+        "name": "bits-job",
+        "risk_level": "medium",
+        "detection": "long-lived BITS job; T1197"
+      },
+      {
+        "name": "startup-folder",
+        "risk_level": "low",
+        "detection": "new .lnk in Startup; T1547.001"
+      },
+      {
+        "name": "dll-proxy-phantom",
+        "risk_level": "medium",
+        "detection": "proxy DLL written at a hijack position; T1574.001"
+      },
+      {
+        "name": "dll-proxy-replace",
+        "risk_level": "high",
+        "detection": "genuine DLL renamed aside, proxy DLL written in its place; T1574.001"
+      },
+      {
+        "name": "vscode-extension-windows",
+        "risk_level": "medium",
+        "detection": "package.json + extension dir dropped under a known VS Code extensions root, plus an extensions.json entry; T1176.002"
+      }
+    ]
+  },
+  "probe_renders": [
+    {
+      "name": "aligned-and-recommended",
+      "goos": "linux",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": true,
+          "reason": "crontab binary present",
+          "risk_level": "medium",
+          "detection": "auditd watch; T1053.003"
+        },
+        {
+          "name": "systemd-user",
+          "feasible": true,
+          "reason": "unit dir creatable",
+          "risk_level": "low",
+          "detection": "systemctl --user list-units"
+        },
+        {
+          "name": "systemd-system",
+          "feasible": false,
+          "reason": "needs root",
+          "risk_level": "high",
+          "detection": "n/a"
+        }
+      ],
+      "text": "persist probe (linux)\n  ✓ crontab-user   — crontab binary present [risk: medium]\n  ✓ systemd-user   — unit dir creatable [risk: low]\n  ✗ systemd-system — needs root [risk: high]\n  Recommended: systemd-user (systemctl --user list-units)",
+      "why": "THE COLUMN ALIGNMENT is to the longest NAME, and the recommendation is the low-risk one WITH its detection hint in parentheses — even though a medium-risk technique came first"
+    },
+    {
+      "name": "no-low-risk-feasible",
+      "goos": "linux",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": true,
+          "reason": "crontab binary present",
+          "risk_level": "medium",
+          "detection": "auditd watch; T1053.003"
+        },
+        {
+          "name": "bashrc",
+          "feasible": true,
+          "reason": "~/.bashrc writable",
+          "risk_level": "medium",
+          "detection": "rc integrity; T1546.004"
+        }
+      ],
+      "text": "persist probe (linux)\n  ✓ crontab-user — crontab binary present [risk: medium]\n  ✓ bashrc       — ~/.bashrc writable [risk: medium]\n  Recommended: crontab-user",
+      "why": "with nothing low-risk, the FIRST feasible technique is recommended BY NAME ALONE — no hint, no parentheses. Two shapes from one function"
+    },
+    {
+      "name": "nothing-feasible",
+      "goos": "linux",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": false,
+          "reason": "crontab not found in PATH",
+          "risk_level": "medium",
+          "detection": "auditd watch"
+        }
+      ],
+      "text": "persist probe (linux)\n  ✗ crontab-user — crontab not found in PATH [risk: medium]",
+      "why": "no recommendation line AT ALL, rather than an empty one: the operator must not read a blank recommendation as a technique"
+    },
+    {
+      "name": "single-unsupported",
+      "goos": "linux",
+      "results": [
+        {
+          "name": "unsupported",
+          "feasible": false,
+          "reason": "no persistence probes implemented for plan9",
+          "risk_level": "low",
+          "detection": "n/a"
+        }
+      ],
+      "text": "persist probe (linux)\n  ✗ unsupported — no persistence probes implemented for plan9 [risk: low]",
+      "why": "the off-platform stub, which reports one infeasible technique rather than pretending any are available"
+    },
+    {
+      "name": "aligned-and-recommended",
+      "goos": "darwin",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": true,
+          "reason": "crontab binary present",
+          "risk_level": "medium",
+          "detection": "auditd watch; T1053.003"
+        },
+        {
+          "name": "systemd-user",
+          "feasible": true,
+          "reason": "unit dir creatable",
+          "risk_level": "low",
+          "detection": "systemctl --user list-units"
+        },
+        {
+          "name": "systemd-system",
+          "feasible": false,
+          "reason": "needs root",
+          "risk_level": "high",
+          "detection": "n/a"
+        }
+      ],
+      "text": "persist probe (darwin)\n  ✓ crontab-user   — crontab binary present [risk: medium]\n  ✓ systemd-user   — unit dir creatable [risk: low]\n  ✗ systemd-system — needs root [risk: high]\n  Recommended: systemd-user (systemctl --user list-units)",
+      "why": "THE COLUMN ALIGNMENT is to the longest NAME, and the recommendation is the low-risk one WITH its detection hint in parentheses — even though a medium-risk technique came first"
+    },
+    {
+      "name": "no-low-risk-feasible",
+      "goos": "darwin",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": true,
+          "reason": "crontab binary present",
+          "risk_level": "medium",
+          "detection": "auditd watch; T1053.003"
+        },
+        {
+          "name": "bashrc",
+          "feasible": true,
+          "reason": "~/.bashrc writable",
+          "risk_level": "medium",
+          "detection": "rc integrity; T1546.004"
+        }
+      ],
+      "text": "persist probe (darwin)\n  ✓ crontab-user — crontab binary present [risk: medium]\n  ✓ bashrc       — ~/.bashrc writable [risk: medium]\n  Recommended: crontab-user",
+      "why": "with nothing low-risk, the FIRST feasible technique is recommended BY NAME ALONE — no hint, no parentheses. Two shapes from one function"
+    },
+    {
+      "name": "nothing-feasible",
+      "goos": "darwin",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": false,
+          "reason": "crontab not found in PATH",
+          "risk_level": "medium",
+          "detection": "auditd watch"
+        }
+      ],
+      "text": "persist probe (darwin)\n  ✗ crontab-user — crontab not found in PATH [risk: medium]",
+      "why": "no recommendation line AT ALL, rather than an empty one: the operator must not read a blank recommendation as a technique"
+    },
+    {
+      "name": "single-unsupported",
+      "goos": "darwin",
+      "results": [
+        {
+          "name": "unsupported",
+          "feasible": false,
+          "reason": "no persistence probes implemented for plan9",
+          "risk_level": "low",
+          "detection": "n/a"
+        }
+      ],
+      "text": "persist probe (darwin)\n  ✗ unsupported — no persistence probes implemented for plan9 [risk: low]",
+      "why": "the off-platform stub, which reports one infeasible technique rather than pretending any are available"
+    },
+    {
+      "name": "aligned-and-recommended",
+      "goos": "windows",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": true,
+          "reason": "crontab binary present",
+          "risk_level": "medium",
+          "detection": "auditd watch; T1053.003"
+        },
+        {
+          "name": "systemd-user",
+          "feasible": true,
+          "reason": "unit dir creatable",
+          "risk_level": "low",
+          "detection": "systemctl --user list-units"
+        },
+        {
+          "name": "systemd-system",
+          "feasible": false,
+          "reason": "needs root",
+          "risk_level": "high",
+          "detection": "n/a"
+        }
+      ],
+      "text": "persist probe (windows)\n  ✓ crontab-user   — crontab binary present [risk: medium]\n  ✓ systemd-user   — unit dir creatable [risk: low]\n  ✗ systemd-system — needs root [risk: high]\n  Recommended: systemd-user (systemctl --user list-units)",
+      "why": "THE COLUMN ALIGNMENT is to the longest NAME, and the recommendation is the low-risk one WITH its detection hint in parentheses — even though a medium-risk technique came first"
+    },
+    {
+      "name": "no-low-risk-feasible",
+      "goos": "windows",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": true,
+          "reason": "crontab binary present",
+          "risk_level": "medium",
+          "detection": "auditd watch; T1053.003"
+        },
+        {
+          "name": "bashrc",
+          "feasible": true,
+          "reason": "~/.bashrc writable",
+          "risk_level": "medium",
+          "detection": "rc integrity; T1546.004"
+        }
+      ],
+      "text": "persist probe (windows)\n  ✓ crontab-user — crontab binary present [risk: medium]\n  ✓ bashrc       — ~/.bashrc writable [risk: medium]\n  Recommended: crontab-user",
+      "why": "with nothing low-risk, the FIRST feasible technique is recommended BY NAME ALONE — no hint, no parentheses. Two shapes from one function"
+    },
+    {
+      "name": "nothing-feasible",
+      "goos": "windows",
+      "results": [
+        {
+          "name": "crontab-user",
+          "feasible": false,
+          "reason": "crontab not found in PATH",
+          "risk_level": "medium",
+          "detection": "auditd watch"
+        }
+      ],
+      "text": "persist probe (windows)\n  ✗ crontab-user — crontab not found in PATH [risk: medium]",
+      "why": "no recommendation line AT ALL, rather than an empty one: the operator must not read a blank recommendation as a technique"
+    },
+    {
+      "name": "single-unsupported",
+      "goos": "windows",
+      "results": [
+        {
+          "name": "unsupported",
+          "feasible": false,
+          "reason": "no persistence probes implemented for plan9",
+          "risk_level": "low",
+          "detection": "n/a"
+        }
+      ],
+      "text": "persist probe (windows)\n  ✗ unsupported — no persistence probes implemented for plan9 [risk: low]",
+      "why": "the off-platform stub, which reports one infeasible technique rather than pretending any are available"
+    }
+  ],
+  "recommend": [
+    {
+      "name": "low-risk-wins-over-order",
+      "results": [
+        {
+          "name": "a",
+          "feasible": true,
+          "reason": "",
+          "risk_level": "medium",
+          "detection": "hint-a"
+        },
+        {
+          "name": "b",
+          "feasible": true,
+          "reason": "",
+          "risk_level": "low",
+          "detection": "hint-b"
+        }
+      ],
+      "want": "b (hint-b)",
+      "why": "the low-risk one, with its hint, even though it is second"
+    },
+    {
+      "name": "first-low-risk-wins",
+      "results": [
+        {
+          "name": "a",
+          "feasible": true,
+          "reason": "",
+          "risk_level": "low",
+          "detection": "hint-a"
+        },
+        {
+          "name": "b",
+          "feasible": true,
+          "reason": "",
+          "risk_level": "low",
+          "detection": "hint-b"
+        }
+      ],
+      "want": "a (hint-a)",
+      "why": "and with two low-risk ones, the FIRST"
+    },
+    {
+      "name": "infeasible-low-risk-is-skipped",
+      "results": [
+        {
+          "name": "a",
+          "feasible": false,
+          "reason": "",
+          "risk_level": "low",
+          "detection": "hint-a"
+        },
+        {
+          "name": "b",
+          "feasible": true,
+          "reason": "",
+          "risk_level": "high",
+          "detection": "hint-b"
+        }
+      ],
+      "want": "b",
+      "why": "a technique that cannot be used is not recommended however quiet it is — and the fallback names it WITHOUT a hint"
+    },
+    {
+      "name": "none-feasible",
+      "results": [
+        {
+          "name": "a",
+          "feasible": false,
+          "reason": "",
+          "risk_level": "low",
+          "detection": "hint-a"
+        }
+      ],
+      "want": "",
+      "why": "the empty string, which RenderProbes turns into no line at all"
+    }
+  ]
+}

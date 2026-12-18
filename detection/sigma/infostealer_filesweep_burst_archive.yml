@@ -1,0 +1,81 @@
+title: Sensitive-Document Sweep + In-Memory Burst Archive (Infostealer Collection/Staging)
+id: 2a8f6d15-9b47-4c3e-a1d2-6e0b8f42c973
+status: experimental
+description: |
+  Detects the file-sweep + burst-exfil stage of the Raccoon's Den
+  infostealer-TTP emulation (`harvest files` / `harvest stealer bundle`,
+  pkg/harvest/filesweep.go). The emulation walks the user's Desktop, Documents
+  and Downloads for high-value documents (seed phrases, KeePass .kdbx,
+  key material, VPN profiles), then — with `bundle` — folds every located
+  artifact into ONE in-memory ZIP shipped in a single outbound burst (grab-and-go,
+  T1074.001 local staging + T1560.001 archive-via-library).
+
+  THE SIGNAL (file_event):
+    A single process reading many high-value files by extension/name in a short
+    window across the user profile:
+      * extensions: .kdbx .key .pem .ppk .ovpn .rdp .env .wallet
+      * name hints: seed / mnemonic / recovery / password(s) / secret(s) /
+        credential / id_rsa / keystore
+
+  HONEST SCOPE — what this does NOT catch:
+    * The archive is built IN-MEMORY (Go archive/zip) and exfiltrated over the
+      existing C2 channel — there is NO 7z/zip/rar/tar CHILD-PROCESS spawn and
+      NO archive file written to disk, so the usual "archiver process" and
+      "new .zip/.rar in %TEMP%" signals do NOT fire. Detection must lean on the
+      READ FAN-OUT, not on an archive artifact.
+    * A single-file read is benign; the tell is the BURST — one process touching
+      N sensitive files across Desktop/Documents/Downloads within seconds. That
+      count/rate correlation is BEHAVIORAL and not expressible in stateless
+      Sigma: aggregate by (Image, User) over a short window in your SIEM/EDR and
+      alert on a high distinct-file count.
+  PREREQUISITES:
+    Sysmon file-open telemetry (EID 11/24) or EDR file-read events over the user
+    profile; a rule engine that can count events per process over time for the
+    behavioral tell.
+references:
+  - pkg/harvest/filesweep.go
+  - https://attack.mitre.org/techniques/T1005/          # Data from Local System
+  - https://attack.mitre.org/techniques/T1074/001/      # Data Staged: Local Data Staging
+  - https://attack.mitre.org/techniques/T1560/001/      # Archive Collected Data: via Library
+author: raccoons-den (paired detection)
+date: 2026/09/22
+logsource:
+  product: windows
+  category: file_event
+detection:
+  in_user_profile:
+    TargetFilename|contains:
+      - '\Desktop\'
+      - '\Documents\'
+      - '\Downloads\'
+  sensitive_ext:
+    TargetFilename|endswith:
+      - '.kdbx'
+      - '.ppk'
+      - '.ovpn'
+      - '.pem'
+      - '.key'
+      - '.wallet'
+  sensitive_name:
+    TargetFilename|contains:
+      - 'seed'
+      - 'mnemonic'
+      - 'recovery'
+      - 'password'
+      - 'keystore'
+      - 'id_rsa'
+  condition: in_user_profile and (sensitive_ext or sensitive_name)
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - A user legitimately opening their own KeePass vault / VPN profile. A single
+    hit is expected; the alarm is many distinct sensitive files read by ONE
+    process in a short window (correlate in the SIEM).
+level: medium
+tags:
+  - attack.collection
+  - attack.t1005
+  - attack.t1074.001
+  - attack.t1560.001

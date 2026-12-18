@@ -1,0 +1,149 @@
+title: Office Add-in / CPL Shellcode Loader — XLL/CPL/DLL Execution + Injection Primitive (Windows)
+id: 3f2a9c17-6b48-4e1d-9a3c-8d5f0e71b2c4
+status: experimental
+description: |
+  Detects execution of a small shellcode loader delivered as an Office add-in,
+  Control-Panel applet, or regsvr32-triggered DLL — the artifacts the Evasion
+  Builder's "shellcode" delivery mode emits (in-tree loader/sc generator → a native
+  x64 PE that wraps operator-supplied shellcode and injects it). The loader is NOT
+  part of the rascal; this rule is the defender's view of the delivery artifacts and
+  the in-process injection each technique performs. It is framework-generic: any
+  loader with the same XLL/CPL export surface and injection behaviour will match.
+
+  Behavioural tells modelled here:
+    (1) DELIVERY — an Office/host process loads a foreign add-in/applet:
+        EXCEL.EXE loading a non-Microsoft .xll (T1137.006 Office add-in),
+        control.exe / rundll32.exe loading a non-system .cpl (T1218.011-adjacent),
+        or a document handler spawning a loader DLL from a user-writable path.
+    (2) INJECTION — the technique the loader runs after mapping the shellcode:
+        - local/remote MAPPING: NtCreateSection + NtMapViewOfSection into an
+          RX view (a section-mapped RX region is the mapping-injection tell).
+        - remote MAPPING/THREAD: a cross-process map + NtQueueApcThread /
+          SetThreadContext / resume against a non-child target (T1055.004/.003).
+        - EARLY-BIRD APC: a user-mode APC queued on a freshly-created (suspended)
+          process's primary thread before it resumes.
+  These are behavioural; the shellcode payload itself is operator-chosen and
+  polymorphic — the rule keys on loader/injection behaviour, not payload bytes.
+references:
+  - loader/sc/README.md
+  - controller/buildengine.go
+  - https://attack.mitre.org/techniques/T1137/006/
+  - https://attack.mitre.org/techniques/T1218/011/
+  - https://attack.mitre.org/techniques/T1055/
+author: raccoons-den (paired detection)
+date: 2026/09/30
+modified: 2026/10/02
+logsource:
+  product: windows
+  category: image_load        # Sysmon EventID 7 (delivery half)
+detection:
+  # (1a) Excel loading a foreign XLL add-in from a user-writable location.
+  xll_addin_load:
+    Image|endswith: '\EXCEL.EXE'
+    ImageLoaded|endswith: '.xll'
+  xll_addin_untrusted:
+    - Signed: 'false'
+    - ImageLoaded|contains:
+        - '\Users\'
+        - '\Temp\'
+        - '\AppData\'
+        - '\Downloads\'
+        - '\ProgramData\'
+  # (1b) control.exe / rundll32 loading a .cpl applet from a user-writable path.
+  cpl_host:
+    Image|endswith:
+      - '\control.exe'
+      - '\rundll32.exe'
+  cpl_module_untrusted:
+    ImageLoaded|endswith: '.cpl'
+    ImageLoaded|contains:
+      - '\Users\'
+      - '\Temp\'
+      - '\AppData\'
+      - '\Downloads\'
+      - '\ProgramData\'
+  condition: (xll_addin_load and xll_addin_untrusted) or (cpl_host and cpl_module_untrusted)
+fields:
+  - Image
+  - ImageLoaded
+  - Signed
+  - ProcessId
+falsepositives:
+  - Legitimately deployed, signed Excel add-ins (.xll) and vendor Control Panel
+    applets (.cpl) installed under Program Files — baseline signed publishers and
+    trusted install paths per environment.
+  - Developer/analyst workstations that side-load unsigned add-ins during testing.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1137.006
+  - attack.t1218.011
+  - attack.t1055
+---
+title: Office Add-in / CPL Loader — Section-Mapped RX Injection (correlation)
+id: 3f2a9c17-6b48-4e1d-9a3c-8d5f0e71b2c5
+status: experimental
+description: |
+  Correlation half: the injection primitive the loader's mapping techniques use.
+  After decoding its embedded shellcode the loader creates a section
+  (NtCreateSection) and maps a view with execute rights (NtMapViewOfSection,
+  PAGE_EXECUTE_READ) either locally or into a remote process, then transfers
+  control (NtQueueApcThread / SetThreadContext / CreateRemoteThread). A
+  section-mapped RX region driven from an Office/CPL host process, or a remote map
+  into a process that is not a child, is the high-fidelity tell. Requires an ETW
+  Threat-Intelligence / EDR sensor — stock Sysmon logs neither NtMapViewOfSection
+  nor local thread context changes (schema caveat, as in
+  reflective_pe_loader_windows.yml).
+references:
+  - loader/sc/README.md
+  - https://attack.mitre.org/techniques/T1055/004/
+author: raccoons-den (paired detection)
+date: 2026/09/30
+modified: 2026/10/02
+# SCHEMA CAVEAT: model against MDE DeviceEvents / Elastic / an EDR that surfaces
+# NtMapViewOfSection + remote APC/thread-context. Map field names to your sensor.
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  map_rx_section:
+    CallTrace|contains:
+      - 'NtMapViewOfSection'
+      - 'ZwMapViewOfSection'
+    ProtectionAdded|contains:
+      - 'PAGE_EXECUTE_READ'
+      - 'PAGE_EXECUTE_READWRITE'
+  remote_control_transfer:
+    CallTrace|contains:
+      - 'NtQueueApcThread'
+      - 'QueueUserAPC'
+      - 'CreateRemoteThread'
+      - 'SetThreadContext'
+      - 'NtSetContextThread'
+  source_is_loader_host:
+    SourceImage|endswith:
+      - '\EXCEL.EXE'
+      - '\control.exe'
+      - '\rundll32.exe'
+  condition: (map_rx_section or remote_control_transfer) and source_is_loader_host
+fields:
+  - SourceImage
+  - TargetImage
+  - CallTrace
+  - ProtectionAdded
+falsepositives:
+  - Some legitimate software maps executable sections for plugins/JIT; correlate
+    with the delivery half above (same process, same second) before alerting.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1055.004
+  - attack.t1055.003
+# HOST HUNT (sensor-agnostic): scan the Office/CPL host process for private or
+# section-mapped committed RX regions with no image backing, and for foreign
+# add-ins/applets loaded from user-writable paths.
+#   hollows_hunter64.exe /shellc 3 /data 3 /dmode 2
+#   Get-InjectedThread   # thread start in mapped-but-unbacked RX
+# An EXCEL.EXE / control.exe host with an unbacked or section-mapped RX region is
+# near-certain loader activity on a normal host.

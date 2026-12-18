@@ -1,0 +1,121 @@
+{
+  "note": "Conformance vectors for the DIRECT STREAM path (pkg/protocol's sendDirect and HandleStream), which Go tries BEFORE GossipSub for both commands and responses. THIS IS NOT AN OPTIMISATION: GossipSub is best-effort and its publish reports success either way, so an implementation with no direct path answers only when the mesh happens to forward. Measured 2026-11-19 on a live lab: replies over GossipSub alone arrived 2 of 5 times in one session and 0 of 4 in separate ones. NORMATIVE SEND ORDER is `layer_order`: marshal, pad, seal, then length-prefix the SEALED bytes with 4 big-endian bytes -- so the length is neither the message's nor the padded frame's. ONE MESSAGE PER STREAM. The reader reads one frame and the stream closes; the answer is NOT written back on it but travels on a new stream in the other direction. An implementation that waits for a response on the same stream waits forever against a correct peer. THE LENGTH IS CHECKED AGAINST max_stream_message BEFORE A BUFFER IS ALLOCATED: any peer on the swarm can send four bytes, and allocating first makes them a denial of service. The cap itself is ACCEPTED (`length-at-the-cap-is-accepted`). THE CAP IS A READER'S RULE and the reference does not apply it when WRITING: writeFramed happily emits a 3 MiB frame that readFramed then refuses, so the fault surfaces on the far side as a closed stream. An implementation may refuse to write one instead, which is a divergence and a safe one -- it turns a silent far-side drop into a local error -- and core-rs does exactly that. THE PROTOCOL ID is derived from the mesh key (`protocol_ids`); the static /app/sync/1.0.0 applies only without one, and a port that hard-coded it talks to nobody on a real mesh while every local test passes. FORWARD SECRECY, where it is enabled, inserts an ephemeral X25519 handshake between seal and the payload frame, using THIS framing for the handshake frames too (testdata/fs-vectors.json). A responder with FS enabled falls through to the plain path when the first frame is not a handshake -- the wire version byte 0x01 can never match the FS magic -- so a sender that does not implement FS is still understood. WHAT THIS FILE DOES NOT DEFINE: the bytes inside the frame (three files above), the read/write DEADLINE (10 s in the reference; a timeout policy, not a format), and when a sender chooses direct over GossipSub -- Go tries direct whenever its peer manager already knows the target and falls back on any error. Regenerate with: go test ./pkg/protocol/ -run TestDirectVectorsFileIsCurrent -update",
+  "constants": {
+    "length_counts": "the sealed bytes",
+    "length_prefix_bytes": 4,
+    "length_prefix_endian": "big",
+    "max_stream_message": 2097152,
+    "messages_per_stream": 1,
+    "read_failure_classes": [
+      "short-read",
+      "too-large"
+    ],
+    "reply_on_same_stream": false,
+    "rw_deadline_seconds": 10,
+    "static_protocol_id": "/app/sync/1.0.0"
+  },
+  "protocol_ids": [
+    {
+      "psk": "92R3grEUg4VTqtuJUYnW6rHRZzZwSa5E",
+      "label": "sync",
+      "id": "/97db4868dbd55939/1.0.0",
+      "why": "the protocol id a direct message stream is opened on, derived from the mesh key"
+    },
+    {
+      "psk": "",
+      "label": "sync",
+      "id": "/app/sync/1.0.0",
+      "why": "with no mesh key the static id is used, which is also the one a port would hard-code by accident — and then it talks to nobody on a real mesh"
+    }
+  ],
+  "frames": [
+    {
+      "name": "empty",
+      "body_hex": "",
+      "header_hex": "00000000",
+      "frame_len": 4,
+      "why": "legal FRAMING and an illegal message: the header parses and the envelope then refuses it. A reader that treated a zero length as a protocol error would disagree with the reference about which layer says no"
+    },
+    {
+      "name": "one-byte",
+      "body_hex": "2a",
+      "header_hex": "00000001",
+      "frame_len": 5,
+      "why": "the smallest non-empty body"
+    },
+    {
+      "name": "typical-sealed-reply",
+      "body_hex": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "header_hex": "00000129",
+      "frame_len": 301,
+      "why": "the size a real sealed reply has: a 256-byte padded frame plus the envelope's 41 bytes of version, nonce and tag"
+    },
+    {
+      "name": "spans-a-length-byte",
+      "body_hex": "7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e",
+      "header_hex": "00000100",
+      "frame_len": 260,
+      "why": "256 puts a 0x01 in the header's third byte and a 0x00 in the last: a port that wrote the length little-endian produces a frame that is read as 65536 bytes"
+    },
+    {
+      "name": "just-under-the-cap",
+      "body_hex": "",
+      "header_hex": "001fffff",
+      "frame_len": 2097155,
+      "why": "accepted; the cap is a limit, not a boundary that is also refused. The body is omitted from this file and its length pins it"
+    }
+  ],
+  "read_failures": [
+    {
+      "name": "no-header-at-all",
+      "error": "short-read",
+      "why": "a stream that closed before writing anything"
+    },
+    {
+      "name": "three-header-bytes",
+      "frame_hex": "000000",
+      "error": "short-read",
+      "why": "one byte short of the 4-byte header: a partial header is never a length"
+    },
+    {
+      "name": "body-shorter-than-the-header-claims",
+      "frame_hex": "00000004aabbcc",
+      "error": "short-read",
+      "why": "the header promises 4 bytes and 3 arrive. The reader must not hand up a short body, because the envelope would then refuse it and the fault would be recorded against the wrong layer"
+    },
+    {
+      "name": "length-one-past-the-cap",
+      "declared_len": 2097153,
+      "error": "too-large",
+      "why": "REFUSED FROM THE HEADER ALONE, before a buffer exists. Any peer on the swarm can send four bytes, and a port that allocated first turns them into a 2 MiB+ allocation on demand — or, with a larger value, a 4 GiB one"
+    },
+    {
+      "name": "length-at-the-cap-is-accepted",
+      "declared_len": 2097152,
+      "error": "none",
+      "why": "the boundary itself is legal, so a port using \u003e= instead of \u003e refuses a frame the reference accepts. Recorded as a FAILURE vector with error \"none\" because it belongs next to the one above"
+    }
+  ],
+  "layer_order": [
+    {
+      "step": "1-marshal",
+      "what": "the message's fields become wire bytes (testdata/wire-vectors.json)"
+    },
+    {
+      "step": "2-pad",
+      "what": "the wire bytes become a padded frame (testdata/shaper-vectors.json)"
+    },
+    {
+      "step": "3-seal",
+      "what": "the padded frame goes inside the mesh envelope (testdata/envelope-vectors.json)"
+    },
+    {
+      "step": "4-length-prefix",
+      "what": "the SEALED bytes get a 4-byte big-endian length; this file"
+    },
+    {
+      "step": "5-close",
+      "what": "one message per stream. The answer travels on a NEW stream in the other direction"
+    }
+  ]
+}

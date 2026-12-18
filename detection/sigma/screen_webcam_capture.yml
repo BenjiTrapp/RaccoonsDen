@@ -1,0 +1,68 @@
+title: Webcam Capture via Media Foundation from an Unexpected Process (WebcamBOF)
+id: a1d6c8f3-7042-4b95-8e1c-3f9b2a0d5e67
+status: experimental
+description: |
+  Detects the catalogued webcam-bof (github.com/CodeXTF2/WebcamBOF, MIT —
+  Surveillance category, NOT vendored) capturing a still image from the host
+  webcam via Windows Media Foundation. The observable is a NON-media, non-
+  conferencing process loading the Media Foundation capture stack
+  (mfreadwrite.dll / mfcore.dll / mf.dll) — Sysmon EID 7 ImageLoad.
+
+  HONEST SCOPE — this is a WEAK, low-confidence rule by design:
+    * Media Foundation is loaded by every legitimate camera/video app
+      (Teams, browsers, camera apps). The DLLs alone are not malicious; the
+      signal is a process that has NO business touching the camera doing so.
+      Heavy allow-listing is mandatory or this is pure noise.
+    * The companion screenshot-bof (github.com/CodeXTF2/ScreenshotBOF, MIT) uses
+      only gdi32/user32 BitBlt — ubiquitous WinAPI with essentially NO static
+      IOC. There is no reliable Sigma signature for screen capture; the real
+      detection is CORRELATION: an unbacked-memory/BOF-executing process that then
+      writes a JPEG and exfiltrates it over the C2 channel. That correlation lives
+      in an EDR/behavioral analytic, not here.
+    * A BOF runs INSIDE the beacon process, so the SourceImage is whatever the
+      beacon is hosted in — allow-listing by image name can be defeated by
+      injecting into a legitimate media process first.
+  PREREQUISITES: Sysmon ImageLoad (EID 7) with the Media Foundation DLLs in scope
+  and a maintained allow-list of legitimate camera consumers.
+references:
+  - https://github.com/CodeXTF2/WebcamBOF
+  - https://github.com/CodeXTF2/ScreenshotBOF
+  - pkg/bof/armory/catalog.go
+  - https://attack.mitre.org/techniques/T1125/    # Video Capture
+  - https://attack.mitre.org/techniques/T1113/    # Screen Capture
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: image_load
+detection:
+  mediafoundation:
+    ImageLoaded|endswith:
+      - '\mfreadwrite.dll'
+      - '\mfcore.dll'
+      - '\mf.dll'
+  known_media:
+    Image|endswith:
+      - '\Teams.exe'
+      - '\ms-teams.exe'
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\firefox.exe'
+      - '\WindowsCamera.exe'
+      - '\Zoom.exe'
+      - '\slack.exe'
+      - '\svchost.exe'
+  condition: mediafoundation and not known_media
+fields:
+  - Image
+  - ImageLoaded
+  - User
+falsepositives:
+  - Any legitimate app that captures video and is not in the allow-list. Expect
+    to tune the allow-list per environment; treat matches as leads for
+    correlation with exfil, not standalone alerts.
+level: low
+tags:
+  - attack.collection
+  - attack.t1125
+  - attack.t1113

@@ -1,0 +1,84 @@
+title: Non-Teams Process Reading Microsoft Teams Local Message Log (ConvoC2-style covert channel)
+id: 3d9c1a47-6b2e-4f80-9a13-8e5c72f4b0d1
+status: experimental
+description: |
+  Detects the receive side of the Raccoon's Den Teams-log covert command channel
+  (pkg/teamsc2), a ConvoC2-style technique. An operator injects a Teams chat
+  message whose visible text is a decoy and whose invisible <span aria-label="…">
+  carries an AES-256-GCM-sealed command. The Teams desktop client caches the FULL
+  received HTML — invisible span included — in a LOCAL log file. A rascal on the
+  host then TAIL-READS that log to receive commands with ZERO inbound network
+  traffic (no C2 connection on receive; results return over the P2P mesh, never
+  Teams).
+
+  The load-bearing IOC is therefore a file read, not a network event: a process
+  that is NOT Teams (or its updater) opening/reading the Teams log files —
+  repeatedly, since the rascal polls (default every 2s). This rule targets that
+  anomalous read.
+
+  Covered log locations (New/MSIX Teams, Classic Teams, and the Electron
+  IndexedDB LevelDB logs that also cache message HTML):
+    * %LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\...\Logs\MSTeams_*.log
+    * %APPDATA%\Microsoft\Teams\logs\MSTeams_*.log
+    * %APPDATA%\Microsoft\Teams\IndexedDB\...leveldb\*.log
+
+  HONEST SCOPE / what this does NOT catch:
+    * The injection itself is a normal Teams chat message over graph.microsoft.com
+      — indistinguishable from legitimate Teams traffic at the network layer; it
+      is not covered here. Hunt it at the tenant with a Graph/Teams message
+      content rule (invisible display:none span carrying a long base64 aria-label).
+    * Command AUTHENTICITY is AES-GCM under the mesh PSK, and RESULTS leave over
+      the mesh — so there is no covert HTTP beacon to this channel to detect.
+    * If the reader is renamed to masquerade as Teams (Image endswith \Teams.exe)
+      the teams_itself filter is defeated; corroborate with the mesh/GossipSub
+      beacon rule and with the process's lack of a signed Teams publisher.
+  PREREQUISITES (honest):
+    * Sysmon with FileAccess/file-open telemetry (EID 11 approximates; a
+      minifilter/EDR with read-access events is better) scoped to the Teams
+      profile paths, OR an EDR that emits file-read events with Image + Target
+      filename. Stock Sysmon does not emit a dedicated file-READ event, so tune
+      to your sensor.
+references:
+  - pkg/teamsc2/reader.go
+  - pkg/teamsc2/paths.go
+  - https://github.com/cxnturi0n/convoC2
+  - https://attack.mitre.org/techniques/T1005/       # Data from Local System
+  - https://attack.mitre.org/techniques/T1071/       # Application Layer Protocol (C2)
+  - https://attack.mitre.org/techniques/T1102/002/   # Web Service: Bidirectional Communication (Teams as C2 medium)
+author: raccoons-den (paired detection)
+date: 2026/09/05
+logsource:
+  product: windows
+  category: file_access
+detection:
+  teams_log_path:
+    TargetFilename|contains:
+      - '\Packages\MSTeams_8wekyb3d8bbwe\'
+      - '\Microsoft\Teams\logs\'
+      - '\Microsoft\Teams\IndexedDB\'
+  teams_log_name:
+    TargetFilename|contains:
+      - '\MSTeams_'
+      - '\Microsoft\Teams\IndexedDB\'
+  teams_itself:
+    # Legitimate readers/writers of these files: Teams itself and its updater.
+    Image|endswith:
+      - '\ms-teams.exe'
+      - '\Teams.exe'
+      - '\msteams.exe'
+      - '\Update.exe'
+      - '\SquirrelSetup.exe'
+      - '\backgroundTaskHost.exe'   # MSIX Teams background tasks
+  condition: teams_log_path and teams_log_name and not teams_itself
+falsepositives:
+  - Backup, AV/EDR, or indexing/search agents scanning the user profile (baseline
+    your endpoint agents; scope them out by Image).
+  - Log-shipping/observability agents forwarding Teams diagnostics.
+  - A legitimately renamed or repackaged Teams build (rare in managed estates).
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1071
+  - attack.t1102.002
+  - attack.collection
+  - attack.t1005

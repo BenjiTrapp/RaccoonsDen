@@ -1,0 +1,115 @@
+title: Reverse VNC — RFB handshake leaving an internal host
+id: 8e51b07c-2d64-4a39-91fe-5b7c3a0d6482
+status: experimental
+description: |
+  Detects the network side of the in-memory VNC server BOF in its DEFAULT mode.
+  The BOF prefers "connect" (reverse VNC): the target dials OUT to a viewer the
+  operator is already listening with (`vncviewer -listen`, port 5500 by
+  convention), and the server speaks first with the RFB version banner:
+
+      RFB 003.008\n        (12 bytes, server → viewer, before anything else)
+
+  The direction is the whole point of the technique. An inbound connection to
+  :5900 crosses a firewall and a NAT boundary; an outbound one to an arbitrary
+  high port usually does not, which is why bind mode is the fallback and reverse
+  is the default. It is also what makes this visible: a VNC SERVER banner
+  travelling OUT of the estate is backwards, and the port is whatever the
+  operator chose.
+
+  PREREQUISITES (honest):
+    * Zeek with the RFB analyzer (rfb.log) — then `service: rfb` and the
+      version fields are populated regardless of port. Without it, fall back to
+      content matching on the first 12 bytes of the flow, which needs payload
+      inspection and therefore does not survive the TLS wrapping below.
+    * Egress visibility at the boundary. A reverse VNC inside one flat segment
+      never crosses a sensor.
+
+  WHEN YOU CONVERT THIS RULE, CHECK THE PARENTHESES. Measured with pySigma 1.5.1
+  and pysigma-backend-splunk 2.1.0, the Splunk conversion of the originator list
+  comes out as
+
+      client_major_version="003*" id.orig_h="10.0.0.0/8" OR id.orig_h="172.16…"
+      OR id.orig_h="192.168…" NOT (id.resp_h=…)
+
+  and Splunk's implicit AND binds TIGHTER than OR, so that reads as
+  (version AND 10/8) OR 172.16/12 OR (192.168/16 AND NOT …) — not what the rule
+  says.
+
+  The cause is specific and worth knowing before writing another rule like this:
+  a list of plain values collapses into ONE `IN (…)` term, which is safe, but
+  `|cidr` values cannot use `IN` and expand to `a OR b OR c` instead — and the
+  backend adds no parentheses around them. No condition phrasing avoids it
+  (`1 of sel_*`, explicit parentheses, reordering: all render identically;
+  measured). So either wrap it by hand, or do what this rule's own comment asks
+  and replace the placeholder ranges with your estate's own single `cidr` value,
+  which removes the OR entirely. The rule converts without error either way,
+  which is exactly why it is worth stating.
+
+  WHAT THIS DOES NOT CATCH:
+    * BIND mode. There the target listens and the viewer dials in, so this rule's
+      direction test is inverted — hunt instead for a LISTENER on a host with no
+      VNC package installed (see the host-hunt note at the bottom).
+    * Any tunnelled variant. Nothing stops an operator forwarding the RFB stream
+      through the mesh's own SOCKS proxy or an SSH tunnel; then the wire carries
+      the tunnel's protocol and the RFB banner never appears in the clear. This
+      rule covers the direct reverse connect that the BOF performs by itself,
+      which is exactly what the demo does — and is also the loudest option.
+    * The screen capture and input injection. Those are host signals; pair with
+      detection/sigma/vnc_bof_x11_capture_linux.yml (libXtst) and
+      detection/sigma/bof_loader_linux.yml (memfd + RW→RX mprotect).
+references:
+  - bof-src/vncserver/vnc_linux.c
+  - pkg/bof/vncbof/vncbof.go
+  - https://attack.mitre.org/techniques/T1021/005/
+  - https://attack.mitre.org/techniques/T1219/
+author: raccoons-den (paired detection)
+date: 2026/10/09
+logsource:
+  category: network_connection
+  product: zeek
+  service: rfb
+detection:
+  rfb_session:
+    client_major_version|startswith: '003'
+  outbound:
+    # Internal originator, external responder: a VNC SERVER reaching out.
+    # Replace these with the estate's own ranges — RFC1918 is a placeholder, and
+    # a wrong set here turns the rule into noise or silence.
+    id.orig_h|cidr:
+      - '10.0.0.0/8'
+      - '172.16.0.0/12'
+      - '192.168.0.0/16'
+  internal_responder:
+    id.resp_h|cidr:
+      - '10.0.0.0/8'
+      - '172.16.0.0/12'
+      - '192.168.0.0/16'
+  condition: rfb_session and outbound and not internal_responder
+fields:
+  - id.orig_h
+  - id.resp_h
+  - id.resp_p
+  - client_major_version
+  - client_minor_version
+  - auth
+falsepositives:
+  - A sanctioned remote-support product that uses reverse VNC on purpose
+    (several do, precisely because it traverses NAT). Baseline it by responder
+    address, not by port — the port is the operator's choice.
+  - An administrator running `vncviewer -listen` from outside and a real
+    x11vnc -connect inside. Same shape, different intent; the host signals
+    above are what separate them.
+level: high
+tags:
+  - attack.lateral_movement
+  - attack.t1021.005
+  - attack.command_and_control
+  - attack.t1219
+  - attack.collection
+  - attack.t1113
+# HOST HUNT for the bind-mode half this rule cannot see: a process listening on
+# the VNC range on a host that has no VNC server installed.
+#   ss -ltnp '( sport >= :5900 and sport <= :5910 )'
+#   dpkg -S "$(readlink -f /proc/<pid>/exe)" 2>/dev/null || echo "not from a package"
+# The BOF's listener belongs to the implant, so the socket's process is a binary
+# no package owns — and it disappears by itself when the bounded wait expires.

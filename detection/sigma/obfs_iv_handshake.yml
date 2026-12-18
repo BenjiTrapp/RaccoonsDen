@@ -1,0 +1,76 @@
+title: High-Entropy Stream With No TLS/Protocol Handshake (AES-CTR Wire Obfuscation)
+id: 1b6d3a08-4c92-4f7e-8a15-2e9c7b04f6a3
+status: experimental
+description: |
+  Detects the AES-256-CTR wire-obfuscation layer of the implant (pkg/stealth/
+  obfs.go, enabled with `--obfs`). Its purpose is to strip the cleartext libp2p
+  markers (`/multistream/1.0.0`, the Noise handshake bytes) that would otherwise
+  fingerprint the C2 stream. On the wire the obfuscated stream is:
+
+    [16 bytes initiator IV, cleartext random] ->
+    [16 bytes responder IV, cleartext random] <-
+    [AES-CTR ciphertext, both directions]
+
+  i.e. a per-direction 16-byte random IV exchanged in the clear at stream start
+  (obfsIVSize = aes.BlockSize = 16, obfs.go:16,48-116), followed by keystream
+  data that is statistically indistinguishable from random. There is NO ALPN, NO
+  TLS ClientHello, NO length framing and NO magic bytes — the stream is
+  high-entropy from byte 0 with a fixed 16+16 opening exchange.
+
+  The detectable anomaly is a TCP session that carries high-entropy bytes from
+  the very first packet with none of the plaintext preamble every benign
+  encrypted protocol emits first (a TLS ClientHello with SNI, an SSH banner, an
+  HTTP request line). That is the signature of a raw obfuscation/tunnel layer,
+  not of TLS.
+references:
+  - pkg/stealth/obfs.go
+  - rascal/main.go            # --obfs flag (requires --psk and --tls-mimic)
+  - https://attack.mitre.org/techniques/T1573/001/   # symmetric encryption tunnel
+  - https://attack.mitre.org/techniques/T1001/003/   # protocol obfuscation
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  category: network_connection
+  product: zeek
+detection:
+  # Zeek conn.log: a completed TCP flow the analyzer could NOT classify as any
+  # known application protocol (no service inferred) despite carrying real
+  # payload in both directions. Obfs produces exactly this: bytes that fit no
+  # protocol grammar.
+  established_with_payload:
+    conn_state:
+      - 'SF'
+      - 'S1'
+      - 'OTH'
+  no_recognized_service:
+    service: null
+  condition: established_with_payload and no_recognized_service
+fields:
+  - id.orig_h
+  - id.resp_h
+  - id.resp_p
+  - proto
+  - service
+  - orig_bytes
+  - resp_bytes
+  - conn_state
+falsepositives:
+  - "IMPORTANT SCOPE: `--obfs` requires `--tls-mimic` (rascal/main.go), so in a
+    normal deployment the obfuscated stream rides INSIDE the uTLS tunnel — a pure
+    passive netflow/Zeek sensor sees only TLS to the mimic SNI and CANNOT see the
+    16+16 IV exchange. This rule fires against the inner stream only at a
+    TLS-terminating inspection point (a decrypting proxy / SSL-visibility
+    appliance), or against a deployment that runs obfs without TLS. State which
+    vantage point you have before relying on it."
+  - Many benign flows lack a Zeek-recognized service (proprietary/UDP-tunneled
+    apps, games, some VPNs, VoIP). `service == null` is noisy on its own — pair it
+    with a first-payload-entropy analytic (Shannon entropy of the first N bytes
+    near 8 bits/byte with no printable preamble) to isolate the obfs case. Pure
+    Sigma cannot compute payload entropy; that leg must live in Zeek/Suricata.
+  - Legitimately encrypted-from-byte-0 protocols exist (WireGuard, some QUIC
+    variants); classify by port/proto and known-good endpoints before escalating.
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1573.001
+  - attack.t1001.003

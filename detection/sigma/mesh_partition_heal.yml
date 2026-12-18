@@ -1,0 +1,63 @@
+title: P2P Implant Re-Bootstrap Burst After Connectivity Loss (Mesh Partition Healing)
+id: 3a1f8c62-5b47-4d9e-8f21-9c0e7a4b6d15
+status: experimental
+description: |
+  Detects the mesh-resilience recovery behaviour of the P2P implant
+  (pkg/node partition.go / autorelay.go, blueprint Sprint 1): when a node
+  detects it has been cut off from the mesh (all peers lost, or its pinned
+  "bridge" peers became unreachable) it fires a recovery burst — it re-resolves
+  its dead-drop cascade (DoH-TXT lookups, HTTPS drop fetches), re-walks the DHT,
+  and re-attempts its bootstrap peers, all within a few seconds. A NAT'd node
+  additionally reserves a circuit-relay slot on a mesh peer and thereafter
+  carries its C2 over a relayed (p2p-circuit) connection.
+
+  The network-observable is a *correlation*: a host that has just lost its
+  established long-lived peer connections immediately generates (a) a cluster of
+  DNS TXT / DoH lookups for uncommon domains, and/or (b) a fan-out of short-lived
+  outbound connection attempts to many distinct peers, and then (c) settles onto
+  a small number of new long-lived encrypted flows — one of which may be a relay
+  through a third party (the same remote endpoint carrying traffic for multiple
+  internal hosts is the relay tell).
+
+  This is a behavioural/anomaly rule, not a signature. It cannot be expressed as
+  a single stateless match — see the caveats. Treat it as guidance for a Zeek /
+  netflow correlation, not a drop-in stateless Sigma detection.
+references:
+  - docs/BLUEPRINT_V4.md
+  - pkg/node/partition.go
+  - pkg/node/autorelay.go
+  - pkg/discovery/cascade.go
+  - https://attack.mitre.org/techniques/T1571/
+  - https://attack.mitre.org/techniques/T1090/   # relayed C2 via a proxy/relay peer
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  category: dns
+detection:
+  # Leg (a): dead-drop cascade re-resolve issues TXT lookups (DoH-TXT drops) —
+  # TXT queries for non-mail, non-verification domains are unusual from an
+  # endpoint. This is the cleanest single-log signal of the cascade.
+  txt_query:
+    query_type:
+      - 'TXT'
+      - 16
+  condition: txt_query
+fields:
+  - src_ip
+  - query
+  - query_type
+  - answer
+falsepositives:
+  - Legitimate TXT lookups (SPF/DKIM/DMARC prefetch, domain-verification tokens,
+    ACME dns-01 challenges, some CDN/anti-bot SDKs). TXT volume alone is noisy —
+    this leg is only meaningful correlated with a preceding loss of the host's
+    established peer connections (leg not expressible here).
+  - Legitimate P2P applications (IPFS, BitTorrent, blockchain nodes, WebRTC apps)
+    also re-bootstrap and relay; the presence of P2P behaviour is not by itself
+    malicious. Attribute with the implant's other signals (yara/rd_implant.yar,
+    the argon2id/Beacon anchors) and with the endpoint's process inventory.
+level: low
+tags:
+  - attack.command_and_control
+  - attack.t1571
+  - attack.t1090

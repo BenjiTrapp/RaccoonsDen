@@ -1,0 +1,169 @@
+title: ClickOnce Deployment Launched Through dfsvc.exe
+id: 7e5a1c06-4b93-48df-a270-5f1b3e9c6d82
+status: experimental
+description: |
+  Detects ClickOnce abuse as a trusted-developer-utility proxy (T1127.002): a
+  .application or .appref-ms opened from the internet is installed and launched
+  by DFSVC.EXE, which runs the payload as its own child. Because a ClickOnce
+  application receives only zone-derived permissions it needs no administrative
+  rights, which is the whole reason the technique is attractive.
+
+  THIS IS NOT A QUIET TECHNIQUE AND THE RULE IS NOT CLEVER. ATT&CK publishes the
+  analytic (DET0191): dfsvc.exe spawning unexpected children, or rundll32
+  invoking dfshim.dll's ShOpenVerbApplication entry point. Both are in plain
+  sight. What makes it worth using offensively is the TRUST — a signed Microsoft
+  host, no elevation prompt, no SmartScreen on the payload — not stealth.
+
+  AND IT CAN BE TURNED OFF WITH ONE REGISTRY VALUE:
+  HKLM\SOFTWARE\Microsoft\.NETFramework\Security\TrustManager\PromptingLevel
+  with Internet=Disabled (ATT&CK M1042 / M1021). Checking whether that is set is
+  a cheaper answer than any rule here.
+references:
+  - pkg/clickonce/clickonce.go
+  - https://attack.mitre.org/techniques/T1127/002/
+  - https://attack.mitre.org/detectionstrategies/DET0191
+  - https://lolbas-project.github.io/lolbas/Binaries/Dfsvc/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.defense-evasion
+  - attack.execution
+  - attack.t1127.002
+  - attack.t1204.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  dfsvc_child:
+    ParentImage|endswith: '\dfsvc.exe'
+  dfshim_rundll:
+    # The scripted form, straight out of LOLBAS: no .application file has to be
+    # opened by the user at all.
+    Image|endswith: '\rundll32.exe'
+    CommandLine|contains:
+      - 'dfshim.dll,ShOpenVerbApplication'
+      - 'dfshim,ShOpenVerbApplication'
+      - 'dfshim.dll,ShOpenVerbShortcut'
+  appref_opened:
+    # The shortcut form. The extension is registered, so a double-click is all
+    # it takes and the parent is the shell or a mail client.
+    CommandLine|contains: '.appref-ms'
+  application_manifest_opened:
+    CommandLine|endswith: '.application'
+  condition: dfsvc_child or dfshim_rundll or appref_opened or application_manifest_opened
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - User
+falsepositives:
+  - Organisations that genuinely deploy line-of-business applications with ClickOnce. This is the dominant source of noise and it is concentrated: build an allow-list of the deployment URLs and application identities you publish, then alert on everything else. The identity is in the .appref-ms and in the ParentCommandLine.
+  - Visual Studio and mage.exe during development and testing
+level: medium
+---
+title: .NET Host Redirected Through an AppDomainManager Assembly
+id: 8f61d2b7-3c04-4e18-bb95-20a7e4c15d93
+status: experimental
+description: |
+  Detects AppDomainManager hijacking (T1574.014): a .NET application is told to
+  load an attacker-named assembly into its application domain BEFORE its own
+  entry point runs, either by a .config file written beside the executable or by
+  the APPDOMAIN_MANAGER_ASM / APPDOMAIN_MANAGER_TYPE environment variables.
+
+  WHY THIS IS WORTH A RULE OF ITS OWN, SEPARATELY FROM CLICKONCE. The technique
+  needs no deployment and no installer: any signed .NET executable the adversary
+  can write next to will do, and the environment-variable form needs no file at
+  all. ClickOnce is one way to get the two files onto a host. It is not a
+  requirement.
+
+  THE FILE-WRITE IS THE STRONGEST SIGNAL, per ATT&CK's analytic (DET0517). A
+  .exe.config appearing next to a Microsoft-signed binary in a user-writable
+  directory has almost no benign explanation: legitimate configs ship with the
+  application, into a directory the application's installer owns.
+references:
+  - pkg/clickonce/clickonce.go
+  - https://attack.mitre.org/techniques/T1574/014/
+  - https://attack.mitre.org/detectionstrategies/DET0517
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.defense-evasion
+  - attack.privilege-escalation
+  - attack.t1574.014
+logsource:
+  product: windows
+  category: file_event
+detection:
+  config_written:
+    TargetFilename|endswith: '.exe.config'
+  into_a_user_writable_path:
+    # The point of the technique is a signed host in a place the adversary can
+    # write to. A config under Program Files is how applications legitimately
+    # ship one.
+    TargetFilename|contains:
+      - '\Users\'
+      - '\AppData\'
+      - '\ProgramData\'
+      - '\Windows\Temp\'
+      - '\PerfLogs\'
+  filter_installers:
+    # Populate with your software-distribution agent and your own installers.
+    # Empty by default: an allow-list shipped blind silences this somewhere.
+    Image|endswith:
+      - '\REPLACE-WITH-YOUR-DEPLOYMENT-AGENT.exe'
+  condition: config_written and into_a_user_writable_path and not filter_installers
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - Developers, who write .exe.config files beside their own builds constantly. On a developer workstation this rule is noise; on a finance workstation it is not, so scope it by asset group rather than by tuning the paths.
+  - Portable applications that carry their own config into a user directory
+  - ClickOnce's own application cache under \AppData\Local\Apps\2.0\, which contains configs by design — add it once you have confirmed you do not care about it
+level: medium
+---
+title: AppDomainManager Environment Variables Set for a Child Process
+id: 9a07e5c3-14b8-4d62-8f03-6b92ae31c74d
+status: experimental
+description: |
+  The fileless form of the same technique: APPDOMAIN_MANAGER_ASM and
+  APPDOMAIN_MANAGER_TYPE in a process environment redirect the .NET runtime
+  without any .config being written, so the file-event rule above sees nothing.
+
+  HONEST LIMIT, AND IT IS A BIG ONE. Process environment blocks are not in
+  standard Windows process-creation telemetry: Security 4688 and Sysmon Event 1
+  carry the command line, not the environment. This rule is written for the
+  sources that DO have it — an EDR with environment capture, or Sysmon
+  configured with a process-access rule and a parser — and is listed here mainly
+  so the gap is visible rather than assumed covered. If your telemetry cannot
+  answer this, the file-event rule above is your only coverage, and the fileless
+  variant simply is not detected.
+references:
+  - pkg/clickonce/clickonce.go
+  - https://attack.mitre.org/techniques/T1574/014/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.defense-evasion
+  - attack.t1574.014
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  adm_env:
+    # Where a command line DOES carry it: a `set` or `$env:` prefix before the
+    # host is launched, which is how an operator does this interactively.
+    CommandLine|contains:
+      - 'APPDOMAIN_MANAGER_ASM'
+      - 'APPDOMAIN_MANAGER_TYPE'
+  condition: adm_env
+fields:
+  - CommandLine
+  - Image
+  - ParentImage
+  - User
+falsepositives:
+  - .NET runtime debugging and profiling, which legitimately sets runtime environment variables
+  - Build agents
+level: high

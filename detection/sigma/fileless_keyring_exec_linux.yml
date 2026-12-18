@@ -1,0 +1,70 @@
+title: Fileless Payload Staging via Kernel Keyring (Linux, add_key/keyctl)
+id: 9f9971e4-dd2e-4b15-af7f-f0ff2e28911b
+status: experimental
+description: |
+  Detects the kernel-keyring staging half of MatheuZSecurity's fileless-exec
+  technique (pkg/command/reflect_linux.go method "keyring", exposed as
+  `run --reflect --method keyring`): an ELF payload is stashed as a "user" (≤32767
+  bytes) or "big_key" (≤~1 MiB, CONFIG_BIG_KEYS) key in the process SESSION
+  keyring via add_key(2), so the payload lives ONLY in the kernel key slab — no
+  file, no fd, no mapping the target can enumerate — then read straight back with
+  keyctl(KEYCTL_READ) and executed from an anonymous inode (MITRE T1620, T1027).
+
+  The blog's full technique then does a userland-exec (mmap PT_LOAD + jmp entry,
+  no execve at all); this framework's Go path stops at staging and execs from an
+  O_TMPFILE backing (see fileless_otmpfile_exec_linux.yml). Either way the keyring
+  staging leaves an auditable syscall trail even when the exec itself is quiet.
+
+  Signals (auditd):
+    (1) add_key(2) with type "user" or "big_key" and a large payload — normal
+        userland almost never stores multi-KB opaque blobs in the keyring; login
+        keyrings, kerberos, fscrypt use their own well-known descriptions/types.
+    (2) keyctl(2) with KEYCTL_READ (op 11) shortly after, by the same process,
+        immediately followed by an anonymous-inode execve (correlate).
+references:
+  - pkg/command/reflect_linux.go
+  - pkg/command/runrefl.go
+  - https://matheuzsecurity.github.io/hacking/linux-kernel-keyring-fileless-exec/
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/09/22
+# Requires auditd rules auditing the keyring syscalls, e.g.:
+#   -a always,exit -F arch=b64 -S add_key,keyctl,request_key -F key=keyring_stage
+logsource:
+  product: linux
+  service: auditd
+detection:
+  keyring_syscall:
+    type: 'SYSCALL'
+  add_key:
+    syscall: 'add_key'
+  keyctl_read:
+    syscall: 'keyctl'
+    a0: 11          # KEYCTL_READ
+  condition: keyring_syscall and (add_key or keyctl_read)
+fields:
+  - syscall
+  - comm
+  - exe
+  - a0
+  - a1
+  - pid
+  - ppid
+falsepositives:
+  - Kerberos/GSSAPI (gss-proxy, sssd), fscrypt/ext4 encryption, systemd, and NFS
+    idmap use the keyring legitimately — baseline the expected callers (exe/comm)
+    and key types; alert on add_key from unexpected processes or on large "user"/
+    "big_key" payloads correlated with a following anonymous-inode execve.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
+  - attack.t1027
+# HOST HUNT: enumerate live session/user keyrings for oversized "user"/"big_key"
+# entries staged for execution (needs keyutils):
+#   keyctl show @s ; keyctl show @u
+# A large "user"/"big_key" value with a generic description (e.g. "_ino") that no
+# known subsystem owns is a strong staging indicator. Note the loader REVOKES +
+# UNLINKS the key immediately after readback, so this hunt races the operator —
+# the auditd add_key/keyctl trail above is the durable signal.

@@ -1,0 +1,879 @@
+{
+  "note": "Conformance vectors for the capability refusal (pkg/command/capstub.go). NORMATIVE: an implementation is correct when, for every vector, it produces `text` byte for byte from command, group, cause, profile and build_id, and when its command -> group mapping and tier agree with the vectors. Compare whole strings: the live demo asserts six separate patterns against this text and a near-miss passes five of them. `profile` and `build_id` are the RAW stamped values. An empty profile renders as `full`. An empty build_id renders as `-`; a longer one is cut to its first 12 bytes; both rules have vectors. The text is everything a peer may see: it carries no path, errno, hostname or module detail, and the four causes are coarse on purpose (anything finer is a PSK-correctness oracle). `ungrouped_core_commands` are Tier C commands no capability group gates: the Go core carries them all and never refuses one. A core that lacks one refuses it with the `not_carried_template` text, which names the command and its tier and NO capability (the peer's own `info` reports `core` as a capability it has); `not_carried_vectors` pin that text for each. A COMMAND THE SECOND CORE IMPLEMENTS HAS NO NOT-CARRIED VECTOR, because a peer never refuses it and the words would be a refusal nobody can provoke: `info` (never refused, or the controller cannot identify the peer) and `tunnel` (carried 2026-11-27, pure layer only, held to tunnel-vectors.json). The list is DERIVED from that rule — see implementedBySecondCore — so widening the dispatch cannot leave it behind, which is exactly what happened once. `template` and `not_carried_template` are checked against every `text` by a test that fills them from the vector's own fields. Tier A commands are carried by the core and have no refusal vector, but they ARE in `complete_table`: that field is every name this core classifies, with its tier and the capability group that gates it (empty for the ungrouped Tier C commands and for all of Tier A). A second core carries that classification at runtime to decide, for a name its own dispatch did not claim, between a capability refusal, a not-carried refusal and an honest unknown command — so the rows it needs are pinned here rather than left to the 47 names that happen to have a text. Regenerate (Go only) with: go test ./pkg/command/ -run TestRefusalVectorsFileIsCurrent -update",
+  "constants": {
+    "build_id_max_bytes": 12,
+    "causes": [
+      "not-baked-no-source",
+      "module-unavailable",
+      "signature-invalid",
+      "baked-only"
+    ],
+    "error_reply_prefix": "error: ",
+    "not_carried_template": "<prefix> <cause>: \"<command>\" is a Tier <tier> command that this core does not carry (profile=<profile> build=<build>) — run it from a peer that has it (--via)",
+    "prefix": "capability-unavailable:",
+    "template": "<prefix> <cause>: \"<command>\" needs capability \"<group>\", which is not compiled into this build (profile=<profile> build=<build>) — run it from a peer that has it (--via), or deploy a wider profile",
+    "unset_build_id_renders_as": "-",
+    "unset_profile_renders_as": "full"
+  },
+  "ungrouped_core_commands": [
+    {
+      "command": "bootstage",
+      "tier": "C"
+    },
+    {
+      "command": "exfil",
+      "tier": "C"
+    },
+    {
+      "command": "forward",
+      "tier": "C"
+    },
+    {
+      "command": "info",
+      "tier": "C"
+    },
+    {
+      "command": "runrefl",
+      "tier": "C"
+    },
+    {
+      "command": "socks",
+      "tier": "C"
+    },
+    {
+      "command": "tunnel",
+      "tier": "C"
+    }
+  ],
+  "vectors": [
+    {
+      "command": "bloodhound",
+      "tier": "C",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"bloodhound\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "bof",
+      "tier": "C",
+      "group": "bof",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"bof\" needs capability \"bof\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "bof-flush",
+      "tier": "C",
+      "group": "bof",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"bof-flush\" needs capability \"bof\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "bof-list",
+      "tier": "C",
+      "group": "bof",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"bof-list\" needs capability \"bof\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "bof-preload",
+      "tier": "C",
+      "group": "bof",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"bof-preload\" needs capability \"bof\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "bof-run",
+      "tier": "C",
+      "group": "bof",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"bof-run\" needs capability \"bof\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "busybof",
+      "tier": "C",
+      "group": "bof",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"busybof\" needs capability \"bof\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "clipboard",
+      "tier": "C",
+      "group": "media",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"clipboard\" needs capability \"media\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "cloud",
+      "tier": "B",
+      "group": "cloud",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"cloud\" needs capability \"cloud\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "deploy",
+      "tier": "B",
+      "group": "lateral",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"deploy\" needs capability \"lateral\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "discover",
+      "tier": "B",
+      "group": "lateral",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"discover\" needs capability \"lateral\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "dllhunt",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"dllhunt\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "dylibscan",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"dylibscan\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "getsystem",
+      "tier": "C",
+      "group": "bof",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"getsystem\" needs capability \"bof\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "harvest",
+      "tier": "B",
+      "group": "creds",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"harvest\" needs capability \"creds\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "intercept",
+      "tier": "C",
+      "group": "tap",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"intercept\" needs capability \"tap\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "ldap",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"ldap\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "logtap",
+      "tier": "C",
+      "group": "tap",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"logtap\" needs capability \"tap\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "netintel",
+      "tier": "C",
+      "group": "netintel",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"netintel\" needs capability \"netintel\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "netshare-search",
+      "tier": "B",
+      "group": "lateral",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"netshare-search\" needs capability \"lateral\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "pegraph",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"pegraph\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "privesc",
+      "tier": "C",
+      "group": "privesc",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"privesc\" needs capability \"privesc\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "proxy",
+      "tier": "C",
+      "group": "tap",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"proxy\" needs capability \"tap\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "recon",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"recon\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "relay",
+      "tier": "C",
+      "group": "relay",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"relay\" needs capability \"relay\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "relayscan",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"relayscan\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "ringreaper",
+      "tier": "C",
+      "group": "ioring",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"ringreaper\" needs capability \"ioring\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "rly",
+      "tier": "C",
+      "group": "lateral",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"rly\" needs capability \"lateral\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "runbof",
+      "tier": "C",
+      "group": "bof",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"runbof\" needs capability \"bof\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "screen",
+      "tier": "C",
+      "group": "media",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"screen\" needs capability \"media\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "security",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"security\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "smb",
+      "tier": "C",
+      "group": "lateral",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"smb\" needs capability \"lateral\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "spearphish",
+      "tier": "B",
+      "group": "mail",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"spearphish\" needs capability \"mail\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "spray",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"spray\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "tcc",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"tcc\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "validate",
+      "tier": "B",
+      "group": "lateral",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"validate\" needs capability \"lateral\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "vmloot",
+      "tier": "B",
+      "group": "vmloot",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"vmloot\" needs capability \"vmloot\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "weblogs",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"weblogs\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "winrm",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"winrm\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "wql",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"wql\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "spray",
+      "tier": "B",
+      "group": "recon",
+      "cause": "module-unavailable",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: module-unavailable: \"spray\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "harvest",
+      "tier": "B",
+      "group": "creds",
+      "cause": "signature-invalid",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: signature-invalid: \"harvest\" needs capability \"creds\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "screen",
+      "tier": "C",
+      "group": "media",
+      "cause": "baked-only",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: baked-only: \"screen\" needs capability \"media\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "bloodhound",
+      "tier": "C",
+      "group": "recon",
+      "cause": "baked-only",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: baked-only: \"bloodhound\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "spray",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "",
+      "text": "capability-unavailable: not-baked-no-source: \"spray\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=-) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "relay",
+      "tier": "C",
+      "group": "relay",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "",
+      "text": "capability-unavailable: not-baked-no-source: \"relay\" needs capability \"relay\", which is not compiled into this build (profile=minimal build=-) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "spray",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "abc",
+      "text": "capability-unavailable: not-baked-no-source: \"spray\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=abc) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "spray",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "0123456789abcdef",
+      "text": "capability-unavailable: not-baked-no-source: \"spray\" needs capability \"recon\", which is not compiled into this build (profile=minimal build=0123456789ab) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "spray",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"spray\" needs capability \"recon\", which is not compiled into this build (profile=full build=a1b2c3d4e5f6) — run it from a peer that has it (--via), or deploy a wider profile"
+    },
+    {
+      "command": "spray",
+      "tier": "B",
+      "group": "recon",
+      "cause": "not-baked-no-source",
+      "profile": "",
+      "build_id": "",
+      "text": "capability-unavailable: not-baked-no-source: \"spray\" needs capability \"recon\", which is not compiled into this build (profile=full build=-) — run it from a peer that has it (--via), or deploy a wider profile"
+    }
+  ],
+  "not_carried_vectors": [
+    {
+      "command": "bootstage",
+      "tier": "C",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"bootstage\" is a Tier C command that this core does not carry (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via)"
+    },
+    {
+      "command": "exfil",
+      "tier": "C",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"exfil\" is a Tier C command that this core does not carry (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via)"
+    },
+    {
+      "command": "forward",
+      "tier": "C",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"forward\" is a Tier C command that this core does not carry (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via)"
+    },
+    {
+      "command": "runrefl",
+      "tier": "C",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"runrefl\" is a Tier C command that this core does not carry (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via)"
+    },
+    {
+      "command": "socks",
+      "tier": "C",
+      "cause": "not-baked-no-source",
+      "profile": "minimal",
+      "build_id": "a1b2c3d4e5f6",
+      "text": "capability-unavailable: not-baked-no-source: \"socks\" is a Tier C command that this core does not carry (profile=minimal build=a1b2c3d4e5f6) — run it from a peer that has it (--via)"
+    }
+  ],
+  "complete_table": [
+    {
+      "command": "bloodhound",
+      "tier": "C",
+      "group": "recon"
+    },
+    {
+      "command": "bof",
+      "tier": "C",
+      "group": "bof"
+    },
+    {
+      "command": "bof-flush",
+      "tier": "C",
+      "group": "bof"
+    },
+    {
+      "command": "bof-list",
+      "tier": "C",
+      "group": "bof"
+    },
+    {
+      "command": "bof-preload",
+      "tier": "C",
+      "group": "bof"
+    },
+    {
+      "command": "bof-run",
+      "tier": "C",
+      "group": "bof"
+    },
+    {
+      "command": "bootstage",
+      "tier": "C",
+      "group": ""
+    },
+    {
+      "command": "busybof",
+      "tier": "C",
+      "group": "bof"
+    },
+    {
+      "command": "cd",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "clipboard",
+      "tier": "C",
+      "group": "media"
+    },
+    {
+      "command": "cloud",
+      "tier": "B",
+      "group": "cloud"
+    },
+    {
+      "command": "deploy",
+      "tier": "B",
+      "group": "lateral"
+    },
+    {
+      "command": "discover",
+      "tier": "B",
+      "group": "lateral"
+    },
+    {
+      "command": "dllhunt",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "download",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "dylibscan",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "env",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "exfil",
+      "tier": "C",
+      "group": ""
+    },
+    {
+      "command": "forward",
+      "tier": "C",
+      "group": ""
+    },
+    {
+      "command": "gatekeeper",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "getsystem",
+      "tier": "C",
+      "group": "bof"
+    },
+    {
+      "command": "harvest",
+      "tier": "B",
+      "group": "creds"
+    },
+    {
+      "command": "hash",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "info",
+      "tier": "C",
+      "group": ""
+    },
+    {
+      "command": "intercept",
+      "tier": "C",
+      "group": "tap"
+    },
+    {
+      "command": "kill",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "ldap",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "logtap",
+      "tier": "C",
+      "group": "tap"
+    },
+    {
+      "command": "ls",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "lsjson",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "mkdir",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "morph",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "netintel",
+      "tier": "C",
+      "group": "netintel"
+    },
+    {
+      "command": "netshare-search",
+      "tier": "B",
+      "group": "lateral"
+    },
+    {
+      "command": "peek",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "pegraph",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "persist",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "privesc",
+      "tier": "C",
+      "group": "privesc"
+    },
+    {
+      "command": "proxy",
+      "tier": "C",
+      "group": "tap"
+    },
+    {
+      "command": "ps",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "purge",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "pwd",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "recon",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "reident",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "relay",
+      "tier": "C",
+      "group": "relay"
+    },
+    {
+      "command": "relayscan",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "retime",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "ringreaper",
+      "tier": "C",
+      "group": "ioring"
+    },
+    {
+      "command": "rly",
+      "tier": "C",
+      "group": "lateral"
+    },
+    {
+      "command": "run",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "runbof",
+      "tier": "C",
+      "group": "bof"
+    },
+    {
+      "command": "runrefl",
+      "tier": "C",
+      "group": ""
+    },
+    {
+      "command": "scan",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "screen",
+      "tier": "C",
+      "group": "media"
+    },
+    {
+      "command": "security",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "smb",
+      "tier": "C",
+      "group": "lateral"
+    },
+    {
+      "command": "socks",
+      "tier": "C",
+      "group": ""
+    },
+    {
+      "command": "spearphish",
+      "tier": "B",
+      "group": "mail"
+    },
+    {
+      "command": "spray",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "tcc",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "tunnel",
+      "tier": "C",
+      "group": ""
+    },
+    {
+      "command": "upload",
+      "tier": "A",
+      "group": ""
+    },
+    {
+      "command": "validate",
+      "tier": "B",
+      "group": "lateral"
+    },
+    {
+      "command": "vmloot",
+      "tier": "B",
+      "group": "vmloot"
+    },
+    {
+      "command": "weblogs",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "winrm",
+      "tier": "B",
+      "group": "recon"
+    },
+    {
+      "command": "wql",
+      "tier": "B",
+      "group": "recon"
+    }
+  ]
+}

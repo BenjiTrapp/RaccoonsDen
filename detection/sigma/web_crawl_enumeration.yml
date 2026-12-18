@@ -1,0 +1,134 @@
+title: Web Crawl / Spider Enumeration Against an Application
+id: 4c7e2a90-61b5-4d83-a7f2-0e93b41c5d76
+status: experimental
+description: |
+  Detects the discovery phase of a web assessment: an automated crawl walking an
+  application's surface. Raccoon's Den crawls in-process (pkg/spider) in two
+  modes — parsing the HTML the server sent, or rendering each page in a real
+  Chromium — and both leave the same shape in a web server's access log.
+
+  WHAT IS NOT A SIGNAL HERE, said first because it is where most crawler rules go
+  wrong:
+
+    * THE USER-AGENT. The crawler does not advertise itself: it sends a current
+      Chrome string by default, and in rendering mode the requests come from an
+      actual Chrome. A rule keyed on "katana" or "python-requests" in the UA
+      catches a careless operator and nothing else.
+    * THE REQUEST METHOD. A crawl is almost entirely GET, exactly like a browser.
+
+  WHAT IS a signal, and what this rule keys on: requests for files that exist to
+  be read by MACHINES. A human with a browser never asks for /robots.txt, and a
+  crawl that seeds itself from robots.txt and sitemap.xml asks for both within a
+  second of starting. Legitimate search-engine crawlers do the same thing — which
+  is why the rule's value is entirely in the filter below, and why the ASN/reverse
+  DNS check is not optional.
+
+  THE STRONGER SIGNAL IS CARDINALITY, AND SIGMA CANNOT EXPRESS IT. One client
+  requesting many DISTINCT paths in a short window, with no asset re-requests (a
+  crawler does not re-fetch the logo on every page, a browser's cache does), and
+  with Referer values that trace a breadth-first tree rather than a human's
+  depth-first path. Sigma's aggregation pipe is deprecated and the correlation
+  syntax is not supported by every backend, so that part is written below as a
+  query to run rather than pretended into a detection block.
+
+  SUBFINDER IS NOT DETECTABLE HERE AT ALL. The passive subdomain discovery the
+  same console offers never touches the target: it queries third-party APIs and
+  certificate-transparency logs. No request reaches the application, so no rule
+  over its logs can see it. The defender's lever is on the other side — monitor
+  your OWN certificate-transparency entries (a new cert for a host you did not
+  expect is the same data subfinder reads) and treat the CT log as a public
+  inventory of your names, because it is. That statement is part of this rule on
+  purpose: a detection pack that quietly omits the half it cannot cover implies
+  coverage it does not have.
+references:
+  - pkg/spider/spider.go
+  - pkg/spider/seeds.go
+  - https://attack.mitre.org/techniques/T1595/003/
+  - https://attack.mitre.org/techniques/T1593/
+author: raccoons-den (paired detection)
+date: 2026/10/09
+logsource:
+  category: webserver
+detection:
+  # ONE selection on purpose, not two ORed ones. Measured with pySigma 1.5.1 +
+  # pysigma-backend-splunk 2.1.0: two selections joined by `or` convert to
+  # `A IN (…) OR B IN (…) NOT (filter)` with NO parentheses, and Splunk's
+  # implicit AND binds tighter than OR — so the filter would apply only to the
+  # second branch and every /robots.txt hit from Googlebot would alert. No
+  # condition phrasing fixes it (`1 of x_*`, explicit parentheses in the
+  # condition: all three render identically). A single selection does.
+  crawler_paths:
+    # Files that exist to be read by MACHINES: a person with a browser never
+    # asks for these. Covers the conventional crawler seed list.
+    cs-uri-stem|contains:
+      - '/robots.txt'
+      - '/sitemap.xml'
+      - '/sitemap_index.xml'
+      - '/.well-known/security.txt'
+      - '/crossdomain.xml'
+      - '/.git/'
+      - '/.svn/'
+      - '/.env'
+  known_good_crawlers:
+    # NOT a UA allow-list on its own: verify by reverse DNS + forward lookup
+    # (Google/Bing both publish the procedure) or by ASN. A UA string is free to
+    # type, and an attacker reading this rule will type it.
+    c-useragent|contains:
+      - 'Googlebot'
+      - 'bingbot'
+      - 'DuckDuckBot'
+      - 'Applebot'
+      - 'YandexBot'
+      - 'AhrefsBot'
+      - 'SemrushBot'
+  condition: crawler_paths and not known_good_crawlers
+fields:
+  - c-ip
+  - c-useragent
+  - cs-uri-stem
+  - cs-referer
+  - sc-status
+falsepositives:
+  - Search-engine and SEO crawlers whose User-Agent is not in the list above, and
+    the many smaller ones that exist. Verify by reverse DNS, not by the UA.
+  - Uptime monitors and security scanners you run yourself.
+  - Link-preview fetchers (chat clients, mail gateways) which request
+    /robots.txt before unfurling a link.
+level: low
+tags:
+  - attack.reconnaissance
+  - attack.t1595.003
+  - attack.t1593
+# ── THE PART SIGMA CANNOT SAY ────────────────────────────────────────────────
+# Run these against the same access logs; the rule above is the cheap tripwire,
+# these are what actually identify a crawl.
+#
+# Splunk — distinct-path cardinality per client, which separates a crawl from a
+# session (a human on a 200-page app visits a dozen):
+#   index=web sourcetype=access_combined
+#   | bin _time span=5m
+#   | stats dc(uri_path) AS paths, count AS hits, values(useragent) AS ua BY clientip, _time
+#   | where paths > 40 AND hits > 50
+#   | sort - paths
+#
+# Elastic/KQL — the same idea as a threshold rule: terms on url.path,
+# cardinality > 40 per client.ip over 5m.
+#
+# A crawl's OTHER tell, and the harder one to evade: no cache behaviour. A
+# browser requests /static/app.css once and then has it; a crawler that records
+# assets without fetching them requests it zero times, and one that fetches them
+# requests it once per page. Either pattern differs from a human session:
+#   | stats count BY clientip, uri_path | where uri_path LIKE "%/static/%"
+#
+# WHAT DEFEATS ALL OF THE ABOVE, stated so nobody over-trusts it: a crawl with a
+# per-request delay and a low page budget, spread over hours. The crawler takes a
+# delay parameter, and in rendering mode it is serialised and slow ANYWAY — which
+# makes the loud variant the fast one and the quiet variant the default-looking
+# one. Cardinality thresholds assume the operator is in a hurry; a patient one is
+# indistinguishable from traffic.
+#
+# RENDERING MODE IS HARDER STILL, and this is where a crawler rule loses: the
+# requests come from a real Chrome, in page order, fetching every subresource a
+# browser would — so the "no cache behaviour" tell above inverts. What remains is
+# cardinality and the machine-readable files; the UA, the header order and the
+# subresource pattern are all a genuine browser's.

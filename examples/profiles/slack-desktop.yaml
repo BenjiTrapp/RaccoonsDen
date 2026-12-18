@@ -1,0 +1,40 @@
+# Malleable-C2 profile (ADV-6) — load with:  rascal -profile slack-desktop.yaml
+# or bake it:  kitgen generate --profile slack-desktop.yaml ...
+#
+# Slack desktop (Electron/Chrome) cover story. Pair with the matching loader
+# disguise for an end-to-end cover:
+#   kitgen generate --mode nim-loader --profile slack-desktop.yaml --loader-disguise slack ...
+# Chatty short-poll timing mimics a Slack client's frequent presence/RTM traffic.
+# AUTHORIZED RED-TEAM USE ONLY.
+name: slack-desktop
+desc: Slack-desktop (Electron/Chrome) fingerprinted beacon, chatty short-poll
+
+network:
+  # Slack desktop is Electron -> Chrome UA + chrome TLS ClientHello (coherent).
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Slack/4.38.125 Chrome/124.0.6367.243 Electron/30.0.6 Safari/537.36"
+  tls_hello: chrome
+  headers:
+    Accept-Language: "en-US,en;q=0.9"
+    X-Slack-Version-Ts: "1717000000"
+
+  poll_url: "https://edge.example-msg.com/api/rtm.poll"
+  endpoints:
+    - "/api/rtm.poll"
+    - "/api/presence.set"
+    - "/api/client.counts"
+  tls_mimic_sni: "edge.example-msg.com"
+
+  # Short, chatty polling with modest jitter (a live chat client).
+  poll_min_ms: 3000
+  poll_max_ms: 20000
+
+disguise:
+  process_name: "slack.exe"
+  scrub_argv: true
+
+runtime:
+  sleep_obfuscation: true
+
+keying:
+  require_domain_suffix: "corp.example.com"
+  abort_if_debugged: true

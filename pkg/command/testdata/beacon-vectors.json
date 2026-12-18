@@ -1,0 +1,457 @@
+{
+  "note": "Conformance vectors for `retime` and `reident` (pkg/command/retime.go, reident.go) on a rascal with NO HTTPS-polling beacon — which is every rascal launched without -poll-url or a profile poll_url, and every build of the Rust core. NORMATIVE: an implementation is correct when, for every vector, it produces `err_text` byte for byte from `command` and `args`; and when its tokeniser reproduces `split_args`. THESE ARE NOT CAPABILITY REFUSALS. The command is CARRIED and the beacon is absent, so the answer is the `unavailable` sentence and the operator's next step is to launch with a beacon — not to rebuild a wider profile. A core that answered the capability stub here would send them to the wrong fix. ARGUMENTS ARE VALIDATED BEFORE THE HOOK IS CONSULTED, which is the ordering a port gets wrong: on a beaconless rascal the hook is always absent, so checking it first is the obvious shortcut and it reports `unavailable` for a mistyped flag. `retime-burst-garbage` and `reident-header-no-separator` are the rows that catch it. A FLAG PARSE FAILURE IS THE USAGE LINE (`retime_usage`, `reident_usage`) and not the flag package's own prose, so an unknown flag, a missing value and a malformed duration all produce the same constant — a port needs no duration-parser error text. VALIDATION RUNS ONLY ON FLAGS THAT WERE SET, so defaults are never checked. `reident` SPLITS HONOURING QUOTES and `retime` splits on whitespace: a User-Agent and a header value contain spaces and retime's arguments are all token-shaped. An unclosed quote is an error with its OWN message, before the parser runs. A HEADER SEPARATOR IS \":\" OR \"=\", whichever appears first, and an empty value is legal and means delete. WHAT THIS FILE DOES NOT DEFINE: anything a rascal WITH a beacon answers — the cadence report, the applied-change summary, and the hook's own validation of the merged timing — because a second implementation with no beacon can never reach it; the accepted --tls-hello tokens beyond their presence in `tls_hellos`; and the effect of either command, which is a beacon's behaviour and not a reply. Regenerate with: go test ./pkg/command/ -run TestBeaconVectorsFileIsCurrent -update-beacon",
+  "constants": {
+    "header_separators": [
+      ":",
+      "="
+    ],
+    "hour_range": [
+      0,
+      23
+    ],
+    "on_off_false": [
+      "off",
+      "false",
+      "0",
+      "no"
+    ],
+    "on_off_true": [
+      "on",
+      "true",
+      "1",
+      "yes"
+    ],
+    "quote_characters": [
+      "'",
+      "\""
+    ],
+    "reident_unavailable": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+    "reident_usage": "usage: reident [--user-agent \"Mozilla/5.0 …\"] [--tls-hello chrome|firefox|safari|edge|ios|randomized] [--header \"X-Foo: bar\" ...] [--clear-headers]  (bare `reident` reports the current identity; empty --header value deletes that header)",
+    "retime_splits_quotes": false,
+    "retime_unavailable": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+    "retime_usage": "usage: retime [--poll-min 30s] [--poll-max 2m] [--poll-jitter 20] [--jitter-sigma 0.8] [--jitter-max 12] [--jitter-burst on|off] [--work-hours 9-17] [--sleep-hours 23-7]  (bare `retime` reports the current cadence)",
+    "tls_hellos": [
+      "",
+      "chrome",
+      "chromium",
+      "firefox",
+      "safari",
+      "edge",
+      "ios",
+      "randomized",
+      "random"
+    ],
+    "whitespace": [
+      " ",
+      "\t",
+      "\n"
+    ]
+  },
+  "vectors": [
+    {
+      "name": "retime-bare",
+      "command": "retime",
+      "args": "",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a bare retime reports the current cadence on a beaconful rascal; here it is the unavailable sentence, and NOT a capability refusal — the command is carried and the beacon is missing"
+    },
+    {
+      "name": "retime-valid-flags",
+      "command": "retime",
+      "args": "--poll-min 30s --poll-max 2m --poll-jitter 20",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "well-formed arguments still end in unavailable: the hook is what is absent"
+    },
+    {
+      "name": "retime-burst-on",
+      "command": "retime",
+      "args": "--jitter-burst on",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "on|off|true|false|1|0|yes|no are all accepted, case-insensitively"
+    },
+    {
+      "name": "retime-burst-garbage",
+      "command": "retime",
+      "args": "--jitter-burst maybe",
+      "err_text": "--jitter-burst: want on|off, got \"maybe\"",
+      "why": "THE ORDERING VECTOR. The argument is rejected on a rascal with no beacon at all, because validation runs BEFORE the hook is consulted. A port that checked the hook first answers \"unavailable\" and sends the operator looking for a beacon instead of their own typo"
+    },
+    {
+      "name": "retime-work-hours-ok",
+      "command": "retime",
+      "args": "--work-hours 9-17",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a valid window still reaches the unavailable answer"
+    },
+    {
+      "name": "retime-work-hours-not-a-range",
+      "command": "retime",
+      "args": "--work-hours 9",
+      "err_text": "--work-hours: want START-END (0..23), got \"9\"",
+      "why": "the --work-hours prefix is added by the caller and the inner message is the parser's own: two layers of wording that a port must join the same way"
+    },
+    {
+      "name": "retime-work-hours-bad-start",
+      "command": "retime",
+      "args": "--work-hours x-17",
+      "err_text": "--work-hours: bad start hour \"x\"",
+      "why": "the bad component is quoted back, and it is the UNTRIMMED one"
+    },
+    {
+      "name": "retime-work-hours-out-of-range",
+      "command": "retime",
+      "args": "--work-hours 9-25",
+      "err_text": "--work-hours: hours must be within 0..23 (got 9-25)",
+      "why": "0..23, and the message echoes the parsed pair rather than the raw string"
+    },
+    {
+      "name": "retime-sleep-hours-equal-is-valid",
+      "command": "retime",
+      "args": "--sleep-hours 3-3",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "start == end is a legal \"disabled\" window, so this is unavailable and not a range error. A port that refused it would reject a setting the reference takes"
+    },
+    {
+      "name": "retime-wrapping-window-is-valid",
+      "command": "retime",
+      "args": "--sleep-hours 23-7",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a window that wraps midnight is fine; the scheduler handles it"
+    },
+    {
+      "name": "retime-unknown-flag",
+      "command": "retime",
+      "args": "--nope 1",
+      "err_text": "usage: retime [--poll-min 30s] [--poll-max 2m] [--poll-jitter 20] [--jitter-sigma 0.8] [--jitter-max 12] [--jitter-burst on|off] [--work-hours 9-17] [--sleep-hours 23-7]  (bare `retime` reports the current cadence)",
+      "why": "a parse failure is the USAGE line, not the flag package's prose — which is what makes it portable"
+    },
+    {
+      "name": "retime-malformed-duration",
+      "command": "retime",
+      "args": "--poll-min soon",
+      "err_text": "usage: retime [--poll-min 30s] [--poll-max 2m] [--poll-jitter 20] [--jitter-sigma 0.8] [--jitter-max 12] [--jitter-burst on|off] [--work-hours 9-17] [--sleep-hours 23-7]  (bare `retime` reports the current cadence)",
+      "why": "same usage line: the duration parser's own wording never reaches the operator"
+    },
+    {
+      "name": "retime-missing-value",
+      "command": "retime",
+      "args": "--poll-min",
+      "err_text": "usage: retime [--poll-min 30s] [--poll-max 2m] [--poll-jitter 20] [--jitter-sigma 0.8] [--jitter-max 12] [--jitter-burst on|off] [--work-hours 9-17] [--sleep-hours 23-7]  (bare `retime` reports the current cadence)",
+      "why": "and again, so a port needs no duration parser error text at all"
+    },
+    {
+      "name": "retime-positional-argument",
+      "command": "retime",
+      "args": "nonsense",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "PARSING STOPS at the first non-flag argument and the rest are left as positionals — it is NOT an error. So a stray word reaches the hook check and answers unavailable, while an unknown FLAG answers with the usage line. A port that refused any unrecognised token conflates the two"
+    },
+    {
+      "name": "retime-flag-after-positional-is-ignored",
+      "command": "retime",
+      "args": "nonsense --jitter-burst maybe",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "and because parsing stopped, the invalid --jitter-burst is never seen: this is unavailable, not the burst error. The vector exists because it looks like a validation hole and is the reference's behaviour"
+    },
+    {
+      "name": "retime-equals-form",
+      "command": "retime",
+      "args": "--poll-min=30s",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "name=value is accepted as well as name value"
+    },
+    {
+      "name": "retime-single-dash",
+      "command": "retime",
+      "args": "-poll-min 30s",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "ONE dash is the same flag: Go's flag package does not distinguish, so a port that required two would answer the usage line for a form operators type"
+    },
+    {
+      "name": "retime-double-dash-ends-flags",
+      "command": "retime",
+      "args": "-- --jitter-burst maybe",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a bare -- ends flag parsing, so the invalid value is a positional and never validated"
+    },
+    {
+      "name": "retime-jitter-hex",
+      "command": "retime",
+      "args": "--poll-jitter 0x14",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "flag parses an int with BASE 0, so a 0x prefix is a number. A port using a decimal-only parser answers with the usage line instead"
+    },
+    {
+      "name": "retime-jitter-underscores",
+      "command": "retime",
+      "args": "--poll-jitter 1_0",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "base 0 also permits digit separators"
+    },
+    {
+      "name": "retime-jitter-negative",
+      "command": "retime",
+      "args": "--poll-jitter -5",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a negative count parses here; the hook is what would have rejected it, and on a beaconless rascal nothing does"
+    },
+    {
+      "name": "retime-sigma-exponent",
+      "command": "retime",
+      "args": "--jitter-sigma 1e-3",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "ParseFloat takes exponent form"
+    },
+    {
+      "name": "retime-sigma-hex-float",
+      "command": "retime",
+      "args": "--jitter-sigma 0x1p-2",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "ParseFloat takes HEX FLOATS and Rust's own parser does not, so this row is the only thing holding that branch of the port honest. Nobody types one; without the row the branch would be untested code guessing at a reference"
+    },
+    {
+      "name": "retime-sigma-nan",
+      "command": "retime",
+      "args": "--jitter-sigma NaN",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "and NaN, which is a float as far as the parser is concerned"
+    },
+    {
+      "name": "retime-duration-zero-needs-no-unit",
+      "command": "retime",
+      "args": "--poll-min 0",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a bare 0 is the ONE duration that needs no unit; 5 alone is not"
+    },
+    {
+      "name": "retime-duration-bare-number",
+      "command": "retime",
+      "args": "--poll-min 5",
+      "err_text": "usage: retime [--poll-min 30s] [--poll-max 2m] [--poll-jitter 20] [--jitter-sigma 0.8] [--jitter-max 12] [--jitter-burst on|off] [--work-hours 9-17] [--sleep-hours 23-7]  (bare `retime` reports the current cadence)",
+      "why": "a missing unit IS a parse failure, so this is the usage line while 0 is not — the pair a port gets wrong in one direction or the other"
+    },
+    {
+      "name": "retime-duration-compound",
+      "command": "retime",
+      "args": "--poll-min 1h30m",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "several unit groups in one value"
+    },
+    {
+      "name": "retime-duration-fractional",
+      "command": "retime",
+      "args": "--poll-min 1.5h",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a decimal mantissa is legal"
+    },
+    {
+      "name": "retime-duration-leading-dot",
+      "command": "retime",
+      "args": "--poll-min .5s",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "digits may be absent before the point"
+    },
+    {
+      "name": "retime-duration-micro-sign",
+      "command": "retime",
+      "args": "--poll-min 100µs",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "the micro unit has three spellings and this is the non-ASCII one, which a port matching bytes rather than units would miss"
+    },
+    {
+      "name": "retime-duration-negative",
+      "command": "retime",
+      "args": "--poll-min -5s",
+      "err_text": "retime unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a negative duration parses; again the hook is what would refuse it"
+    },
+    {
+      "name": "reident-bare",
+      "command": "reident",
+      "args": "",
+      "err_text": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "the same shape as retime's: carried command, absent beacon"
+    },
+    {
+      "name": "reident-user-agent-with-spaces",
+      "command": "reident",
+      "args": "--user-agent \"Mozilla/5.0 (Windows NT 10.0) Gecko\"",
+      "err_text": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "THE QUOTE VECTOR. reident splits honouring quotes, so this is ONE token. A port that split on whitespace sees --user-agent \"Mozilla/5.0 and then four stray arguments, and reports the usage line for a correct command"
+    },
+    {
+      "name": "reident-tls-hello-ok",
+      "command": "reident",
+      "args": "--tls-hello firefox",
+      "err_text": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "an accepted token, matched case-insensitively after trimming"
+    },
+    {
+      "name": "reident-tls-hello-unknown",
+      "command": "reident",
+      "args": "--tls-hello netscape",
+      "err_text": "--tls-hello: want chrome|firefox|safari|edge|ios|randomized, got \"netscape\"",
+      "why": "the rejected value is quoted back RAW, not lower-cased: the operator sees what they typed"
+    },
+    {
+      "name": "reident-tls-hello-empty-is-valid",
+      "command": "reident",
+      "args": "--tls-hello \"\"",
+      "err_text": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "empty is the Chrome default and IS in the accepted set, so this is unavailable and not a value error — the kind of row a port drops"
+    },
+    {
+      "name": "reident-header-colon",
+      "command": "reident",
+      "args": "--header \"X-Foo: bar\"",
+      "err_text": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "the ordinary form"
+    },
+    {
+      "name": "reident-header-equals",
+      "command": "reident",
+      "args": "--header X-Foo=bar",
+      "err_text": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "\"=\" is a separator too, and IndexAny takes whichever comes FIRST"
+    },
+    {
+      "name": "reident-header-empty-value-is-a-delete",
+      "command": "reident",
+      "args": "--header \"X-Foo:\"",
+      "err_text": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "an empty value is legal and means delete, so this reaches the hook check"
+    },
+    {
+      "name": "reident-header-no-separator",
+      "command": "reident",
+      "args": "--header XFoo",
+      "err_text": "--header \"XFoo\": want \"Name: value\" (empty value deletes)",
+      "why": "and this does not: the header error comes before the hook, like retime's"
+    },
+    {
+      "name": "reident-header-empty-name",
+      "command": "reident",
+      "args": "--header \": bar\"",
+      "err_text": "--header \": bar\": empty header name",
+      "why": "a nameless header is refused with its own message, not the no-separator one"
+    },
+    {
+      "name": "reident-unclosed-quote",
+      "command": "reident",
+      "args": "--user-agent \"Mozilla",
+      "err_text": "unclosed \" quote in arguments",
+      "why": "NOT the usage line: the tokeniser fails before the flag parser runs, and its message names the quote character. A port that returned usage here would hide a truncated argument"
+    },
+    {
+      "name": "reident-clear-headers",
+      "command": "reident",
+      "args": "--clear-headers",
+      "err_text": "reident unavailable: this rascal has no HTTPS-polling beacon (launch with -poll-url or a profile poll_url)",
+      "why": "a bool flag needs no value and is still only visited when set"
+    }
+  ],
+  "split_args": [
+    {
+      "name": "plain",
+      "raw": "--a b --c d",
+      "tokens": [
+        "--a",
+        "b",
+        "--c",
+        "d"
+      ],
+      "error": "",
+      "why": "whitespace separates when nothing is quoted"
+    },
+    {
+      "name": "double-quoted-value-with-spaces",
+      "raw": "--ua \"a b c\"",
+      "tokens": [
+        "--ua",
+        "a b c"
+      ],
+      "error": "",
+      "why": "the quotes are REMOVED and the spaces kept"
+    },
+    {
+      "name": "single-quoted",
+      "raw": "--ua 'a b'",
+      "tokens": [
+        "--ua",
+        "a b"
+      ],
+      "error": "",
+      "why": "either quote character works"
+    },
+    {
+      "name": "adjacent-quotes-join",
+      "raw": "--ua \"a\"\"b\"",
+      "tokens": [
+        "--ua",
+        "ab"
+      ],
+      "error": "",
+      "why": "quoting does not start a new token, so these concatenate — a port that emitted two tokens would split one argument in half"
+    },
+    {
+      "name": "empty-quoted-token-survives",
+      "raw": "--ua \"\"",
+      "tokens": [
+        "--ua",
+        ""
+      ],
+      "error": "",
+      "why": "an explicitly empty argument is a token, which is how --tls-hello \"\" reaches the parser at all. A tokeniser that dropped empties would turn it into a bare --tls-hello and change the error"
+    },
+    {
+      "name": "tabs-and-newlines-separate",
+      "raw": "--a\tb\n--c",
+      "tokens": [
+        "--a",
+        "b",
+        "--c"
+      ],
+      "error": "",
+      "why": "all three whitespace characters the reference lists, and no others"
+    },
+    {
+      "name": "leading-and-trailing-space",
+      "raw": "  --a  ",
+      "tokens": [
+        "--a"
+      ],
+      "error": "",
+      "why": "no empty tokens from padding"
+    },
+    {
+      "name": "quote-inside-a-word",
+      "raw": "a\"b c\"d",
+      "tokens": [
+        "ab cd"
+      ],
+      "error": "",
+      "why": "the quote toggles mid-token; nothing is escaped and a backslash is literal"
+    },
+    {
+      "name": "unclosed-double",
+      "raw": "--ua \"abc",
+      "tokens": null,
+      "error": "unclosed \" quote in arguments",
+      "why": "an error rather than a silent truncation, and the message names the character"
+    },
+    {
+      "name": "unclosed-single",
+      "raw": "--ua 'abc",
+      "tokens": null,
+      "error": "unclosed ' quote in arguments",
+      "why": "the same for the other quote"
+    },
+    {
+      "name": "nothing",
+      "raw": "",
+      "tokens": null,
+      "error": "",
+      "why": "an empty argument string is no tokens, not one empty token"
+    }
+  ]
+}

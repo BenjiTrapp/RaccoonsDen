@@ -1,0 +1,144 @@
+title: Kerberoasting via Kerbeus BOF (RC4 service-ticket request)
+name: kerberoast_rc4_tgs
+id: e2a7c3f1-5b64-4d09-8f2a-9c1e6b70d4a5
+status: experimental
+description: |
+  Detects service-ticket (TGS) roasting driven by the catalogued kerbeus toolkit
+  (github.com/RalfHacker/Kerbeus-BOF, no license — catalogued under Kerberos, NOT
+  vendored) which reimplements Rubeus features as BOFs (krb_kerberoasting,
+  krb_asktgs, krb_s4u, krb_tgtdeleg, …).
+
+  The reliable server-side signal is a KDC 4769 (Kerberos Service Ticket
+  Operations) burst requesting RC4 (encryption type 0x17) tickets for many
+  service accounts from a single client — the classic kerberoasting shape,
+  independent of the specific tool. AS-REP roasting (krb_asreproasting) shows as
+  4768 requests for accounts with pre-auth not required (see the companion doc).
+
+  HONEST SCOPE:
+    * The RC4 (0x17) downgrade is the strong signal. If the operator requests AES
+      (0x12) tickets, the encryption-type filter no longer fires — fall back to
+      the request-volume/many-SPNs-from-one-account analytic.
+    * A single roast of one SPN looks identical to legitimate service auth. The
+      detection is the BURST across many distinct service accounts, expressed as
+      a Sigma CORRELATION below (value_count over ServiceName, grouped by
+      IpAddress). It used to be the deprecated aggregation pipe
+      (`… | count(ServiceName) by IpAddress > 8`), which pySigma no longer parses
+      at all — so the rule converted for NO backend while reading as coverage.
+      Tune the threshold and window to your baseline.
+    * krb_tgtdeleg / krb_s4u / krb_ptt manipulate tickets without a roast-shaped
+      4769 burst and are much harder to see here — correlate with anomalous TGS
+      usage and LSASS ticket injection telemetry instead.
+  PREREQUISITES: KDC audit for Kerberos Service Ticket Operations (4769) and
+  Authentication Service (4768) enabled on Domain Controllers.
+references:
+  - https://github.com/RalfHacker/Kerbeus-BOF
+  - pkg/bof/armory/catalog.go
+  - https://attack.mitre.org/techniques/T1558/003/   # Kerberoasting
+  - https://attack.mitre.org/techniques/T1558/004/   # AS-REP Roasting
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  service: security
+detection:
+  tgs:
+    EventID: 4769
+    TicketEncryptionType: '0x17'   # RC4-HMAC
+  filter_machine:
+    ServiceName|endswith: '$'       # machine-account service tickets are routine
+  filter_krbtgt:
+    ServiceName: 'krbtgt'
+  condition: tgs and not filter_machine and not filter_krbtgt
+fields:
+  - IpAddress
+  - TargetUserName
+  - ServiceName
+  - TicketEncryptionType
+  - TicketOptions
+falsepositives:
+  - Legacy applications and scanners that request RC4 tickets in bulk. Baseline
+    known service-account consumers; the anomaly is many DISTINCT SPNs from one
+    client in a short window.
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1558.003
+---
+title: AS-REP Roasting via Kerbeus BOF (Pre-Auth-Not-Required TGT Requests)
+id: 7d0b91a4-3e26-4c8f-a51d-6f2c084b9e73
+status: experimental
+description: |
+  Companion to the kerberoasting rule: detects krb_asreproasting (Kerbeus BOF)
+  requesting AS-REP material for accounts that do NOT require Kerberos pre-auth
+  (DONT_REQ_PREAUTH). Server-side this appears as KDC 4768 (Authentication
+  Service) events with pre-authentication type 0 for such accounts, ideally in a
+  burst.
+
+  HONEST SCOPE: 4768 with PreAuthType 0 is only anomalous for accounts that are
+  NOT expected to have pre-auth disabled — you must join against your directory's
+  set of DONT_REQ_PREAUTH accounts (a small baseline). A single request is normal
+  for a genuinely pre-auth-exempt account; the roast is the fan-out. Encryption
+  downgrade (RC4) reinforces the signal but AES-requested variants weaken it.
+references:
+  - https://github.com/RalfHacker/Kerbeus-BOF
+  - https://attack.mitre.org/techniques/T1558/004/
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  service: security
+detection:
+  asrep:
+    EventID: 4768
+    PreAuthType: '0'
+  condition: asrep
+fields:
+  - IpAddress
+  - TargetUserName
+  - PreAuthType
+  - TicketEncryptionType
+falsepositives:
+  - Accounts legitimately configured without pre-auth. Maintain the small
+    baseline of expected DONT_REQ_PREAUTH principals and alert on deviations or
+    on many such requests from one source.
+level: medium
+tags:
+  - attack.credential_access
+  - attack.t1558.004
+---
+title: Kerberoasting burst — many distinct SPNs roasted from one source
+id: 1d8f36b2-74ae-4c51-b0e9-3a76c52df418
+status: experimental
+description: |
+  The aggregation half of the Kerberoasting detection: more than eight DISTINCT
+  service names requested with RC4-HMAC from one source address inside five
+  minutes. A single RC4 service ticket is indistinguishable from legitimate
+  service authentication, so the count is the detection and the base rule alone
+  is deliberately not alertable.
+
+  This replaces a deprecated Sigma aggregation pipe
+  (`… | count(ServiceName) by IpAddress > 8`). pySigma no longer parses that
+  syntax at all, so the rule converted for NO backend while still reading as
+  coverage in the corpus — the worst failure mode a detection rule has.
+references:
+  - https://github.com/RalfHacker/Kerbeus-BOF
+  - https://attack.mitre.org/techniques/T1558/003/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.credential_access
+  - attack.t1558.003
+correlation:
+  type: value_count
+  rules:
+    - kerberoast_rc4_tgs
+  group-by:
+    - IpAddress
+  timespan: 5m
+  condition:
+    gte: 9
+    field: ServiceName
+falsepositives:
+  - A vulnerability scanner or inventory tool enumerating SPNs will look identical; allowlist its source address
+  - Legacy applications on hosts that still negotiate RC4 for many services
+level: high

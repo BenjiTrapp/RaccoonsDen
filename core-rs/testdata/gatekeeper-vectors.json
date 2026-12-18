@@ -1,0 +1,258 @@
+{
+  "note": "Conformance vectors for `gatekeeper` (pkg/command/gatekeeper.go), which reports — or strips — the com.apple.quarantine extended attribute. NORMATIVE: an implementation is correct when it parses every `args` line to the same path and flags, and renders every `reports` state to the same `text` and `json` byte for byte. THE SENTENCES ARE THE CONTRACT. This command reads ONE extended attribute: it does not verify a code signature and does not check notarization, which are Gatekeeper's other inputs. So 'no quarantine' means 'Gatekeeper will not assess this on a default Mac' and NOT 'Apple trusts this', and every verdict carries a note saying so. An operator who read a paraphrase would draw the wrong conclusion about a payload, so a port that shortened these strings would be wrong in the dangerous direction. OFF-DARWIN IT REPORTS NO RESULT, not a clean one: `supported:false` and an assessment that says to run it on the target. `off-target` is the row that catches a port answering 'not quarantined' on Linux. A MISSING ATTRIBUTE IS NOT AN ERROR — ENOATTR is the ordinary 'Gatekeeper will not gate this' state — and `clear` IS IDEMPOTENT, reporting a no-op rather than claiming it stripped something. THE FLAGS are bare words matched case-insensitively after trimming, also in their `=true`/`=1`/`=yes`/`=on` forms. `clear=false` MATCHES NOTHING, so it is not a negation: it falls through and becomes the PATH, and `clear=false /tmp/x` reports on a file called `clear=false`. Dashes are not stripped, unlike scan's flags. The FIRST non-flag token is the path and a second is silently ignored. THE JSON OMITS EMPTY FIELDS, so a verdict with no value and no notes is a shorter object and an operator's parser sees different keys. WHAT THIS FILE DOES NOT DEFINE: the xattr syscalls; whether a given file is quarantined, which is host state; code signing and notarization, which this command deliberately does not look at; and SetQuarantine, which exists for tests and has no command. Regenerate with: go test ./pkg/command/ -run TestGatekeeperVectorsFileIsCurrent -update-gk",
+  "constants": {
+    "checks_notarization": false,
+    "checks_signature": false,
+    "clear_idempotent": true,
+    "flag_true_forms": [
+      "",
+      "=true",
+      "=1",
+      "=yes",
+      "=on"
+    ],
+    "flags": [
+      "clear",
+      "json"
+    ],
+    "missing_is_error": false,
+    "quarantine_attr": "com.apple.quarantine",
+    "supported_on": [
+      "darwin"
+    ],
+    "usage": "usage: gatekeeper \u003cpath\u003e [clear] [json]"
+  },
+  "flags": [
+    {
+      "token": "clear",
+      "name": "clear",
+      "matches": true,
+      "why": "the bare form"
+    },
+    {
+      "token": "CLEAR",
+      "name": "clear",
+      "matches": true,
+      "why": "lower-cased before matching"
+    },
+    {
+      "token": " clear ",
+      "name": "clear",
+      "matches": true,
+      "why": "and trimmed"
+    },
+    {
+      "token": "clear=true",
+      "name": "clear",
+      "matches": true,
+      "why": "the explicit forms are accepted"
+    },
+    {
+      "token": "clear=1",
+      "name": "clear",
+      "matches": true,
+      "why": "…"
+    },
+    {
+      "token": "clear=yes",
+      "name": "clear",
+      "matches": true,
+      "why": "…"
+    },
+    {
+      "token": "clear=on",
+      "name": "clear",
+      "matches": true,
+      "why": "…"
+    },
+    {
+      "token": "clear=false",
+      "name": "clear",
+      "matches": false,
+      "why": "NOT a negation: `clear=false` matches nothing, so it falls through and becomes the PATH if none was given yet. Recorded because it looks like a way to turn the flag off and is not"
+    },
+    {
+      "token": "--clear",
+      "name": "clear",
+      "matches": false,
+      "why": "dashes are NOT stripped here, unlike scan's flags: this command's tokens are bare words, and `--clear` would be taken for a path"
+    },
+    {
+      "token": "json",
+      "name": "json",
+      "matches": true,
+      "why": "the other flag"
+    }
+  ],
+  "args": [
+    {
+      "args": "/tmp/x",
+      "path": "/tmp/x",
+      "clear": false,
+      "json": false,
+      "error": "",
+      "why": "a path alone: report only"
+    },
+    {
+      "args": "/tmp/x clear",
+      "path": "/tmp/x",
+      "clear": true,
+      "json": false,
+      "error": "",
+      "why": "the path then the flag"
+    },
+    {
+      "args": "clear /tmp/x",
+      "path": "/tmp/x",
+      "clear": true,
+      "json": false,
+      "error": "",
+      "why": "ORDER DOES NOT MATTER: flags are recognised wherever they are and the first non-flag token is the path"
+    },
+    {
+      "args": "/tmp/x json",
+      "path": "/tmp/x",
+      "clear": false,
+      "json": true,
+      "error": "",
+      "why": "machine-readable"
+    },
+    {
+      "args": "/tmp/x clear json",
+      "path": "/tmp/x",
+      "clear": true,
+      "json": true,
+      "error": "",
+      "why": "both"
+    },
+    {
+      "args": "/tmp/x /tmp/y",
+      "path": "/tmp/x",
+      "clear": false,
+      "json": false,
+      "error": "",
+      "why": "a SECOND path is silently ignored — the first wins. Recorded rather than made an error, because that is the reference's behaviour"
+    },
+    {
+      "args": "clear=false /tmp/x",
+      "path": "clear=false",
+      "clear": false,
+      "json": false,
+      "error": "",
+      "why": "THE CONSEQUENCE OF clear=false MATCHING NOTHING: it becomes the path, and the real path is then the ignored second one. The operator gets a report about a file called `clear=false`"
+    },
+    {
+      "args": "",
+      "path": "",
+      "clear": false,
+      "json": false,
+      "error": "usage: gatekeeper \u003cpath\u003e [clear] [json]",
+      "why": "no path at all"
+    },
+    {
+      "args": "clear json",
+      "path": "",
+      "clear": false,
+      "json": false,
+      "error": "usage: gatekeeper \u003cpath\u003e [clear] [json]",
+      "why": "flags only: there is still no path"
+    }
+  ],
+  "reports": [
+    {
+      "name": "off-target",
+      "path": "/tmp/x",
+      "supported": false,
+      "quarantine_present": false,
+      "quarantine_value": "",
+      "cleared": false,
+      "assessment": "com.apple.quarantine is a macOS-only attribute — run this ON the target macOS host; here it cannot be read",
+      "notes": [
+        "off-target: reporting no result rather than a misleading 'clean' verdict"
+      ],
+      "err": "",
+      "text": "Gatekeeper: /tmp/x\n  ⚠  com.apple.quarantine is a macOS-only attribute — run this ON the target macOS host; here it cannot be read\n  ⚠  off-target: reporting no result rather than a misleading 'clean' verdict",
+      "json": "{\"path\":\"/tmp/x\",\"supported\":false,\"quarantine_present\":false,\"assessment\":\"com.apple.quarantine is a macOS-only attribute — run this ON the target macOS host; here it cannot be read\",\"notes\":[\"off-target: reporting no result rather than a misleading 'clean' verdict\"]}",
+      "why": "THE MOST IMPORTANT ROW. On Linux the command must report NO RESULT. A port that answered 'not quarantined' here would tell an operator their payload launches unassessed on a Mac it has never touched"
+    },
+    {
+      "name": "quarantined",
+      "path": "/tmp/x",
+      "supported": true,
+      "quarantine_present": true,
+      "quarantine_value": "0083;68f0a1b2;Safari;",
+      "cleared": false,
+      "assessment": "QUARANTINED — Gatekeeper WILL assess this on first launch; an unsigned/un-notarized bundle is blocked or prompts. `clear` strips it.",
+      "notes": [
+        "this checks ONLY the quarantine xattr, not code signature/notarization"
+      ],
+      "err": "",
+      "text": "Gatekeeper: /tmp/x\n  quarantine: present=true  value=\"0083;68f0a1b2;Safari;\"\n  QUARANTINED — Gatekeeper WILL assess this on first launch; an unsigned/un-notarized bundle is blocked or prompts. `clear` strips it.\n  ⚠  this checks ONLY the quarantine xattr, not code signature/notarization",
+      "json": "{\"path\":\"/tmp/x\",\"supported\":true,\"quarantine_present\":true,\"quarantine_value\":\"0083;68f0a1b2;Safari;\",\"assessment\":\"QUARANTINED — Gatekeeper WILL assess this on first launch; an unsigned/un-notarized bundle is blocked or prompts. `clear` strips it.\",\"notes\":[\"this checks ONLY the quarantine xattr, not code signature/notarization\"]}",
+      "why": "the attribute's raw value is reported verbatim: it names the app that set it"
+    },
+    {
+      "name": "not-quarantined",
+      "path": "/tmp/x",
+      "supported": true,
+      "quarantine_present": false,
+      "quarantine_value": "",
+      "cleared": false,
+      "assessment": "NOT quarantined — Gatekeeper will NOT assess this on a default Mac; even an unsigned bundle launches without a prompt (the goal of a non-quarantining/SMB delivery).",
+      "notes": [
+        "this checks ONLY the quarantine xattr, not code signature/notarization"
+      ],
+      "err": "",
+      "text": "Gatekeeper: /tmp/x\n  quarantine: present=false\n  NOT quarantined — Gatekeeper will NOT assess this on a default Mac; even an unsigned bundle launches without a prompt (the goal of a non-quarantining/SMB delivery).\n  ⚠  this checks ONLY the quarantine xattr, not code signature/notarization",
+      "json": "{\"path\":\"/tmp/x\",\"supported\":true,\"quarantine_present\":false,\"assessment\":\"NOT quarantined — Gatekeeper will NOT assess this on a default Mac; even an unsigned bundle launches without a prompt (the goal of a non-quarantining/SMB delivery).\",\"notes\":[\"this checks ONLY the quarantine xattr, not code signature/notarization\"]}",
+      "why": "and the note is still attached: 'not assessed' is not 'trusted', and the difference is the whole reason this command exists"
+    },
+    {
+      "name": "cleared",
+      "path": "/tmp/x",
+      "supported": true,
+      "quarantine_present": false,
+      "quarantine_value": "0083;68f0a1b2;Safari;",
+      "cleared": true,
+      "assessment": "quarantine attribute STRIPPED — Gatekeeper will no longer assess this path on launch (active evasion; authorized-lab-only)",
+      "notes": [
+        "code signing / notarization are NOT checked here; 'cleared' ≠ 'trusted by Apple'",
+        "a quarantined copy (browser/Mail/AirDrop) would re-acquire the attribute"
+      ],
+      "err": "",
+      "text": "Gatekeeper: /tmp/x\n  quarantine: present=false  value=\"0083;68f0a1b2;Safari;\"  (cleared)\n  quarantine attribute STRIPPED — Gatekeeper will no longer assess this path on launch (active evasion; authorized-lab-only)\n  ⚠  code signing / notarization are NOT checked here; 'cleared' ≠ 'trusted by Apple'\n  ⚠  a quarantined copy (browser/Mail/AirDrop) would re-acquire the attribute",
+      "json": "{\"path\":\"/tmp/x\",\"supported\":true,\"quarantine_present\":false,\"quarantine_value\":\"0083;68f0a1b2;Safari;\",\"cleared\":true,\"assessment\":\"quarantine attribute STRIPPED — Gatekeeper will no longer assess this path on launch (active evasion; authorized-lab-only)\",\"notes\":[\"code signing / notarization are NOT checked here; 'cleared' ≠ 'trusted by Apple'\",\"a quarantined copy (browser/Mail/AirDrop) would re-acquire the attribute\"]}",
+      "why": "TWO notes, and the second is the one an operator forgets: a later download of the same file is quarantined again"
+    },
+    {
+      "name": "clear-was-a-noop",
+      "path": "/tmp/x",
+      "supported": true,
+      "quarantine_present": false,
+      "quarantine_value": "",
+      "cleared": false,
+      "assessment": "no quarantine attribute present — nothing to clear; Gatekeeper already will not assess this path",
+      "notes": [
+        "clear was a no-op (idempotent)"
+      ],
+      "err": "",
+      "text": "Gatekeeper: /tmp/x\n  quarantine: present=false\n  no quarantine attribute present — nothing to clear; Gatekeeper already will not assess this path\n  ⚠  clear was a no-op (idempotent)",
+      "json": "{\"path\":\"/tmp/x\",\"supported\":true,\"quarantine_present\":false,\"assessment\":\"no quarantine attribute present — nothing to clear; Gatekeeper already will not assess this path\",\"notes\":[\"clear was a no-op (idempotent)\"]}",
+      "why": "`cleared` stays FALSE: the command must not claim it stripped something that was not there"
+    },
+    {
+      "name": "read-failed",
+      "path": "/tmp/x",
+      "supported": true,
+      "quarantine_present": false,
+      "quarantine_value": "",
+      "cleared": false,
+      "assessment": "",
+      "notes": null,
+      "err": "permission denied",
+      "text": "Gatekeeper: /tmp/x\n  quarantine: present=false\n  \n  error: permission denied",
+      "json": "{\"path\":\"/tmp/x\",\"supported\":true,\"quarantine_present\":false,\"assessment\":\"\",\"error\":\"permission denied\"}",
+      "why": "an error is reported IN the report as well as returned, so the JSON form carries it too"
+    }
+  ]
+}

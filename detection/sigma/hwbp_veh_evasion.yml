@@ -1,0 +1,160 @@
+title: AMSI/ETW Bypass via Hardware Breakpoints on a telemetry function
+name: hwbp_breakpoint_on_telemetry
+id: fa1542f7-a04e-4ede-876e-b0a98b523d01
+status: experimental
+description: |
+  Detects the hwbp-guard BOF (bof-src/hwbp): a no-patch AMSI/ETW bypass. Instead
+  of overwriting the AmsiScanBuffer / EtwEventWrite prologue (see amsi_patch.yml /
+  etw_patch.yml), it arms an EXECUTE hardware breakpoint on those functions via the
+  thread debug registers (Dr0/Dr1 + Dr7) and installs a vectored exception handler
+  (RtlAddVectoredExceptionHandler) that forces the bypass return value and emulates
+  the function's `ret` inside the STATUS_SINGLE_STEP handler. Because no module
+  bytes change and no module page is made writable, memory-integrity / .text-hash
+  detections do NOT fire. The surviving tells are: (1) a thread whose Dr7 has
+  local-enable bits set with Dr0/Dr1 pointing into the executable range of
+  amsi.dll / ntdll.dll, and (2) VEH registration correlated with self-directed
+  debug-register writes (NtSetContextThread on the current thread) from a
+  non-debugger process.
+references:
+  - bof-src/hwbp/README.md
+  - https://attack.mitre.org/techniques/T1562/001/
+  - https://attack.mitre.org/techniques/T1055/012/
+author: raccoons-den (paired detection)
+date: 2026/09/07
+# SCHEMA CAVEAT: the fields below model an EDR / ETW-Threat-Intelligence shape
+# (thread debug-register snapshots + NtSetContextThread / RtlAddVectoredExceptionHandler
+# telemetry) and are ILLUSTRATIVE — map them to your sensor. Stock Sysmon has NO
+# debug-register or VEH-registration log, so this will NOT fire against it. The
+# canonical signal (Dr0/Dr1 resolve into amsi.dll/ntdll executable ranges while
+# Dr7 enable bits are set) is a scan/correlation, noted inline below.
+logsource:
+  product: windows
+  category: process_access
+detection:
+  # A thread context write that arms an execute breakpoint (Dr7 local-enable set)
+  # with a debug-register pointing at a known telemetry function.
+  hwbp_on_telemetry_fn:
+    CallTrace|contains: 'ntdll.dll!NtSetContextThread'
+    Dr7Enabled: true
+    DrTargetModule|contains:
+      - 'amsi.dll'
+      - 'ntdll.dll'
+    DrTargetSymbol|contains:
+      - 'AmsiScanBuffer'
+      - 'EtwEventWrite'
+  condition: hwbp_on_telemetry_fn
+falsepositives:
+  - Debuggers, profilers and crash-reporting frameworks (WER, some AV self-protect)
+    legitimately set hardware breakpoints and register VEHs — baseline debugger
+    processes per host and exclude them.
+  - .NET / JIT runtimes register VEHs for their own fault handling; require the
+    Dr0/Dr1-into-amsi/ntdll correlation, not VEH registration alone.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+  - attack.t1055.012
+fields:
+  - Dr7Enabled
+  - DrTargetModule
+  - DrTargetSymbol
+  - CallTrace
+  - ProcessId
+---
+title: VEH registered by a non-debugger process (hwbp-guard, half 1 of 2)
+name: hwbp_veh_registration
+id: 3c7b9e18-5a24-4f61-8d93-6e2f04b71a5c
+status: experimental
+description: |
+  One half of a two-event correlation; see the temporal rule below. On its own
+  this is low-signal — JIT runtimes and crash handlers register VEHs — which is
+  why it carries `level: informational` and exists to be correlated, not to page
+  anyone.
+references:
+  - bof-src/hwbp/README.md
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+logsource:
+  category: process_access
+  product: windows
+detection:
+  veh_self_arm:
+    ApiName|contains:
+      - 'RtlAddVectoredExceptionHandler'
+      - 'AddVectoredExceptionHandler'
+    IsDebuggerPresent: false
+  condition: veh_self_arm
+falsepositives:
+  - .NET / JIT runtimes and crash-reporting frameworks register VEHs routinely
+level: informational
+---
+title: Self-directed thread context write (hwbp-guard, half 2 of 2)
+name: hwbp_self_context_write
+id: 9f41c8d3-2b76-4e05-a1c7-5d83e62fb419
+status: experimental
+description: |
+  The other half: `NtSetContextThread` where the target thread belongs to the
+  CALLING process, which is what makes a context write self-directed and is how
+  debug registers get armed without a debugger. `TargetProcessId|fieldref:
+  SourceProcessId` is the whole point of the rule — and it is also why the
+  original single-document version converted for no backend at all: the Splunk
+  backend refuses "ORing FieldRef matching is not yet supported" when a fieldref
+  sits inside an OR branch.
+references:
+  - bof-src/hwbp/README.md
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.defense_evasion
+  - attack.t1055.012
+logsource:
+  category: process_access
+  product: windows
+detection:
+  self_context_write:
+    ApiName|endswith: 'NtSetContextThread'
+    TargetProcessId|fieldref: SourceProcessId
+  condition: self_context_write
+falsepositives:
+  - Debuggers and profilers write thread contexts legitimately
+level: informational
+---
+title: AMSI/ETW Bypass via Hardware Breakpoints — VEH plus self-directed context write
+id: 6e2a7c54-8d19-4b33-9f07-1c5b4e80da72
+status: experimental
+description: |
+  Correlates the two halves above within 5 minutes, grouped by the acting
+  process.
+
+  THIS IS A CORRECTION, and the fault is worth recording because it was
+  invisible. The original rule expressed the same idea as a single-event
+  condition: `veh_self_arm and self_context_write`. Both selections key on
+  `ApiName`, and one event has ONE ApiName — so the branch required
+  `ApiName` to match `*AddVectoredExceptionHandler*` AND `*NtSetContextThread`
+  simultaneously and was **never satisfiable**. The Splunk output made it
+  obvious (`ApiName IN (…) ApiName="*NtSetContextThread"`); the YAML did not.
+  Two API calls are two events, so the join has to be temporal.
+references:
+  - bof-src/hwbp/README.md
+  - https://attack.mitre.org/techniques/T1562/001/
+  - https://attack.mitre.org/techniques/T1055/012/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+  - attack.t1055.012
+correlation:
+  type: temporal
+  rules:
+    - hwbp_veh_registration
+    - hwbp_self_context_write
+  group-by:
+    - SourceProcessId
+  timespan: 5m
+falsepositives:
+  - A debugger attaching to a process it also instruments will produce both events
+level: high

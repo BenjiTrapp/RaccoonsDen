@@ -1,0 +1,58 @@
+title: Call-Stack Return-Address Spoofing via Module Gadget
+id: 24a7e729-f5a9-4aa6-b2e0-6b24db6f24bd
+status: experimental
+description: |
+  Detects the callstack-spoof BOF (bof-src/callstack): a sensitive API is invoked
+  through a trampoline that plants a legitimately-backed return address (a
+  `jmp qword ptr [rbx]` gadget, opcode FF 23, inside kernel32.dll .text) as the
+  frame the callee observes, defeating the "is the immediate caller module-backed?"
+  stack-walk heuristic. Two behavioural tells survive the spoof: (1) a call-stack
+  whose frames do not unwind to a clean BaseThreadInitThunk/RtlUserThreadStart
+  root (single-gadget desync, not full synthetic-stack synthesis), and (2) a
+  return address that lands on a lone `jmp qword ptr [rbx]` reached as a return
+  target rather than by normal control flow. The setup code also still executes
+  from unbacked private RWX memory (a separate, correlatable IOC).
+references:
+  - bof-src/callstack/README.md
+  - https://attack.mitre.org/techniques/T1055/
+author: raccoons-den (paired detection)
+date: 2026/09/07
+# SCHEMA CAVEAT: the fields below model an EDR call-stack-telemetry shape and are
+# ILLUSTRATIVE — map them to your sensor (Elastic call_stack / MDE thread stacks /
+# a stack-walking minifilter). Stock Sysmon has NO call-stack log, so this will
+# NOT fire against it. CallTrace here is the ETW/EDR frame list for the event.
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  # A sensitive call whose stack contains a frame that is a bare jmp-[rbx] gadget
+  # used as a return target inside a system module.
+  gadget_return_frame:
+    CallTrace|contains:
+      - 'kernel32.dll+'
+    CallTraceGadget|contains:
+      - 'FF23'          # jmp qword ptr [rbx]
+      - 'FF 23'
+  # Stack that does not resolve to a legitimate thread-start root (desync tell).
+  unrooted_stack:
+    CallTrace|contains: 'UNKNOWN'
+    CallTraceRoot|contains:
+      - 'RtlUserThreadStart'
+      - 'BaseThreadInitThunk'
+  condition: gadget_return_frame or (unrooted_stack and not filter_clean_root)
+  filter_clean_root:
+    CallTraceRoot|endswith:
+      - 'ntdll.dll!RtlUserThreadStart'
+falsepositives:
+  - JIT engines (.NET, Java, browser) legitimately execute from private
+    executable memory with vendor-specific stacks — baseline per host.
+  - Some legitimate module thunks resolve indirect jumps; require the gadget to be
+    a *return target* plus an unbacked setup region before alerting.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1055
+fields:
+  - CallTrace
+  - CallTraceRoot
+  - ProcessId

@@ -1,0 +1,51 @@
+title: In-Memory BOF Execution via memfd + RW→RX mprotect (Linux)
+id: 07d6c9e8-51a7-4d30-ef87-6e1c7a319d65
+status: experimental
+description: |
+  Detects the Linux ELF BOF loader (pkg/bof/loader_linux.go): each BOF section is
+  copied into an anonymous, memfd-backed mapping (memfd_create) as RW, relocations
+  are applied, then the code pages are flipped to R+X with mprotect and executed —
+  no file ever touches disk. Two host signals:
+    (1) an mprotect that adds PROT_EXEC to a previously writable, non-file-backed
+        (or memfd-backed) mapping — the classic just-in-time code IOC; and
+    (2) a memfd mapping named "jit-cache" in /proc/<pid>/maps, which appears as
+        "/memfd:jit-cache (deleted)". The name is cosmetic in the loader and thus
+        a framework-specific tell (grep target below).
+references:
+  - pkg/bof/loader_linux.go
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+# Requires an auditd rule auditing mprotect, e.g.:
+#   -a always,exit -F arch=b64 -S mprotect -F key=exec_transition
+logsource:
+  product: linux
+  service: auditd
+detection:
+  mprotect_syscall:
+    type: 'SYSCALL'
+    syscall: 'mprotect'
+  adds_exec:
+    # a2 = prot argument; PROT_READ|PROT_EXEC = 0x5 (the loader's exact value).
+    a2:
+      - '5'
+      - '0x5'
+      - '7'      # RWX, if a fallback ever maps executable+writable
+  condition: mprotect_syscall and adds_exec
+fields:
+  - exe
+  - comm
+  - a2
+  - pid
+falsepositives:
+  - Legitimate JIT runtimes (JVM, V8/Node, .NET, LuaJIT) perform RW→RX mprotect.
+    Baseline them by `exe`; a non-JIT process doing this is the lead.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
+# HOST HUNT (high fidelity, framework-specific): a memfd mapping named jit-cache.
+#   grep -l 'memfd:jit-cache' /proc/*/maps
+# The name is hard-coded in mapExecRegion(); a match is a strong indicator of this
+# specific loader rather than a generic JIT.

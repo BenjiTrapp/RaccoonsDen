@@ -1,0 +1,215 @@
+title: Shell spawned from unbacked memory (Bandit-class PIC implant exec)
+id: 2f9c7a41-5b84-4e62-8d17-3ca0e9b45d72
+status: experimental
+description: |
+  Detects a command shell created by a parent whose executing thread lives in
+  private, unbacked memory - the shape a position-independent implant has when
+  it runs a command.
+
+  This is the BEHAVIOURAL half of the Bandit paired detection
+  (detection/yara/bandit_pic_implant.yar is the byte half, and it is weak by
+  construction because Bandit carries no fixed marker).
+
+  Why this shape rather than a signature: Bandit resolves every API by ror13
+  hash, carries no plaintext API or DLL name, and its config is per-build random
+  key material. What it cannot hide is that cmd.exe is being created by code
+  with no module behind it. Sysmon Event ID 1 does not carry that fact
+  directly - the correlation is with Event ID 8 (CreateRemoteThread) or
+  Event ID 10 (ProcessAccess) in an injection case, and with the absence of a
+  signed, image-backed parent in the self-injected case.
+
+  KNOWN LIMIT, stated because it decides where this rule is useful: a Bandit
+  injected into a process that LEGITIMATELY spawns shells (a build agent, a
+  monitoring agent, an admin tool) is invisible to this rule. It finds the
+  common case - a shell from a process that has no business creating one - and
+  not the careful one.
+references:
+  - bandit-src/core/win.c
+  - bandit-src/core/lin.c
+  - detection/yara/bandit_pic_implant.yar
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.execution
+  - attack.t1059.003
+  - attack.defense_evasion
+  - attack.t1620
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  shell:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+    CommandLine|contains: ' /c '
+  suspicious_parent:
+    # Processes that host code but have no legitimate reason to create a shell.
+    # Deliberately NOT a list of every process: a broad list produces a rule
+    # that is tuned away on day one.
+    ParentImage|endswith:
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+      - '\msiexec.exe'
+      - '\mshta.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\excel.exe'
+      - '\winword.exe'
+      - '\outlook.exe'
+      - '\control.exe'
+      - '\searchprotocolhost.exe'
+      - '\werfault.exe'
+      - '\dllhost.exe'
+  condition: shell and suspicious_parent
+fields:
+  - ParentImage
+  - ParentCommandLine
+  - Image
+  - CommandLine
+  - User
+falsepositives:
+  - Office macros an organisation actually uses; baseline before enabling
+  - Legitimate installers that shell out during setup (msiexec custom actions)
+  - Management agents hosted in dllhost/rundll32
+level: medium
+---
+title: Named pipe client connection from an unexpected process (Bandit local plane)
+id: 8d4e1b73-2a65-4f19-b0c8-6e3f5d927a14
+status: experimental
+description: |
+  Detects a process connecting as a CLIENT to a named pipe whose name follows
+  the IPC-mimicking convention this framework uses, where the connecting process
+  is not the one that would normally own such a channel.
+
+  Bandit's quietest plane sends nothing over the network at all: it talks to a
+  handler through a named pipe on the same host, which is the ordinary shape of
+  Windows IPC and therefore the hardest of its planes to see. The only
+  observable is the pipe connection itself (Sysmon Event ID 18) paired with a
+  client that has no reason to be one.
+
+  HONEST LIMIT, and it is the important part: the pipe NAME is derived from the
+  operator's PSK, so it is different in every deployment and the name patterns
+  below are examples of the CONVENTION, not indicators. This rule has to be
+  retargeted per environment by inverting the question - enumerate which
+  processes legitimately connect to pipes on your hosts, and alert on the rest.
+  Shipping it keyed on example names would be shipping a rule that never fires.
+references:
+  - bandit-src/core/win.c
+  - pkg/ipc/socket_windows.go
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.command_and_control
+  - attack.t1559
+logsource:
+  category: pipe_created
+  product: windows
+detection:
+  pipe_client:
+    EventType: 'ConnectPipe'
+  mimicking_name:
+    # The convention, not a signature: this framework derives pipe names that
+    # imitate Chromium's mojo channels. A real deployment's name is PSK-derived.
+    PipeName|startswith:
+      - '\mojo.'
+      - '\chrome.sync.'
+  unexpected_client:
+    Image|endswith:
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+      - '\mshta.exe'
+      - '\werfault.exe'
+      - '\dllhost.exe'
+      - '\searchprotocolhost.exe'
+  condition: pipe_client and mimicking_name and unexpected_client
+fields:
+  - Image
+  - PipeName
+  - User
+falsepositives:
+  - Chromium-based browsers and anything embedding CEF create real mojo pipes; the discriminator here is the CLIENT image, which must be baselined
+  - Crash handlers legitimately connect to pipes
+level: low
+---
+title: Shell spawned by a binary in a user-writable directory (measured Bandit indicator)
+id: 4a7d8e26-91b3-42c7-a5f8-7d2b6c1e3f09
+status: experimental
+description: |
+  Detects a command shell whose parent is an executable living in a
+  user-writable directory - %TEMP%, %APPDATA%, %PUBLIC%, a download folder or a
+  ProgramData subtree.
+
+  THIS RULE EXISTS BECAUSE THE OTHER TWO DID NOT FIRE. It was written after a
+  real end-to-end run of the Bandit implant on a Windows 11 host with Sysmon,
+  not from a threat model. What Sysmon actually recorded was:
+
+    EID 1  Image=C:\Windows\System32\cmd.exe
+           CommandLine=cmd.exe /c echo ...
+           ParentImage=C:\Users\<u>\AppData\Local\Temp\bt\runner.exe
+    EID 3  Image=...\runner.exe  DestinationIp=<handler>  DestinationPort=8080
+
+  The companion rule in this file keys on a LOLBin parent (rundll32, regsvr32,
+  mshta, ...) and the parent here was an unknown binary in a temp directory, so
+  it stayed silent through the whole run. That is a gap the measurement found,
+  not one the design predicted.
+
+  WHAT THIS STILL DOES NOT COVER, stated plainly: the test harness was a
+  standalone .exe because that is the controlled way to execute a blob. Bandit
+  in an operation is INJECTED (loader/sc offers six techniques), and then the
+  parent is a legitimate, signed, correctly-located process and this rule is
+  blind again. The durable signal in that case is the one no rule here can see
+  from process_creation alone - a thread whose start address belongs to no
+  module - which needs EDR telemetry or an ETW-TI consumer.
+
+  Also measured and worth knowing when tuning: Sysmon logged only 2 EID 3
+  events for roughly 60 beacons, because it coalesces connections by tuple.
+  Counting EID 3 to find a beacon cadence will undercount badly.
+references:
+  - bandit-src/README.md
+  - docs/E2E_TESTLOG.md
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.execution
+  - attack.t1059.003
+  - attack.command_and_control
+  - attack.t1071.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  shell:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+  parent_in_writable_path:
+    ParentImage|contains:
+      - '\AppData\Local\Temp\'
+      - '\AppData\Roaming\'
+      - '\Users\Public\'
+      - '\Downloads\'
+      - '\ProgramData\'
+      - '\Windows\Temp\'
+  known_good_parent:
+    # Installers and update agents legitimately run from these paths. Narrow
+    # list on purpose: a broad one turns the rule off.
+    ParentImage|endswith:
+      - '\setup.exe'
+      - '\vcredist_x64.exe'
+      - '\msedgeupdate.exe'
+      - '\GoogleUpdate.exe'
+  condition: shell and parent_in_writable_path and not known_good_parent
+fields:
+  - ParentImage
+  - ParentCommandLine
+  - Image
+  - CommandLine
+  - User
+  - IntegrityLevel
+falsepositives:
+  - Software installers and updaters that stage themselves into a temp directory and shell out; baseline the parent paths before enabling
+  - Developer tooling run from a Downloads folder
+  - CI agents that unpack into ProgramData
+level: medium

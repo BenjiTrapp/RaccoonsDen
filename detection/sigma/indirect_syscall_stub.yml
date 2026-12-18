@@ -1,0 +1,66 @@
+title: Indirect Syscall via ntdll Gadget (Hell's/Halo's Gate)
+id: b9bdf943-200f-4dc5-821b-8f960bcd6a18
+status: experimental
+description: |
+  Detects the hell BOF (bof-src/hell): an indirect-syscall primitive built on
+  Hell's Gate / Halo's Gate. It resolves the syscall service number from the
+  ntdll stub (or an unhooked neighbour) and issues the syscall through a
+  `syscall;ret` gadget INSIDE ntdll, so the syscall instruction executes from a
+  module-backed page and the return address points into ntdll. That defeats the
+  naive "syscall instruction not backed by ntdll" heuristic by design. The tells
+  that survive: (1) control reaches an ntdll `syscall;ret` gadget from a caller
+  frame that is NOT ntdll and is unbacked/private-RX (the trampoline lives in the
+  implant's RWX region), and (2) the allocate -> write -> free churn of private
+  executable/RW memory driven straight from that region. amsi_patch.yml/etw_patch.yml
+  and import-table analysis are blind here (no suspicious imports; only ntdll is
+  called), which is the point.
+references:
+  - bof-src/hell/README.md
+  - loader/nim/syscalls.nim   # the Nim loader reuses this exact primitive (kitgen --loader-indirect-syscalls)
+  - https://attack.mitre.org/techniques/T1106/
+  - https://attack.mitre.org/techniques/T1055/
+author: raccoons-den (paired detection)
+date: 2026/09/07
+# SCHEMA CAVEAT: the fields below model an EDR call-stack / ETW-Threat-Intelligence
+# shape (per-frame module attribution + memory-region backing) and are ILLUSTRATIVE
+# — map them to your sensor (Elastic call_stack, MDE thread stacks, a stack-walking
+# minifilter). Stock Sysmon has NO call-stack log, so this will NOT fire against it.
+# The canonical signal (return into ntdll!*+syscall from a private-RX frame) is a
+# call-stack correlation, given inline.
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  # A syscall whose immediate return frame is an ntdll syscall gadget but whose
+  # *caller* frame is unbacked/private executable memory (not a module).
+  indirect_gadget_caller:
+    CallTrace|contains: 'ntdll.dll+'
+    CallerRegionType:
+      - 'PRIVATE'
+      - 'MEM_PRIVATE'
+    CallerRegionProtect|contains:
+      - 'RWX'
+      - 'EXECUTE_READWRITE'
+      - 'EXECUTE_READ'
+  # The alloc/free RWX churn of the self-test, driven from a private region.
+  private_alloc_churn:
+    ApiName|contains:
+      - 'NtAllocateVirtualMemory'
+      - 'NtFreeVirtualMemory'
+    SourceRegionType: 'PRIVATE'
+  condition: indirect_gadget_caller or private_alloc_churn
+falsepositives:
+  - JIT engines (.NET, Java, browsers) execute from private RX memory and issue
+    syscalls via ntdll — baseline per host and exclude known runtimes.
+  - Legitimate in-proc allocators churn private memory; require the ntdll-gadget
+    return-frame correlation, not the allocation alone.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1106
+  - attack.t1055
+fields:
+  - CallTrace
+  - CallerRegionType
+  - CallerRegionProtect
+  - ProcessId

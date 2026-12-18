@@ -1,0 +1,83 @@
+title: Process Ghosting / Delete-on-Close Backing File
+id: a1f0c3e2-9b41-4d7a-8f21-0e5c1a7b3d01
+status: experimental
+description: |
+  Detects process ghosting and its delete-on-close fallback (bof-src/ghosting).
+  Pure ghosting deletes the backing file *before* the process is created, so the
+  image cannot be hashed on disk. The fallback path (used when NtCreateProcessEx
+  returns STATUS_NOT_SUPPORTED) recreates the file with FILE_DELETE_ON_CLOSE,
+  maps it, then closes the handle to delete it — a create-then-vanish backing
+  image plus a PEB ImagePathName (cover, e.g. svchost.exe) that does not match the
+  file actually mapped.
+references:
+  - https://www.elastic.co/security-labs/process-ghosting-detection
+  - bof-src/ghosting/README.md
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  # Fallback path: image mapped from a user-writable throwaway location then the
+  # backing file is deleted moments later. The offensive default uses
+  # \Users\Public\~df*.tmp with a svchost.exe cover path.
+  create_from_writable:
+    Image|contains:
+      - '\Users\Public\'
+      - '\Windows\Temp\'
+      - '\AppData\Local\Temp\'
+  cover_image_mismatch:
+    # Cover story claims a system binary while the real image lived in a temp dir.
+    OriginalFileName: 'svchost.exe'
+  condition: create_from_writable and cover_image_mismatch
+fields:
+  - Image
+  - OriginalFileName
+  - CommandLine
+  - ParentImage
+  - Hashes
+falsepositives:
+  - Installers and updaters that stage and self-delete from Temp (correlate with
+    signature status and the deleting process identity)
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1055
+  - attack.t1036
+---
+title: Ghosted Image Backing File Deleted After Process Start
+id: a1f0c3e2-9b41-4d7a-8f21-0e5c1a7b3d02
+status: experimental
+description: |
+  Correlation half of process-ghosting detection: a process starts from an image
+  path that is then deleted (delete-on-close / delete-pending commit). The pure
+  ghosting path deletes the file before creation; the fallback deletes it right
+  after mapping. Either way the on-disk image for a live process disappears.
+references:
+  - bof-src/ghosting/README.md
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: windows
+  category: file_delete   # Sysmon EventID 23/26
+detection:
+  selection:
+    TargetFilename|contains:
+      - '\Users\Public\'
+      - '\Windows\Temp\'
+      - '\AppData\Local\Temp\'
+    TargetFilename|endswith:
+      - '.tmp'
+      - '.exe'
+  condition: selection
+fields:
+  - Image
+  - TargetFilename
+  - ProcessGuid
+falsepositives:
+  - Temp-file churn from legitimate software; only meaningful when the deleted
+    path matches the Image of a still-running process (join on ProcessGuid/path)
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1070.004

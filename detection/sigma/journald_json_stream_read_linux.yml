@@ -1,0 +1,67 @@
+title: journald JSON Follow-Stream by a Non-Interactive Parent (journalctl telemetry harvest)
+id: 9e4150e3-bb52-4d73-a553-97afbe7a5844
+status: experimental
+description: |
+  Detects a process spawning `journalctl` with the JSON output + follow flags to
+  harvest host telemetry — the Linux collector behind Raccoon's Den `logtap start
+  jrn` (pkg/command/logtap_linux.go). The rascal execs `journalctl -o json -f`
+  (optionally `-u <unit>` / `--since <window>`) and ships the resulting NDJSON up
+  the mesh, where the controller-side scanner (pkg/logmark) marks credentials,
+  hashes and IOCs out of the MESSAGE fields (MITRE T1654 Log Enumeration; the
+  marked material maps to T1005 / T1552.001).
+
+  The load-bearing IOC is the EXEC: `journalctl` invoked with `-o json`/`--output=json`
+  AND a follow (`-f`/`--follow`) by a parent that is not an interactive operator
+  shell — e.g. a freshly-spawned implant or an SSH-less service. Reading the FULL
+  journal requires membership in the `systemd-journal` group (or root); an
+  unprivileged caller only sees its own unit's entries, which is itself a useful
+  fidelity signal when correlated with a suspicious parent.
+references:
+  - pkg/command/logtap_linux.go
+  - pkg/command/logtap.go
+  - https://attack.mitre.org/techniques/T1654/
+author: raccoons-den (paired detection)
+date: 2026/09/29
+# Requires an auditd execve rule, e.g.:
+#   -a always,exit -F arch=b64 -S execve,execveat -F key=exec
+logsource:
+  product: linux
+  service: auditd
+detection:
+  execve_syscall:
+    type:
+      - 'SYSCALL'
+      - 'EXECVE'
+  journalctl_exec:
+    - a0|endswith: '/journalctl'
+    - exe|endswith: '/journalctl'
+    - proctitle|contains: 'journalctl'
+  json_output:
+    proctitle|contains:
+      - '-o json'
+      - '--output=json'
+      - '--output json'
+  follow_flag:
+    proctitle|contains:
+      - ' -f'
+      - '--follow'
+  condition: execve_syscall and journalctl_exec and json_output and follow_flag
+fields:
+  - exe
+  - proctitle
+  - comm
+  - pid
+  - ppid
+  - uid
+falsepositives:
+  - Monitoring/observability agents (Promtail, Vector, Fluent Bit shelling out to
+    journalctl) that follow the journal as JSON; baseline these hosts and scope
+    the responsible parent out.
+  - An operator legitimately following the journal from a login shell.
+level: medium
+tags:
+  - attack.discovery
+  - attack.collection
+  - attack.t1654
+  - attack.t1005
+  - attack.t1552.001

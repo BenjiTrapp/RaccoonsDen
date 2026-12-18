@@ -1,0 +1,159 @@
+{
+  "note": "Conformance vectors for the reply assembled around an executed child process (pkg/command's AssembleExecOutput, shared by the shell fallback, `run` and DirectExec) and for the two commands that answer before ending the process. NORMATIVE: an implementation is correct when, for every `assembly` vector, it produces `reply` byte for byte from the five inputs; and when `kill` and `purge` return their `reply` and act only after `delay_ms`. ASSEMBLY ORDER: stdout, then a newline and stderr IF BOTH are non-empty, then trim; then, IF the runtime cap expired, prepend the kill banner and RETURN -- so a timed-out command never carries the truncation marker; otherwise, IF either stream reached the output cap, append the truncation marker; finally, IF the child failed AND the reply is still empty, the runtime's own error text becomes the reply. `timed-out-and-truncated` is the vector that catches a port which applies both. THE MARKER'S \"1MB\" IS A LITERAL. The cap is max_output_bytes and the text does not render it; a port that formatted the constant writes a different string. kill AND purge ANSWER FIRST. The delay is what lets the reply reach the mesh before the process can no longer send it. purge's delete is best effort -- a running executable cannot be removed on Windows -- and the reply does not claim the file is gone. WHAT THIS FILE DOES NOT DEFINE: how the child is started (a shell -c line for the fallback and `run`, an argv for DirectExec), the PROCESS GROUP rules (the reference puts the child in its own group and kills the group on timeout, which is an effect and not a reply), the caps' values as policy rather than as the numbers in `constants`, and which signal ends the process. Regenerate with: go test ./pkg/command/ -run TestExecVectorsFileIsCurrent -update-exec",
+  "constants": {
+    "exec_timeout_seconds": 30,
+    "kill_banner": "[killed: exceeded 30s timeout]",
+    "max_output_bytes": 1048576,
+    "shutdown_delay_ms": 500,
+    "stream_join": "\n",
+    "truncation_marker": "\n[truncated: output exceeded 1MB limit]"
+  },
+  "assembly": [
+    {
+      "name": "stdout-only",
+      "stdout": "hello\n",
+      "stderr": "",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "",
+      "reply": "hello",
+      "why": "the ordinary case, trailing newline trimmed"
+    },
+    {
+      "name": "stderr-only",
+      "stdout": "",
+      "stderr": "sh: nope: not found\n",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "",
+      "reply": "sh: nope: not found",
+      "why": "a stderr-only reply does NOT begin with a blank line — but note that the trim is what guarantees that, not the join's condition: see AssembleExecOutput, where removing the condition changes no vector"
+    },
+    {
+      "name": "both-streams",
+      "stdout": "out",
+      "stderr": "err",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "",
+      "reply": "out\nerr",
+      "why": "joined by exactly one newline, in that order"
+    },
+    {
+      "name": "both-streams-stdout-already-ends-in-a-newline",
+      "stdout": "out\n",
+      "stderr": "err",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "",
+      "reply": "out\n\nerr",
+      "why": "the join does not look at what stdout ends with, so this carries TWO newlines between them. Recorded rather than smoothed over: a port that tidied it would disagree with the reference on every multi-line failure"
+    },
+    {
+      "name": "nothing-at-all",
+      "stdout": "",
+      "stderr": "",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "",
+      "reply": "",
+      "why": "an empty reply is legal; a command can succeed silently"
+    },
+    {
+      "name": "whitespace-only",
+      "stdout": "  \n\t\n",
+      "stderr": "",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "",
+      "reply": "",
+      "why": "trimmed to nothing, which is the same as silence"
+    },
+    {
+      "name": "leading-whitespace",
+      "stdout": "\n  hello\n",
+      "stderr": "",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "",
+      "reply": "hello",
+      "why": "THE TRIM IS BOTH ENDS. Added after a mutation survived: with only the whitespace-only and trailing-newline vectors, a trailing-only trim passed every one of them, and a reply beginning with a blank line is a reply the operator's transcript grep does not match"
+    },
+    {
+      "name": "error-with-no-output",
+      "stdout": "",
+      "stderr": "",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "exit status 127",
+      "reply": "exit status 127",
+      "why": "the runtime's own message is the reply ONLY here. It is the operator's single clue when the program said nothing"
+    },
+    {
+      "name": "error-with-output",
+      "stdout": "partial work",
+      "stderr": "",
+      "truncated": false,
+      "timed_out": false,
+      "err_text": "exit status 1",
+      "reply": "partial work",
+      "why": "the program's own words win: a port that appended the runtime's error too would leak its implementation language into every failed command"
+    },
+    {
+      "name": "truncated",
+      "stdout": "a lot of bytes",
+      "stderr": "",
+      "truncated": true,
+      "timed_out": false,
+      "err_text": "",
+      "reply": "a lot of bytes\n[truncated: output exceeded 1MB limit]",
+      "why": "the marker is APPENDED to the trimmed text and says \"1MB\" as a literal; a port that formatted the byte constant writes something else"
+    },
+    {
+      "name": "timed-out",
+      "stdout": "some progress",
+      "stderr": "",
+      "truncated": false,
+      "timed_out": true,
+      "err_text": "",
+      "reply": "[killed: exceeded 30s timeout]\nsome progress",
+      "why": "the banner is PREPENDED with its own newline, after the trim, so the operator sees the cause above whatever the program managed to say"
+    },
+    {
+      "name": "timed-out-and-truncated",
+      "stdout": "lots",
+      "stderr": "",
+      "truncated": true,
+      "timed_out": true,
+      "err_text": "",
+      "reply": "[killed: exceeded 30s timeout]\nlots",
+      "why": "THE ONE THAT CATCHES A REORDERED RETURN. The reference returns on the timeout, so there is NO truncation marker here — a port that appended both reports two faults where the reference reports one"
+    },
+    {
+      "name": "timed-out-with-no-output",
+      "stdout": "",
+      "stderr": "",
+      "truncated": false,
+      "timed_out": true,
+      "err_text": "",
+      "reply": "[killed: exceeded 30s timeout]\n",
+      "why": "the banner still carries its newline, so the reply ends with one. Pinned because trimming it is the obvious tidy-up and it changes the bytes"
+    }
+  ],
+  "lifecycle": [
+    {
+      "command": "kill",
+      "reply": "shutting down",
+      "delay_ms": 500,
+      "action": "interrupt this process",
+      "why": "ANSWERS FIRST. The delay exists so the reply reaches the mesh before the process stops being able to send it; a handler that signalled immediately would be correct about the effect and silent about it, and the operator could not tell a shut-down implant from a lost one"
+    },
+    {
+      "command": "purge",
+      "reply": "purging",
+      "delay_ms": 500,
+      "action": "delete this executable, then interrupt this process",
+      "why": "same delay and the same reason. The delete is BEST EFFORT: a running executable cannot be removed on Windows and the reference ignores the failure, so the reply does not promise the file is gone"
+    }
+  ]
+}

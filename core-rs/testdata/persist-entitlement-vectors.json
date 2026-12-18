@@ -1,0 +1,117 @@
+{
+  "note": "Conformance vectors for the entitlement read that decides whether a dylib proxy is feasible at all (pkg/command/persist_entitlement_pure.go). NORMATIVE: an implementation is correct when it reads every `plists` entry to the same (present, value) — or refuses it with an error whose text starts with the recorded prefix — and produces the `reasons` strings. WHY THIS MATTERS MORE THAN IT LOOKS: permissions and rpaths are the questions an operator thinks of, and this is the one that actually decides. With Library Validation enforced — the default for any signed app that does not opt out — dyld refuses a library not signed by Apple or by the app's own team, WHATEVER THE DIRECTORY PERMISSIONS SAY. A VALUE THAT IS NEITHER \u003ctrue/\u003e NOR \u003cfalse/\u003e IS AN ERROR, NOT A FALSE, and so is a \u003ckey\u003e with nothing after it, and so is a document that does not parse as XML. The wrong direction of error here is reporting a position dyld will actually refuse, so anything unreadable is refused exactly like Library Validation being enforced. PRESENT-AND-FALSE IS NOT THE SAME AS ABSENT. Both mean the technique is unavailable and both produce the same operator-facing sentence, but the two are carried separately because a port that collapsed them would report `present` wrongly to anything that reads it. THE READER WALKS EVERY START ELEMENT rather than tracking nesting, so a key with this name inside another dictionary is read as the top-level one. `key-inside-a-nested-dict` records that as a known looseness: nothing Apple emits has that shape, and a port must not tighten it unilaterally. A BINARY PLIST IS REFUSED, NOT MISPARSED. `codesign -d --entitlements :-` emits one on some macOS versions and this reader is an XML one, so the caller reports `could not determine` rather than `not opted out`. WHAT THIS FILE DOES NOT DEFINE: the codesign invocation that produces the plist, which needs a macOS host; whether any real host carries the entitlement; and the code-signature check on the proxy itself. Regenerate with: go test ./pkg/command/ -run TestEntitlementVectorsFileIsCurrent -update-ent",
+  "constants": {
+    "absent_is_a_definite_no": true,
+    "entitlement_key": "com.apple.security.cs.disable-library-validation",
+    "missing_value_is_an_error": true,
+    "non_boolean_is_an_error": true,
+    "present_false_distinct": true,
+    "reader_is_xml_only": true,
+    "reader_tracks_nesting": false,
+    "unparseable_is_an_error": true
+  },
+  "plists": [
+    {
+      "name": "present-true",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\t\u003ckey\u003ecom.apple.security.cs.disable-library-validation\u003c/key\u003e\n\t\u003ctrue/\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": true,
+      "value": true,
+      "error": "",
+      "why": "THE ONLY ANSWER THAT MAKES THE TECHNIQUE FEASIBLE: the host opted out of Library Validation, so a proxy signed by somebody else can load"
+    },
+    {
+      "name": "present-false",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\t\u003ckey\u003ecom.apple.security.cs.disable-library-validation\u003c/key\u003e\n\t\u003cfalse/\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": true,
+      "value": false,
+      "error": "",
+      "why": "an EXPLICIT opt-out that was switched back off. Present and false is not the same as absent, and the reason an operator reads is the same either way — but the distinction is carried because a port that collapsed them would report `present` wrongly"
+    },
+    {
+      "name": "absent",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\t\u003ckey\u003ecom.apple.security.cs.allow-jit\u003c/key\u003e\n\t\u003ctrue/\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": false,
+      "value": false,
+      "error": "",
+      "why": "the ordinary case for an app that never opted out: NOT an error, because a missing entitlement is a definite answer"
+    },
+    {
+      "name": "empty-dict",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": false,
+      "value": false,
+      "error": "",
+      "why": "no entitlements at all is the same definite answer"
+    },
+    {
+      "name": "key-among-others",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\t\u003ckey\u003ecom.apple.security.cs.allow-jit\u003c/key\u003e\n\t\u003ctrue/\u003e\n\t\u003ckey\u003ecom.apple.security.cs.disable-library-validation\u003c/key\u003e\n\t\u003ctrue/\u003e\n\t\u003ckey\u003ecom.apple.security.get-task-allow\u003c/key\u003e\n\t\u003cfalse/\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": true,
+      "value": true,
+      "error": "",
+      "why": "a real entitlements dump carries several keys; the scan does not stop at the first one"
+    },
+    {
+      "name": "key-inside-a-nested-dict",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\t\u003ckey\u003ecom.apple.security.application-groups\u003c/key\u003e\n\t\u003cdict\u003e\n\t\t\u003ckey\u003ecom.apple.security.cs.disable-library-validation\u003c/key\u003e\n\t\t\u003ctrue/\u003e\n\t\u003c/dict\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": true,
+      "value": true,
+      "error": "",
+      "why": "RECORDED AS FOUND, and it is a known looseness: the reader walks every start element rather than tracking nesting, so a key with this name inside another dictionary is read as the top-level one. Nothing Apple emits has that shape, and a port must not tighten it unilaterally — but it is stated rather than left to be discovered"
+    },
+    {
+      "name": "value-is-a-string",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\t\u003ckey\u003ecom.apple.security.cs.disable-library-validation\u003c/key\u003e\n\t\u003cstring\u003eyes\u003c/string\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": false,
+      "value": false,
+      "error": "entitlement com.apple.security.cs.disable-library-validation has a non-boolean value (\u003cstring\u003e), refusing to guess",
+      "why": "AN ERROR, NOT A FALSE. `yes` plainly means true to a human and nothing to this reader, and the wrong direction of error here is reporting a position dyld will refuse"
+    },
+    {
+      "name": "value-is-an-integer",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\t\u003ckey\u003ecom.apple.security.cs.disable-library-validation\u003c/key\u003e\n\t\u003cinteger\u003e1\u003c/integer\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": false,
+      "value": false,
+      "error": "entitlement com.apple.security.cs.disable-library-validation has a non-boolean value (\u003cinteger\u003e), refusing to guess",
+      "why": "same, for the shape a hand-edited plist most often carries"
+    },
+    {
+      "name": "key-with-no-value",
+      "xml": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n\t\u003ckey\u003ecom.apple.security.cs.disable-library-validation\u003c/key\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "present": false,
+      "value": false,
+      "error": "entitlement com.apple.security.cs.disable-library-validation has a \u003ckey\u003e with no value following it",
+      "why": "THE KEY IS THERE AND THE DOCUMENT DOES NOT SAY WHAT IT IS. Reading that as absent would turn a truncated dump into a confident `not opted out`"
+    },
+    {
+      "name": "not-xml-at-all",
+      "xml": "bplist00\u0000\u0001\u0002not xml",
+      "present": false,
+      "value": false,
+      "error": "parsing entitlements plist",
+      "why": "A BINARY PLIST, which is what `codesign -d --entitlements :-` emits on some macOS versions — and this reader is an XML one. Refused rather than misparsed, so the caller reports `could not determine` rather than `not opted out`"
+    },
+    {
+      "name": "truncated-xml",
+      "xml": "\u003c?xml version=\"1.0\"?\u003e\n\u003cplist\u003e\u003cdict\u003e\u003ckey\u003ecom.apple.security.cs.disable-library-validation\u003c/key\u003e\u003ctru",
+      "present": false,
+      "value": false,
+      "error": "parsing entitlements plist",
+      "why": "a dump cut short mid-element"
+    }
+  ],
+  "reasons": [
+    {
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "allowed": true,
+      "text": "dylib-proxy: /Applications/App.app/Contents/MacOS/App carries com.apple.security.cs.disable-library-validation set to true — Library Validation is disabled for this host, so a proxy signed by someone other than Apple or this app's own team can still load",
+      "why": "the operator can proceed, and the sentence says WHY it is allowed rather than just saying yes"
+    },
+    {
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "allowed": false,
+      "text": "dylib-proxy: /Applications/App.app/Contents/MacOS/App does not carry com.apple.security.cs.disable-library-validation set to true — with Library Validation enforced (the default for a signed app that does not opt out, or one whose opt-out is explicitly switched back off), dyld will refuse a proxy not signed by Apple or this app's own team, whatever the directory permissions say",
+      "why": "and here it names what is missing AND closes the door on the obvious next thought — `whatever the directory permissions say` — because a writable Frameworks directory is exactly what would make an operator try anyway"
+    }
+  ]
+}

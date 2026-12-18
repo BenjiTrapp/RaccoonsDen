@@ -1,0 +1,154 @@
+title: Repeated Fileless Sidecar Execs From One Parent (Linux)
+id: 4a8d3f17-5b92-4c6e-8d14-7e3b9a2c5f48
+status: experimental
+description: |
+  Detects the capability module plane's Linux execution path (pkg/capmod/
+  run_linux.go prepareModule) by its RECURRENCE rather than by a single event:
+  the agent puts each module image in an anonymous in-memory file
+  (memfd_create), execs it as /proc/self/fd/3, talks to it over a pipe pair, and
+  does that AGAIN for the next command. Nothing is written to the target's
+  filesystem and the runner deliberately refuses to fall back to a temp file if
+  memfd_create fails.
+
+  WHY THIS IS NOT A DUPLICATE OF reflective_memfd_exec.yml, which already ships
+  in this directory and already fires on a single one of these execs:
+
+    - That rule describes the SINGLE-EVENT artefact — exec of /proc/self/fd/N,
+      comm as a bare integer, /proc/<pid>/exe resolving to "memfd:<name>
+      (deleted)". The capmod sidecar produces exactly that artefact, byte for
+      byte, because both paths use the same primitive. So the single event is
+      already covered and a second rule asserting it would only double-alert and
+      then drift.
+    - What that rule cannot see is the PATTERN. `run --reflect` is one operator
+      action: one payload, one exec. A module plane runs one sidecar PER COMMAND
+      INVOCATION, so a working session produces a stream of short-lived
+      memfd execs from the SAME parent. That is the signal here, and it is the
+      one thing that distinguishes a capability plane from a one-off reflective
+      load.
+    - The second discriminator is that a capmod sidecar has NO ARGUMENTS at all:
+      cmd.Args is a single element, because the task arrives over a pipe, while
+      the reflective path forwards the operator's argv[1:]. That one is NOT in
+      the rule logic below — argc lives on auditd's EXECVE record and the
+      aggregation needs ppid, which lives on the SYSCALL record, and mixing the
+      two inside one selection is what forces the OR group pitfall 18 warns
+      about. It is kept as a backend expression at the end of this file instead,
+      so the rule's own discriminator is recurrence alone.
+
+  AND WHAT IS DELIBERATELY *NOT* USED HERE, because it would be a false anchor:
+  the memfd name and argv[0]. The runner takes them from RunOptions.Argv0, which
+  the shipping agent sets to the deliberately generic "worker"
+  (rascal/capmodules.go moduleArgv0). Both are ours to choose, so neither is a
+  detection anchor — reflective_memfd_exec.yml says the same thing about the
+  same two fields. A rule keyed on "worker" would be defeated by a one-line
+  change and would look like high-fidelity detection until it was.
+references:
+  - pkg/capmod/run_linux.go
+  - pkg/capmod/run.go
+  - rascal/capmodules.go
+  - detection/sigma/reflective_memfd_exec.yml
+  - https://attack.mitre.org/techniques/T1620/
+  - https://attack.mitre.org/techniques/T1105/
+author: raccoons-den (paired detection)
+date: 2026/11/12
+# Requires execve auditing, the same prerequisite reflective_memfd_exec.yml
+# states:
+#   -a always,exit -F arch=b64 -S execve,execveat -F key=exec_from_fd
+logsource:
+  product: linux
+  service: auditd
+detection:
+  # ONE selection, and deliberately NO LIST anywhere in it.
+  #
+  # Pitfall 18 is the reason. A list inside a selection becomes an OR group, and
+  # the Splunk backend does not parenthesise one — so `type: [SYSCALL, EXECVE]`
+  # can convert to `type=SYSCALL OR type=EXECVE AND exe=...`, which means
+  # something else entirely. reflective_memfd_exec.yml carries that list because
+  # it ORs fields across both record types. Here it would be worse than
+  # cosmetic: an aggregation sits on top, so a mis-parenthesised conversion
+  # would count EVERY syscall record per parent and the threshold would be
+  # meaningless. One record type, no lists, nothing for a backend to get wrong.
+  #
+  # SYSCALL is the record type chosen because this rule needs `ppid` to
+  # aggregate on, and ppid is a SYSCALL field. The `a0=/proc/self/fd/N` and
+  # `argc=1` facts live on the EXECVE record instead — they are named in the
+  # description and in the backend form below, but they cannot be AND-ed with
+  # ppid inside one selection without mixing record types.
+  memfd_image_exec:
+    type: 'SYSCALL'
+    # The kernel's own view of the image, and the only part of this the agent
+    # cannot choose: an anonymous inode rather than a path on disk.
+    exe|contains: 'memfd:'
+  # More than two such execs from one parent inside a minute is a plane serving
+  # commands, not a single reflective load. Two is the floor rather than one
+  # precisely so that a lone `run --reflect` does NOT reach this rule and stays
+  # the business of reflective_memfd_exec.yml.
+  timeframe: 1m
+  condition: memfd_image_exec | count() by ppid > 2
+fields:
+  - exe
+  - comm
+  - a0
+  - argc
+  - pid
+  - ppid
+  - proctitle
+falsepositives:
+  - A shell or language runtime that execs from an anonymous inode could repeat
+    within a minute. Correlate ppid — here the parent is a long-lived agent
+    process, not an interactive shell.
+  - Any test in this tree that drives the runner in a loop on Linux will fire
+    this, by design. pkg/capmod/run_linux_test.go does exactly that.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
+  - attack.t1105
+# VERIFICATION, and it is partial in two specific ways.
+#
+# The ARTEFACT is verified. pkg/capmod/run_linux_test.go executes this path on
+# Linux and asserts the child's /proc/self/exe is a memfd or a /proc/self/fd
+# path, and the whole capmod suite plus cmd/capmod-recon ran green in a
+# linux/amd64 container during this work (8.8s for cmd/capmod-recon, so the real
+# runner really executed rather than skipping).
+#
+# The RULE is NOT verified against an event stream. No auditd records were
+# captured — auditd in a container cannot normally read the kernel audit socket,
+# so this was not a cost worth paying here, and the consequence is stated rather
+# than hidden. Two things are therefore assumed:
+#
+#   1. that auditd's SYSCALL `exe=` field shows the anonymous inode as
+#      `memfd:<name> (deleted)` rather than resolving it to something else.
+#      reflective_memfd_exec.yml's host hunt reads exactly that string out of
+#      /proc/<pid>/exe, which is where auditd gets it, but nobody has read it
+#      from an audit record.
+#   2. that the backend in use supports `count() by ppid`. Five other rules in
+#      this directory use aggregation, so the shape has precedent, but a backend
+#      without it converts this to something weaker WITHOUT SAYING SO.
+#
+# If (1) turns out false, the branch to use instead is the EXECVE record, where
+# the exec path is literally a0 — at the cost of losing ppid and therefore the
+# aggregation this whole rule is built on:
+#
+#   type=EXECVE AND a0 contains '/proc/self/fd/' AND argc=1
+#
+# That form also carries the second discriminator this rule had to drop: argc=1,
+# i.e. a sidecar invoked with no arguments at all, because its task arrives over
+# a pipe. In a backend that can join the EXECVE and SYSCALL records of one event
+# id, use both:
+#
+#   Splunk:
+#     index=auditd (type=SYSCALL OR type=EXECVE)
+#     | stats values(exe) as exe values(argc) as argc values(ppid) as ppid
+#             by audit_event_id
+#     | where like(exe,"%memfd:%") AND argc=1
+#     | stats count by ppid | where count > 2
+#
+# HOST HUNT, no log required, and on a normal host this is a verdict rather than
+# a hunt — every process whose image is an anonymous inode:
+#   for p in /proc/[0-9]*; do
+#     t=$(readlink "$p/exe" 2>/dev/null)
+#     case "$t" in *"memfd:"*"(deleted)") echo "$p -> $t  ppid=$(awk '{print $4}' $p/stat)";; esac
+#   done
+# Printing ppid is the difference from the hunt in reflective_memfd_exec.yml:
+# several hits sharing one parent is this plane rather than a one-off load.

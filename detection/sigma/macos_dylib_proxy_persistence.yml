@@ -1,0 +1,252 @@
+title: macOS Dylib Proxying Persistence — Proxy Dylib Written to a Hijack Position (+ Genuine Dylib Renamed Aside)
+id: 4e286314-9132-4755-9995-e1aa502b207e
+status: experimental
+description: |
+  Detects dylib-proxying persistence as installed by Raccoon's Den (the
+  dylib-proxy-weak/dylib-proxy-replace techniques, pkg/persist/technique.go;
+  executed by pkg/command/persist_apply_dylibproxy_darwin.go's
+  dylibProxyFamily): a console-built forwarder dylib is written into the
+  SAME directory as a host-binary's own rpath/loader-path resolution point
+  — the macOS twin of the paired windows_dll_proxy_persistence.yml rule,
+  same family shape, different platform and (see below) a different and
+  less certain footing.
+
+  Two registered keys, two mechanism shapes, same family:
+    * dylib-proxy       (-> technique dylib-proxy-weak) — the weak/discrete
+      case: a missing LC_LOAD_WEAK_DYLIB the host binary already tolerates
+      being absent. Nothing occupies `position` beforehand, so apply writes
+      the proxy there and stops. No rename, ever, for this key.
+    * dylib-proxy-slot   (-> technique dylib-proxy-replace) — the
+      replace/slot case: the GENUINE library already occupies `position`.
+      apply renames it aside, in its OWN directory, to
+      `genuine + backup-suffix` (a non-overwriting rename —
+      renameWithoutOverwrite's own unix.RenamexNp call with RENAME_EXCL,
+      darwin's analogue of Linux's renameat2(RENAME_NOREPLACE)), then writes
+      the proxy at `position`. Nothing beyond the rename itself touches the
+      moved-aside original's own bytes or its LC_ID_DYLIB (see HONEST SCOPE
+      for why an earlier design believed otherwise, and what changed).
+
+  Both keys share one more apply-time step neither Windows key has:
+  requireCodeSignature's own `codesign -v <library>` check against the file
+  about to be installed, which must exit zero (ad-hoc signed is enough —
+  loadability, not trust) or apply refuses outright, before either kind's
+  mutation ever runs.
+
+  Load-bearing IOCs, paired:
+
+  1) FILE: a *.dylib created at a path that sits in one of the directories
+     the host-binary itself can load from — its own directory, plus every
+     LC_RPATH it carries with @executable_path/@loader_path expanded;
+     apply's own requireDylibProxyPositionIsLoadable refuses any other
+     `position`. (That rule used to be the host binary's own directory
+     alone, which excluded the bundle shape this family's headline case
+     actually has — Foo.app/Contents/Frameworks beside
+     Foo.app/Contents/MacOS/Foo — so the set a detection can expect is
+     wider than it was, in the direction of the real population.) Written
+     by both keys, at the very end of apply either way.
+
+  2) PROCESS: `codesign -v <library>` — requireCodeSignature's own call,
+     made for BOTH keys, against the library about to be installed, before
+     either kind's own mutation. Corroborating, not position-specific (see
+     HONEST SCOPE): it names the incoming library's own path, never
+     `position`.
+
+  3) FILE (dylib-proxy-replace ONLY, and the far stronger signal, exactly
+     as the paired Windows rule's arm 2 is for dll-proxy-replace): the
+     GENUINE library's own rename, landing a file in the SAME directory
+     whose name is the original dylib's own full name (its ".dylib"
+     extension included) with extra, non-separator characters appended
+     after it — the exact, and only, shape applyDylibProxySlot's backup
+     name can take (genuine + backup-suffix, suffix non-empty and refused
+     outright if it contains "/" — dylibProxyBackupIsLocatorWithSuffix's
+     own whole-value check).
+
+  EVIDENCE TIER, STATED PLAINLY: this rule ships at `paired-rule`, and
+  CANNOT reach `measured` in this lab, ever — there is no macOS host here
+  (C9, spec §8.8). Nothing below has been detonated. Unlike the paired
+  Windows rule, whose arm-2 premise a LATER attended run against this lab's
+  own Windows host can still go test, there is no equivalent path open to
+  this rule at all. Every claim below about what a real macOS EDR sensor
+  would actually report is an informed, UNVERIFIED reading of this repo's
+  own two existing macOS rules' field choices (macos_dylib_sideload.yml,
+  macos_launchagent_persistence.yml) — never this task's own measurement,
+  because this task had nothing to measure against.
+
+  TECHNIQUE COVERAGE (pkg/persist.Catalogue, family "dylib-proxy").
+  Convention — read by pkg/persist/detection_pairing_test.go, not just by a
+  human: a line below starting with a LITERAL HYPHEN "-" bullet, naming one
+  catalogue technique ID, immediately followed by the word COVERED or
+  NOT COVERED, is a machine-checked claim; that test fails if any catalogue
+  technique in this family is missing such a line, or if a line here names a
+  technique outside this family. Every OTHER bullet in this file (the "*"
+  bullets above and in HONEST SCOPE below) is ordinary prose and is not
+  parsed.
+    - dylib-proxy-weak COVERED by arm 1 (the proxy dylib written to the
+      hijack position) and arm 2 (codesign -v invoked against the library
+      apply is about to install — requireCodeSignature's own gate, which
+      runs for this key exactly as it does for the other) — nothing is
+      renamed for this key, so arm 3 never fires for it.
+    - dylib-proxy-replace COVERED by arm 1 and arm 2 identically, and
+      additionally, far more strongly, by arm 3 (the genuine dylib renamed
+      aside in its own directory before the proxy ever lands at position)
+      — arm 3 is this technique's own, stronger signal (see HONEST SCOPE
+      below for its own premise's caveat AND the direct-write false-
+      positive class it also matches); arms 1-2 alone are shared with
+      dylib-proxy-weak and do not, by themselves, tell the two apart.
+
+  HONEST SCOPE / what this does NOT catch:
+    * There is NO macOS host in this lab, stated above and restated here
+      because it governs everything below it: every reading of what a real
+      sensor would show is informed guesswork against this repo's own prior
+      macOS rules' field choices, never a measurement this task performed.
+    * Arm 1 alone faces the identical host-specific-position problem the
+      paired Windows rule names about its own arm 1: `position` is wherever
+      host-binary's own rpath/loader-path resolves (spec §8.4), never a
+      fixed, enumerable set of directories the way macos_dylib_sideload's
+      own in_hijack_path list or macos_launchagent_persistence's
+      LaunchAgents paths are — so arm 1 cannot be narrowed the way those two
+      shipped rules narrow theirs, and on its own is simply "a .dylib was
+      written somewhere," indistinguishable from an ordinary build or app
+      update.
+    * Arm 2's underlying fact — that requireCodeSignature's own
+      `codesign -v <library>` call is a real process this family's apply
+      spawns — is read straight off the apply code itself, not inferred
+      about undocumented sensor behaviour the way arm 3 below is; that part
+      is solid. What is NOT solid: it fires identically for BOTH keys and
+      only ever names the INCOMING library's own path, never `position`, so
+      by itself it corroborates "something was about to check a library's
+      signature," never which hijack this is, nor even that an install is
+      about to happen at all (a developer running `codesign -v` by hand
+      produces an identical event).
+    * Arm 3's premise — that a same-directory, same-volume rename
+      (renamex_np with RENAME_EXCL, the exact call renameWithoutOverwrite
+      makes) surfaces through a file-creation-shaped event under the file's
+      NEW name — is UNVERIFIED here, for the reason stated above: it cannot
+      be checked against this family's own rename call on any real macOS
+      host in this lab, now or later. It is carried over from the
+      IDENTICAL, equally unmeasured assumption the paired Windows rule
+      states about Sysmon's FileCreate (Event ID 11), applied here to
+      whichever EDR this repo's own two existing macOS rules were
+      themselves written against — never independently confirmed by this
+      rule either. If arm 3's premise is false on a real host, it simply
+      never fires, and arms 1-2 remain shared with dylib-proxy-weak, which
+      means a replace install would look, to this rule, exactly like a weak
+      one — a real and stated limitation, not a hedge pasted over a doubt.
+    * Arm 3's selector ALSO matches a DIRECT WRITE that never involved any
+      rename at all, the identical species of gap the paired Windows
+      rule's arm 2 has (and originally understated — see that rule's own
+      HONEST SCOPE for the correction): "TargetFilename contains '.dylib'
+      and does not end with '.dylib'" is satisfied by, among others, any
+      file written beneath a `libfoo.dylib.dSYM/` debug-symbol bundle —
+      which build tooling (Xcode, dsymutil) produces constantly and which
+      involves no rename of anything. Arm 3 cannot, by itself, tell that
+      apart from the genuine-library rename it exists to catch.
+    * Arm 3 only matches the common case where `genuine` itself is named
+      with a ".dylib" extension. Nothing in applyDylibProxySlot enforces
+      that, so a genuine library moved aside under a different extension
+      would produce a renamed name arm 3's own dylib_name_extended selector
+      (scoped to the literal substring ".dylib") will not even attempt to
+      match.
+    * This rule deliberately does NOT select on install_name_tool execution
+      against the renamed-aside backup. An EARLIER version of this family's
+      own apply retagged the backup's own LC_ID_DYLIB with install_name_tool
+      after the rename — measured directly for this task's own code
+      (applyDylibProxySlot's own doc comment, ruling R28) to be unnecessary
+      for the proxy's forward reference to resolve AND actively destructive
+      to an explicitly-signed library's code signature, so that call was
+      REMOVED from apply entirely; apply now only renames and never touches
+      the backup's own bytes again. install_name_tool runs ONLY
+      console-side today, on the operator's own machine, building the
+      proxy before it is ever shipped to a target (pkg/proxylib) — a step
+      no target-side rule can or should see. A rule that kept watching for
+      it on the host would be watching for a step this family no longer
+      performs there at all.
+    * backup-suffix is operator-supplied per install, not a value this
+      tool fixes — the same correction the paired
+      windows_dll_proxy_persistence rule records, for the same reason (a
+      randomised suffix cannot be passed to the console's own
+      --forward-to, which must name the identical string) — so arm 3 keys
+      on the STRUCTURAL shape of the rename, never on any specific suffix
+      value, and an operator reusing one suffix across engagements leaves
+      a correlatable string this rule does not key on but a hunt could.
+    * The engagement marker — an HMAC of the engagement key, stamped into
+      the proxy's own Mach-O section (persistwire.ProxyMarkerSection,
+      readDylibProxyMarker) — is invisible to every arm here: it lives
+      inside the proxy's own bytes, never in any field an arm here reads.
+    * Neither arm 1 nor arm 3 reads the host binary's own entitlements
+      (`com.apple.security.cs.disable-library-validation`, the Library
+      Validation gate hostAllowsForeignLibraries checks) — whether this
+      install could even SUCCEED on the target host at all (locate's own
+      question, a different task) is not a fact this detection-side rule
+      has any way to confirm, nor does it need to: `apply` ran, which means
+      that question was already answered affirmatively by the time either
+      arm fires.
+    * Revert's own activity is not scored by any arm here, for the
+      identical reason the paired Windows rule names about its own revert:
+      the discrete key's revert deletes the proxy (a file-deletion-shaped
+      event neither arm here watches); the slot key's revert renames the
+      backup BACK onto `position`, landing a file ending in ".dylib" at
+      `position` again — indistinguishable, to arm 1 alone, from apply's
+      own original write.
+    * Neither arm can read the proxy's own forward-target string, check
+      either file's code signature SUBJECT (as opposed to arm 2's bare
+      "is it signed at all" question), or confirm Team-ID alignment — the
+      identical, stated limitation macos_dylib_sideload.yml's own HONEST
+      SCOPE names about its pure file arm, for the identical reason.
+references:
+  - pkg/command/persist_apply_dylibproxy_darwin.go
+  - pkg/command/persist_apply.go
+  - pkg/persist/technique.go
+  - detection/sigma/macos_dylib_sideload.yml
+  - detection/sigma/macos_launchagent_persistence.yml
+  - https://attack.mitre.org/techniques/T1574/004/   # Dylib Hijacking
+author: raccoons-den (paired detection)
+date: 2026/11/06
+logsource:
+  product: macos
+detection:
+  # Arm 1 — the proxy dylib itself, written at the hijack position by
+  # either key (category: file_event — the same TargetFilename field
+  # macos_dylib_sideload.yml and macos_launchagent_persistence.yml both
+  # use for their own file arms, not Sysmon's; see those two rules' own
+  # logsource for the precedent this rule follows).
+  proxy_dylib_write:
+    TargetFilename|endswith: '.dylib'
+  # Arm 2 — requireCodeSignature's own gate, run for BOTH keys against the
+  # library about to be installed (category: process_creation).
+  codesign_verify:
+    Image|endswith: '/codesign'
+    CommandLine|contains: '-v'
+  # Arm 3 — dylib-proxy-replace ONLY: the genuine dylib renamed aside in
+  # its own directory (category: file_event; see HONEST SCOPE for what
+  # this arm's own premise rests on, and why it is less certain here than
+  # the paired Windows rule's identical-shaped arm 2). The backup name is,
+  # structurally, "something.dylib" plus a non-empty, separator-free tail
+  # — it CONTAINS ".dylib" but does not END with it, the one shape
+  # applyDylibProxySlot's own backup := genuine + backup-suffix can ever
+  # produce.
+  dylib_name_extended:
+    TargetFilename|contains: '.dylib'
+  dylib_name_still_ends_dylib:
+    TargetFilename|endswith: '.dylib'
+  condition: proxy_dylib_write or codesign_verify or (dylib_name_extended and not dylib_name_still_ends_dylib)
+falsepositives:
+  - Application updaters, pkg postinstall scripts, and MDM that legitimately
+    drop or rename a bundled dylib (baseline by installer receipt / matching
+    Team ID — the identical caveat macos_dylib_sideload.yml states for its
+    own file arm).
+  - Developer toolchains building/copying dylibs into local build or app
+    dirs, and any manual `codesign -v` run during ordinary signing work —
+    arm 2 alone cannot distinguish a developer's own invocation from this
+    family's.
+  - Xcode/dsymutil writing files beneath a `libfoo.dylib.dSYM/` debug-symbol
+    bundle fires arm 3 unimpeded — the direct-write class HONEST SCOPE
+    names for arm 3, which involves no rename at all.
+  - Homebrew/MacPorts and other package managers writing or renaming dylibs
+    under /usr/local or /opt.
+level: medium
+tags:
+  - attack.persistence
+  - attack.privilege_escalation
+  - attack.defense_evasion
+  - attack.t1574.004

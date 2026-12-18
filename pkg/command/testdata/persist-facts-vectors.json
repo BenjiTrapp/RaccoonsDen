@@ -1,0 +1,359 @@
+{
+  "note": "Conformance vectors for `persist facts` (pkg/command/persist_facts*.go): the four host fields a fingerprint is derived from, and the rules that keep them STABLE ACROSS REBOOTS. NORMATIVE: an implementation is correct when it classifies every `virtual_names` entry the same way, selects every `primary_mac` case's answer, encodes every `replies` row to the same wire string, and refuses every `params` case with the same text. WHY STABILITY IS THE POINT: the console keys every install's ledger row on a fingerprint of these fields. A field that moves between boots orphans the row, and two hosts sharing a hostname collide under a hostname-only key — so `remove` acting on the colliding fingerprint can delete the OTHER host's artefact. THE PLATFORM NAMES ARE GO'S. `boot-platform` is GOOS/GOARCH, and Rust spells three of the six targets differently — `macos` for `darwin`, `aarch64` for `arm64`, `x86_64` for `amd64`. `platform_names` carries both spellings for all six targets, because a port using Rust's would produce a DIFFERENT FINGERPRINT for the same host and every ledger row written by a Go rascal would point at nothing. \"PRIMARY\" MEANS THE LOWEST INTERFACE NAME among non-loopback interfaces that carry a hardware address, after the virtual denylist — NOT the lowest Index, which is assigned in registration order at each boot and is not guaranteed to repeat for the same device. THE DENYLIST IS NOT DECORATION: real passes picked `anpi0` over `en0` on a Mac and a `dummy0` kernel-synthesised MAC on Linux, both of which move between boots. The match is a case-insensitive PREFIX because the trailing digits vary per instance — and `apple-nic` is in the file as a KNOWN OVER-REACH, since \"ap\" matches it. AN EMPTY FIELD IS A FIRST-CLASS ANSWER and never an error: a container has no machine-id, and a host whose only interfaces are virtual has no primary MAC. A guess would be worse than nothing. THE MAC'S CASE AND SEPARATOR ARE FIXED AT COLLECTION — lowercase hex joined by ':' — because the fingerprint lower-cases what it hashes but never rewrites a separator, so the same MAC collected two ways hashes as two hosts. WHAT THIS FILE DOES NOT DEFINE: machine-id's SOURCE, which is /etc/machine-id on Linux and nothing at all elsewhere (Windows' MachineGuid and macOS's IOPlatformUUID are deliberately not read); the fingerprint function itself (pkg/persist); and the reply's PARSE, which is persistwire's. Regenerate with: go test ./pkg/command/ -run TestPersistFactsVectorsFileIsCurrent -update-facts",
+  "constants": {
+    "empty_is_legal": true,
+    "field_order_fixed": true,
+    "mac_case": "lower",
+    "mac_separator": ":",
+    "machine_id_source_elsewhere": "",
+    "machine_id_source_linux": "/etc/machine-id",
+    "platform_names_cover": 6,
+    "prefix_match": true,
+    "prefix_match_case_insensitive": true,
+    "primary_rule": "the lowest interface NAME among non-loopback interfaces with a hardware address, after the virtual denylist",
+    "takes_params": false,
+    "virtual_prefixes": [
+      "docker",
+      "br-",
+      "bridge",
+      "veth",
+      "virbr",
+      "vmnet",
+      "vmenet",
+      "anpi",
+      "ap",
+      "awdl",
+      "llw",
+      "utun",
+      "tap",
+      "cni",
+      "flannel",
+      "zt",
+      "tailscale",
+      "dummy"
+    ],
+    "wire_format": "machine-id=\u003cid\u003e hostname=\u003ch\u003e boot-platform=\u003cgoos\u003e/\u003cgoarch\u003e primary-mac=\u003cmac\u003e"
+  },
+  "platform_names": [
+    {
+      "goos": "linux",
+      "goarch": "amd64",
+      "boot_platform": "linux/amd64",
+      "rust_os": "linux",
+      "rust_arch": "x86_64",
+      "why": "Rust says x86_64 where Go says amd64"
+    },
+    {
+      "goos": "linux",
+      "goarch": "arm64",
+      "boot_platform": "linux/arm64",
+      "rust_os": "linux",
+      "rust_arch": "aarch64",
+      "why": "and aarch64 where Go says arm64 — this is the lab's own target"
+    },
+    {
+      "goos": "darwin",
+      "goarch": "amd64",
+      "boot_platform": "darwin/amd64",
+      "rust_os": "macos",
+      "rust_arch": "x86_64",
+      "why": "BOTH halves differ here"
+    },
+    {
+      "goos": "darwin",
+      "goarch": "arm64",
+      "boot_platform": "darwin/arm64",
+      "rust_os": "macos",
+      "rust_arch": "aarch64",
+      "why": "and here — this host's own target"
+    },
+    {
+      "goos": "windows",
+      "goarch": "amd64",
+      "boot_platform": "windows/amd64",
+      "rust_os": "windows",
+      "rust_arch": "x86_64",
+      "why": "only the architecture differs"
+    },
+    {
+      "goos": "windows",
+      "goarch": "arm64",
+      "boot_platform": "windows/arm64",
+      "rust_os": "windows",
+      "rust_arch": "aarch64",
+      "why": "…"
+    }
+  ],
+  "virtual_names": [
+    {
+      "name": "en0",
+      "virtual": false,
+      "why": "a real Mac interface, and the one that must win"
+    },
+    {
+      "name": "eth0",
+      "virtual": false,
+      "why": "a real Linux interface"
+    },
+    {
+      "name": "enp0s1",
+      "virtual": false,
+      "why": "predictable Linux naming, derived from PCI topology"
+    },
+    {
+      "name": "wlp3s0",
+      "virtual": false,
+      "why": "a real wireless interface"
+    },
+    {
+      "name": "anpi0",
+      "virtual": true,
+      "why": "MEASURED on a real Mac: it sorts ahead of en0 and was picked before the denylist existed"
+    },
+    {
+      "name": "dummy0",
+      "virtual": true,
+      "why": "MEASURED live: a kernel-synthesised interface whose MAC is generated fresh at module load. Task 17's own round trip elected it as a host's \"primary\" before this prefix was added"
+    },
+    {
+      "name": "docker0",
+      "virtual": true,
+      "why": "created and destroyed by a DAEMON, not by hardware"
+    },
+    {
+      "name": "br-f00dcafef00d",
+      "virtual": true,
+      "why": "a container bridge; the suffix varies per instance"
+    },
+    {
+      "name": "veth3f2a91c",
+      "virtual": true,
+      "why": "a container veth leg"
+    },
+    {
+      "name": "awdl0",
+      "virtual": true,
+      "why": "Apple Wireless Direct Link: its address ROTATES"
+    },
+    {
+      "name": "ap1",
+      "virtual": true,
+      "why": "the AirPort pseudo-interface"
+    },
+    {
+      "name": "utun3",
+      "virtual": true,
+      "why": "a tunnel"
+    },
+    {
+      "name": "tailscale0",
+      "virtual": true,
+      "why": "a userspace VPN interface"
+    },
+    {
+      "name": "DOCKER0",
+      "virtual": true,
+      "why": "THE MATCH IS CASE-INSENSITIVE, which Windows adapter names need"
+    },
+    {
+      "name": "apple-nic",
+      "virtual": true,
+      "why": "A PREFIX MATCH, NOT A WORD MATCH: \"ap\" matches this too. Recorded as a known over-reach rather than left to be discovered — a real interface named with an \"ap\" prefix would be skipped"
+    }
+  ],
+  "primary_mac": [
+    {
+      "name": "lowest-name-wins",
+      "interfaces": [
+        {
+          "name": "eth1",
+          "mac": "02:00:00:00:00:02",
+          "loopback": false
+        },
+        {
+          "name": "eth0",
+          "mac": "02:00:00:00:00:01",
+          "loopback": false
+        }
+      ],
+      "want": "02:00:00:00:00:01",
+      "why": "eth0 sorts below eth1, and ORDER OF APPEARANCE does not matter"
+    },
+    {
+      "name": "loopback-is-skipped",
+      "interfaces": [
+        {
+          "name": "lo",
+          "mac": "00:00:00:00:00:00",
+          "loopback": true
+        },
+        {
+          "name": "eth0",
+          "mac": "02:00:00:00:00:01",
+          "loopback": false
+        }
+      ],
+      "want": "02:00:00:00:00:01",
+      "why": "even though \"eth0\" sorts above \"lo\", loopback is excluded by FLAG"
+    },
+    {
+      "name": "no-hardware-address-is-skipped",
+      "interfaces": [
+        {
+          "name": "aaa0",
+          "mac": "",
+          "loopback": false
+        },
+        {
+          "name": "eth0",
+          "mac": "02:00:00:00:00:01",
+          "loopback": false
+        }
+      ],
+      "want": "02:00:00:00:00:01",
+      "why": "an interface with no MAC cannot be an identity, however low its name sorts"
+    },
+    {
+      "name": "the-denylist-beats-name-order",
+      "interfaces": [
+        {
+          "name": "anpi0",
+          "mac": "02:00:00:00:00:aa",
+          "loopback": false
+        },
+        {
+          "name": "en0",
+          "mac": "02:00:00:00:00:01",
+          "loopback": false
+        }
+      ],
+      "want": "02:00:00:00:00:01",
+      "why": "THE ROW THE DENYLIST EXISTS FOR. Without it anpi0 wins on name order, which is what a real pass on a real Mac did"
+    },
+    {
+      "name": "dummy-is-denied",
+      "interfaces": [
+        {
+          "name": "dummy0",
+          "mac": "02:00:00:00:00:dd",
+          "loopback": false
+        },
+        {
+          "name": "enp0s1",
+          "mac": "02:00:00:00:00:01",
+          "loopback": false
+        }
+      ],
+      "want": "02:00:00:00:00:01",
+      "why": "the other measured failure: a MAC generated fresh at module load"
+    },
+    {
+      "name": "nothing-survives",
+      "interfaces": [
+        {
+          "name": "docker0",
+          "mac": "02:42:ac:11:00:02",
+          "loopback": false
+        },
+        {
+          "name": "lo",
+          "mac": "",
+          "loopback": true
+        }
+      ],
+      "want": "",
+      "why": "THE EMPTY ANSWER IS FIRST-CLASS. A virtual interface's unstable address would be a worse answer than none, and a port that fell back to it would key a ledger row on something that moves"
+    },
+    {
+      "name": "no-interfaces-at-all",
+      "interfaces": null,
+      "want": "",
+      "why": "and so is no answer at all"
+    },
+    {
+      "name": "uppercase-mac-is-lowercased",
+      "interfaces": [
+        {
+          "name": "eth0",
+          "mac": "AA:BB:CC:DD:EE:FF",
+          "loopback": false
+        }
+      ],
+      "want": "aa:bb:cc:dd:ee:ff",
+      "why": "THE SEPARATOR AND CASE ARE FIXED HERE, at the point of collection: the fingerprint lower-cases what it hashes but never rewrites a separator, so a MAC collected with '-' on one call and ':' on another hashes as two hosts"
+    }
+  ],
+  "replies": [
+    {
+      "machine_id": "7f3c2a1b9d4e4f6a8b0c1d2e3f405162",
+      "hostname": "vm-01",
+      "boot_platform": "linux/amd64",
+      "primary_mac": "02:00:00:00:00:01",
+      "wire": "machine-id=7f3c2a1b9d4e4f6a8b0c1d2e3f405162 hostname=vm-01 boot-platform=linux/amd64 primary-mac=02:00:00:00:00:01",
+      "why": "all four present: the ordinary case"
+    },
+    {
+      "machine_id": "",
+      "hostname": "container-7a3f",
+      "boot_platform": "linux/arm64",
+      "primary_mac": "",
+      "wire": "machine-id= hostname=container-7a3f boot-platform=linux/arm64 primary-mac=",
+      "why": "A CONTAINER: no machine-id and no non-virtual interface. BOTH fields are empty and the reply is still well-formed — the field names are present with nothing after them"
+    },
+    {
+      "machine_id": "x",
+      "hostname": "",
+      "boot_platform": "darwin/arm64",
+      "primary_mac": "aa:bb:cc:dd:ee:ff",
+      "wire": "machine-id=x hostname= boot-platform=darwin/arm64 primary-mac=aa:bb:cc:dd:ee:ff",
+      "why": "an empty hostname is legal too; only the ORDER of the four keys is fixed"
+    }
+  ],
+  "params": [
+    {
+      "args": "",
+      "error": "",
+      "why": "no params is the only legal form"
+    },
+    {
+      "args": "   ",
+      "error": "",
+      "why": "and whitespace is the same thing"
+    },
+    {
+      "args": "--locator=x",
+      "error": "persist facts: takes no params, got map[locator:x]",
+      "why": "THE FLAGS ARE ECHOED BACK, so the operator sees what was rejected. Go prints a map, whose keys are SORTED, so the text is deterministic"
+    },
+    {
+      "args": "--b=2 --a=1",
+      "error": "persist facts: takes no params, got map[a:1 b:2]",
+      "why": "sorted by key regardless of the order they were given in"
+    },
+    {
+      "args": "--a=1 --a=2",
+      "error": "persist facts: takes no params, got map[a:2]",
+      "why": "A REPEATED KEY TAKES THE LAST VALUE, because the parser assigns into a map — a port keeping a list of pairs echoes back `map[a:1 a:2]`, which is not a map"
+    },
+    {
+      "args": "--name=\"a b\"",
+      "error": "persist facts: takes no params, got map[name:a b]",
+      "why": "THE VALUE IS SPLIT WITH QUOTE HANDLING, not on whitespace: a param value is a PATH and a path may contain a space, which is splitArgs' own reason for existing"
+    },
+    {
+      "args": "x",
+      "error": "persist facts: unexpected argument \"x\" (want --flag=value)",
+      "why": "the shared parser's wording, and it names the want so the operator can fix it"
+    },
+    {
+      "args": "--locator",
+      "error": "persist facts: flag \"--locator\" needs a value (want --flag=value)",
+      "why": "a flag with no `=` is a DIFFERENT refusal from a non-flag argument"
+    },
+    {
+      "args": "--=1",
+      "error": "persist facts: takes no params, got map[:1]",
+      "why": "an empty key is not malformed input: `--=1` parses, and the echo shows it, which is how an operator sees what they actually typed"
+    }
+  ]
+}

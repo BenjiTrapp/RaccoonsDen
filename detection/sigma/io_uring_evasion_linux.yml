@@ -1,0 +1,84 @@
+title: Syscall-Hook Evasion via io_uring Data Plane (Linux)
+id: 9f4c1e28-6b7a-4d0e-9c53-2a8f7b6d1e04
+status: experimental
+description: |
+  Detects the io_uring-backed evasion engine (pkg/ioring, exposed to operators as
+  the `ringreaper` command: get/put/users/ss/ps/privesc/killbpf). Instead of the
+  classic data-plane syscalls — openat(2)/read(2)/write(2)/statx(2)/recvfrom(2)/
+  sendto(2)/connect(2) — the agent submits each operation through an io_uring
+  submission queue, so they collapse into a single io_uring_enter(2). Sensors that
+  build telemetry by hooking the individual syscalls, or trace them with eBPF /
+  auditd, and are NOT io_uring-aware never observe the reads, writes or sends: the
+  process appears to "never read or write anything" (MITRE T1562.001 impairing the
+  sensor's visibility; the recon itself is T1082/T1083/T1057/T1049).
+
+  Signals, verified live in a linux/arm64 container (kernel 6.8, seccomp=unconfined):
+    (1) io_uring_setup(2) (syscall 425) by a process — the ring cannot be created
+        without it, and it is NOT hidden by the ring. This is the primary catch.
+    (2) A process that then does the bulk of its work via io_uring_enter(2)
+        (syscall 426) while emitting few or NO openat/read/write/statx syscalls —
+        the "quiet" telemetry gap that defines the technique. (Ratio logic is a
+        correlation/SIEM job; the host hunt below is the direct check.)
+  Honest scope: this rule sees the setup/enter syscalls (which the technique does
+  NOT hide) and the presence of the ring — it does not reconstruct the individual
+  ring operations. The real mitigation is to DISABLE io_uring where it is not
+  needed: sysctl kernel.io_uring_disabled=2 (kernel 6.6+), or a seccomp profile
+  that blocks io_uring_setup (Docker's DEFAULT profile already does).
+references:
+  - pkg/ioring/ioring_linux.go
+  - pkg/command/ringreaper_linux.go
+  - https://attack.mitre.org/techniques/T1562/001/
+  - https://attack.mitre.org/techniques/T1106/
+author: raccoons-den (paired detection)
+date: 2026/09/22
+# Requires an auditd rule auditing the io_uring syscalls, e.g.:
+#   -a always,exit -F arch=b64 -S io_uring_setup -F key=io_uring_setup
+#   -a always,exit -F arch=b64 -S io_uring_enter -F key=io_uring_enter
+logsource:
+  product: linux
+  service: auditd
+detection:
+  syscall_audit:
+    type:
+      - 'SYSCALL'
+  # (1) The defining, un-hideable tell: creation of an io_uring.
+  io_uring_setup:
+    - syscall: 425
+    - syscall: 'io_uring_setup'
+  condition: syscall_audit and io_uring_setup
+fields:
+  - exe
+  - comm
+  - syscall
+  - pid
+  - ppid
+  - auid
+  - key
+falsepositives:
+  - Modern high-performance servers legitimately use io_uring (recent nginx,
+    databases, container runtimes, systemd-journald on some distros). BASELINE the
+    set of binaries that create rings on the host, then alert on any process
+    OUTSIDE that baseline — especially short-lived, non-service, or interpreter/
+    shell-parented processes creating a ring.
+  - An unexpected exe path (e.g. a binary in /tmp, /dev/shm, a memfd, or a user
+    home) calling io_uring_setup is high fidelity on a typical endpoint.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+  - attack.execution
+  - attack.t1106
+# HOST HUNT (direct, no auditd required): enumerate processes that currently hold
+# an io_uring fd. An anonymous inode of type "[io_uring]" in a process's fd table
+# means it has a live ring — cross-reference against your baseline of legitimate
+# io_uring users; anything unexpected (a shell child, a binary in a world-writable
+# path, a process with no other file I/O) warrants triage.
+#   for p in /proc/[0-9]*; do
+#     for fd in "$p"/fd/*; do
+#       tgt=$(readlink "$fd" 2>/dev/null)
+#       case "$tgt" in *"[io_uring]"*) echo "$p ($(cat $p/comm 2>/dev/null)) -> $tgt";; esac
+#     done
+#   done
+# PREVENTION (strongest): disable io_uring entirely where unneeded —
+#   sysctl -w kernel.io_uring_disabled=2   # 0=on, 1=restricted, 2=off (kernel 6.6+)
+# or ship a seccomp profile denying io_uring_setup/io_uring_enter.

@@ -1,0 +1,1420 @@
+{
+  "note": "Conformance vectors for the capability module plane (pkg/capmod). Normative: an implementation is correct when it reproduces every vector here, not when it resembles the Go source. All *_hex fields are lowercase hex. All frame bodies are the UTF-8 JSON text shown. A consumer of JSON must accept any equivalent JSON (key order, whitespace, \\u escapes); a producer need only emit JSON that decodes to the same value, but the json of a vector NOT marked decode_only or raw is the exact text the Go reference emits, and is what a Go-compatible producer should match. The signer keys are published test keys: no real build may trust them. Regenerate (Go only) with: go test ./pkg/capmod/ -run TestVectorsFileIsCurrent -update",
+  "wire_shapes": [
+    {
+      "name": "frame",
+      "where": "every message on a module<->agent stream, and the delivery stream that carries a sealed module. NOTE: the envelope blobs in the `envelopes` section are NOT framed anywhere in this file — they are shown as raw bytes, because the module runner hands a module image to the OS and not to this codec.",
+      "notes": [
+        "A frame is a 4-byte big-endian unsigned length N followed by N body bytes. N = 0 is a valid frame (an empty body).",
+        "N is at most constants.max_frame, inclusive. A reader decides this from the header alone, before reading any body byte.",
+        "A stream that ends cleanly before a header is end-of-stream; a stream that ends inside a header or body is a short frame. These are different results.",
+        "Every svc, dial, task and result message below is the UTF-8 JSON text of one JSON object, carried as the body of exactly one frame."
+      ]
+    },
+    {
+      "name": "svc_request",
+      "where": "module -> agent; a JSON object with a \"svc\" key",
+      "fields": [
+        {
+          "name": "svc",
+          "type": "string",
+          "presence": "always emitted",
+          "meaning": "one of constants.services; any other value is answered with err \"unknown host service\""
+        },
+        {
+          "name": "arg",
+          "type": "any JSON",
+          "presence": "always emitted",
+          "meaning": "the service's argument (null if none); its shape depends on svc, see svc_args"
+        }
+      ]
+    },
+    {
+      "name": "svc_args",
+      "where": "the arg of a svc_request, and the val of the answer, per service",
+      "notes": [
+        "scope.check: arg is a non-empty JSON string (the target); val is a JSON bool, true = in scope. A denial is ok:true with val:false, never a failure.",
+        "loot.write: arg is {\"kind\": non-empty string, \"data\": string}. data is standard padded base64 of the bytes; \"\" means 'ran, collected nothing' and is valid. data null or absent, or kind empty, is refused. No val.",
+        "mesh.dial: arg is {\"hops\": array of 1 to constants.max_dial_hops non-empty strings, \"addr\": non-empty string}; val is the dial id, a JSON number (uint32). The first dial of a conversation has id 1 and ids count up by one, never reused. At most one dial is open at a time; a second mesh.dial while one is open is refused, and one made after the first is closed is served.",
+        "mesh.dial hops are ORDERED. They are the route of the connection, the same chain --via names: it is opened at hops[0], hops[0] hands it to hops[1], and so on, and the LAST hop makes the real connection to addr. The agent passes the list to the host exactly as received: it does not sort, reverse, de-duplicate or deliver it by any other order. [\"a\",\"b\"] and [\"b\",\"a\"] are different routes.",
+        "mesh.dial hops must name at least one peer. An EMPTY list (\"hops\":[], null, or absent) is refused with ok:false and does NOT mean 'dial addr directly from the agent'. A direct connection is the module's own to make; an agent that dialled on request with no chain would be an open connect-proxy for anything the module cares to name. The refusal happens before the host is asked to do anything.",
+        "mesh.dial hops: each element is a non-empty string (for the Go agent, a libp2p peer id in text form; the agent may refuse a string that is not one, and that is reported as ok:false like any other host refusal). A list longer than constants.max_dial_hops, an element that is the empty string, hops that is not an array, and an addr that is absent or empty are all refused with ok:false. The pre-chain form {\"peer\":...,\"addr\":...} has no hops and is refused: it is not read as a one-hop chain.",
+        "progress: arg is a JSON string (the status text); no val. The text is untrusted and may contain terminal control sequences."
+      ]
+    },
+    {
+      "name": "svc_response",
+      "where": "agent -> module; the single answer to each svc_request; a JSON object with an \"ok\" key and no \"svc\" or \"dial\" key",
+      "fields": [
+        {
+          "name": "ok",
+          "type": "bool",
+          "presence": "always emitted",
+          "meaning": "true if the service ran. An absent ok decodes as false: a response without it is a refusal."
+        },
+        {
+          "name": "err",
+          "type": "string",
+          "presence": "omitted when empty",
+          "meaning": "why it did not run. Present when ok is false AND the host gave a message; a host error with an empty message yields ok:false with no err, so a consumer must not treat err as mandatory on failure. Absent when ok is true."
+        },
+        {
+          "name": "val",
+          "type": "any JSON",
+          "presence": "omitted when the service returns no value",
+          "meaning": "the service's result (see svc_args)"
+        }
+      ],
+      "notes": [
+        "Exactly one response per request, in order. The text \"unknown host service\" (unknown svc) and \"malformed request\" (see svc_request_discrimination) are protocol, not log lines. The wording of all other err text is informational: do not branch on it.",
+        "A module that receives ok:true without a val where the service returns one treats that as a failure."
+      ]
+    },
+    {
+      "name": "svc_request_discrimination",
+      "where": "agent, on each incoming frame",
+      "notes": [
+        "A frame that is a JSON object with a \"svc\" key and no \"dial\" key is a svc_request. One with a \"dial\" key and no \"svc\" key is a dial_frame.",
+        "Anything else (not JSON, not an object, neither key, both keys) is malformed: the agent answers {ok:false, err:\"malformed request\"} and ENDS the conversation, because the stream can no longer be trusted to be in step. Argument-validation failures on a recognised svc are different: they are answered ok:false and the conversation continues.",
+        "This rule governs host-service traffic only. On a module's stdout the result frame (see module_process) is taken out BEFORE this rule is applied, because a result has neither a svc nor a dial key and would otherwise be called malformed. An agent that applies this rule to every frame ends the conversation at the module's last frame and loses the result."
+      ]
+    },
+    {
+      "name": "dial_frame",
+      "where": "both directions, on the same stream as svc messages, once a mesh.dial has been answered ok",
+      "fields": [
+        {
+          "name": "dial",
+          "type": "number (uint32)",
+          "presence": "always emitted",
+          "meaning": "the dial id from the mesh.dial answer. Its presence is what makes a frame a dial_frame."
+        },
+        {
+          "name": "data",
+          "type": "string",
+          "presence": "omitted when empty",
+          "meaning": "standard padded base64 of the bytes. module->agent: bytes to send to the peer. agent->module: bytes the peer sent."
+        },
+        {
+          "name": "close",
+          "type": "bool",
+          "presence": "omitted when false",
+          "meaning": "true = this side is done with the dial."
+        },
+        {
+          "name": "err",
+          "type": "string",
+          "presence": "omitted when empty",
+          "meaning": "agent->module only, on a close: the dial ended in a failure rather than a clean hang-up."
+        }
+      ],
+      "notes": [
+        "The agent starts relaying peer bytes only after the mesh.dial answer is on the wire, so a peer that speaks first never overtakes the answer.",
+        "A dial_frame for an id that is not open is answered with {dial: that id, close: true, err: \"no such open dial\"}, never dropped.",
+        "If the module closes first the agent sends nothing back. Each frame, base64 included, must still fit max_frame.",
+        "A dial that is over can still leave frames in flight toward the module: bytes the peer sent just before it hung up, or the \"no such open dial\" answer to a close frame that crossed the agent's own hang-up. They always carry the id of a dial that is over, and ids are never reused within a conversation, so a module recognises them by an id lower than the dial it is waiting on and DROPS them. It must not read one as the answer to its next request, nor as traffic of the next dial."
+      ]
+    },
+    {
+      "name": "task",
+      "where": "core -> module; the FIRST frame on the module's stdin, exactly one (see module_process)",
+      "fields": [
+        {
+          "name": "command",
+          "type": "string",
+          "presence": "always emitted",
+          "meaning": "the command name"
+        },
+        {
+          "name": "args",
+          "type": "string",
+          "presence": "always emitted",
+          "meaning": "the raw argument string; \"\" when there are none (the key is still emitted)"
+        }
+      ]
+    },
+    {
+      "name": "result",
+      "where": "module -> core; the LAST frame on the module's stdout, exactly one (see module_process)",
+      "fields": [
+        {
+          "name": "output",
+          "type": "string",
+          "presence": "always emitted",
+          "meaning": "the module's output"
+        },
+        {
+          "name": "err",
+          "type": "string",
+          "presence": "omitted when empty",
+          "meaning": "set when the invocation failed"
+        }
+      ]
+    },
+    {
+      "name": "module_process",
+      "where": "how an agent runs a Class II module: one child process per invocation, and the only two byte streams that carry any frame",
+      "notes": [
+        "One invocation is one process, one task and one result. The agent starts the module, sends the task, serves the module's host-service requests, receives the result, and the process exits. A module is not kept running between invocations.",
+        "Channels: every frame in this file travels on the module's standard input (agent -> module) or its standard output (module -> agent). Standard error is NOT part of the protocol: it is free-form diagnostics, never parsed, kept by the agent only to explain a failure. There is no other channel (no extra file descriptor, no socket), so the same rule holds on every operating system.",
+        "agent -> module, in order: the task frame FIRST (the JSON of a task as the body of exactly one frame, before any other frame), then svc_response and dial_frame frames, each only in answer to the module's traffic. The agent sends nothing before the task. A module reads the task before it does anything else.",
+        "module -> agent, in order: zero or more svc_request and dial_frame frames, then exactly ONE result frame (the JSON of a result as the body of exactly one frame), and nothing after it. The result is the last frame the module writes. A result too large for one frame (constants.max_frame) cannot be sent: the module must fail instead (a result with err set, or exit without one); the agent never sees a split result.",
+        "Telling the result from host-service traffic: both are on the same stream, and a result has neither a svc nor a dial key. The agent sorts each module->agent frame BEFORE applying svc_request_discrimination: a JSON object with no svc key, no dial key, and an output key or an err key is the result frame. Every other frame goes to the host-service rule unchanged, so {\"hello\":1} and {} are still malformed. The test is on key presence, which is why {\"err\":\"boom\"} alone is a result. CAVEAT FOR A NON-GO IMPLEMENTATION: the Go reference probes presence with pointer fields, which treat an explicit JSON null as an ABSENT key. So {\"output\":null} is NOT a result to the Go agent, and an implementation that distinguishes null-present from absent would disagree with it. Do not send explicit nulls for these keys; omit them.",
+        "When the result frame arrives the agent stops serving: it closes the module's stdin and expects the process to exit. A module whose stdin reaches end-of-file at any other point has been abandoned by the agent and should exit.",
+        "Success is a result frame received AND the process exiting with status 0. Each of these is a failure the agent reports by naming the module: the process ended without a result frame (whatever its exit status, including 0); any frame after the result frame; a frame cut off mid-body or over max_frame; a frame that is neither host-service traffic nor a result; a non-zero exit after a result; still running at the deadline.",
+        "A result with err set is NOT a transport failure: it is the module reporting that the invocation failed, and the agent passes it on as the result.",
+        "Deadline: the agent allows a module a fixed time from process start to exit (120 seconds unless the agent is configured otherwise), then kills it and reports a timeout that names the module. A module cannot extend it. The invocations vectors cover only the outcomes that do not depend on time.",
+        "Process: the module is started with its own name as argv[0] and no further arguments; the task goes in the task frame, never in argv. The pre-shared key, if any, is in the environment variable named by constants.psk_env and is never in argv, where every local user could read it."
+      ]
+    },
+    {
+      "name": "baked_entry",
+      "where": "the table an implant carries: a JSON array of these, one per capability group",
+      "fields": [
+        {
+          "name": "group",
+          "type": "string",
+          "presence": "always emitted",
+          "meaning": "capability group name; must be non-empty and unique in the table"
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "presence": "always emitted",
+          "meaning": "one of constants.verdicts"
+        },
+        {
+          "name": "class",
+          "type": "number",
+          "presence": "always emitted",
+          "meaning": "constants.class_none/class_i/class_ii, a JSON number; 0 is emitted, not omitted"
+        },
+        {
+          "name": "module_id",
+          "type": "string",
+          "presence": "omitted when empty",
+          "meaning": "required when verdict is deliverable"
+        },
+        {
+          "name": "signer_kid",
+          "type": "string",
+          "presence": "omitted when empty",
+          "meaning": "the operator KID a delivered module must verify against; only on deliverable groups"
+        }
+      ],
+      "notes": [
+        "A reader rejects the whole table on: invalid JSON or a wrong field type; an entry with an empty group; an unknown verdict; a deliverable entry with no module_id; a repeated group. Unknown fields are ignored and are not kept.",
+        "An emitter sorts groups by name and removes duplicates, so two builds of one profile bake identical bytes."
+      ]
+    },
+    {
+      "name": "module_envelope",
+      "where": "a capability module as fetched and cached",
+      "notes": [
+        "inner = module_magic || payload || ed25519_signature(payload), 64-byte raw signature over the payload alone: no prehash, no domain prefix.",
+        "With a non-empty psk: blob = nonce(12) || AES-256-GCM(inner), key = Key32(psk, seal_key_label), no additional data, 16-byte tag appended to the ciphertext. With an empty psk the blob is the bare inner form.",
+        "Opening unseals first, then verifies the signature against the build's trusted operator key(s); a payload is returned only if it verifies. With no trusted key every module is refused.",
+        "Errors: seal-open = the outer seal did not open (wrong psk, tamper, truncation and never-sealed are deliberately not told apart); not-enveloped = no magic after unsealing; bad-signature = well formed but not signed by a trusted key, or magic with no usable signature. seal-open versus bad-signature tells a prober which half it got right, so an implementation must collapse them before showing an error to any peer."
+      ]
+    }
+  ],
+  "constants": {
+    "max_frame": 2097152,
+    "frame_header": "4-byte big-endian unsigned body length, then the body; body length 0 is a valid frame",
+    "module_magic_hex": "52444341504d4f44310a",
+    "seal_key_label": "capmod",
+    "nonce_bytes": 12,
+    "tag_bytes": 16,
+    "signature_bytes": 64,
+    "class_none": 0,
+    "class_i": 1,
+    "class_ii": 2,
+    "verdicts": [
+      "deliverable",
+      "baked-only",
+      "class-i-plane"
+    ],
+    "services": [
+      "scope.check",
+      "loot.write",
+      "mesh.dial",
+      "progress"
+    ],
+    "max_dial_hops": 8,
+    "psk_env": "CAPMOD_PSK",
+    "trusted_signer_seed_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "trusted_signer_public_hex": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "untrusted_signer_seed_hex": "a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0",
+    "untrusted_signer_public_hex": "0b47823e71095dd59be78ac271c576ef389f87b64561ab07cf9a4ebcd02d2041"
+  },
+  "frames": [
+    {
+      "name": "empty-body",
+      "op": "roundtrip",
+      "wire_hex": "00000000"
+    },
+    {
+      "name": "one-byte",
+      "op": "roundtrip",
+      "body_hex": "7f",
+      "wire_hex": "000000017f"
+    },
+    {
+      "name": "ascii",
+      "op": "roundtrip",
+      "body_hex": "68656c6c6f",
+      "wire_hex": "0000000568656c6c6f"
+    },
+    {
+      "name": "length-0x0102-distinguishes-byte-order",
+      "op": "roundtrip",
+      "body_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff0001",
+      "wire_hex": "00000102000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff0001"
+    },
+    {
+      "name": "three-frames-back-to-back",
+      "op": "stream",
+      "bodies_hex": [
+        "",
+        "0102",
+        "ff"
+      ],
+      "wire_hex": "0000000000000002010200000001ff"
+    },
+    {
+      "name": "clean-end-before-header",
+      "op": "read-fail",
+      "error": "eof"
+    },
+    {
+      "name": "header-cut-off",
+      "op": "read-fail",
+      "wire_hex": "0000",
+      "error": "short-frame"
+    },
+    {
+      "name": "body-cut-off",
+      "op": "read-fail",
+      "wire_hex": "0000000a010203",
+      "error": "short-frame"
+    },
+    {
+      "name": "header-at-the-cap-then-stream-ends",
+      "op": "read-fail",
+      "wire_hex": "00200000",
+      "error": "short-frame"
+    },
+    {
+      "name": "header-one-over-the-cap",
+      "op": "read-fail",
+      "wire_hex": "00200001",
+      "error": "frame-too-large"
+    },
+    {
+      "name": "header-max-uint32",
+      "op": "read-fail",
+      "wire_hex": "ffffffff",
+      "error": "frame-too-large"
+    },
+    {
+      "name": "write-and-read-exactly-at-the-cap",
+      "op": "at-cap-ok",
+      "wire_header_hex": "00200000",
+      "body_len": 2097152
+    },
+    {
+      "name": "write-one-over-the-cap",
+      "op": "write-fail",
+      "body_len": 2097153,
+      "error": "frame-too-large"
+    }
+  ],
+  "svc": [
+    {
+      "name": "scope-check-allowed",
+      "svc": "scope.check",
+      "host": {
+        "scope_allow": true
+      },
+      "request_json": "{\"svc\":\"scope.check\",\"arg\":\"10.0.0.5\"}",
+      "response_json": "{\"ok\":true,\"val\":true}",
+      "host_call": {
+        "svc": "scope.check",
+        "args": {
+          "target": "10.0.0.5"
+        }
+      },
+      "module_outcome": "ok",
+      "module_val": "true"
+    },
+    {
+      "name": "scope-check-denied",
+      "svc": "scope.check",
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"scope.check\",\"arg\":\"203.0.113.9\"}",
+      "response_json": "{\"ok\":true,\"val\":false}",
+      "host_call": {
+        "svc": "scope.check",
+        "args": {
+          "target": "203.0.113.9"
+        }
+      },
+      "module_outcome": "ok",
+      "module_val": "false"
+    },
+    {
+      "name": "loot-write",
+      "svc": "loot.write",
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"loot.write\",\"arg\":{\"kind\":\"ntds\",\"data\":\"AQID\"}}",
+      "response_json": "{\"ok\":true}",
+      "host_call": {
+        "svc": "loot.write",
+        "args": {
+          "data_hex": "010203",
+          "kind": "ntds"
+        }
+      },
+      "module_outcome": "ok"
+    },
+    {
+      "name": "loot-write-empty-data-is-legitimate",
+      "svc": "loot.write",
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"loot.write\",\"arg\":{\"kind\":\"k\",\"data\":\"\"}}",
+      "response_json": "{\"ok\":true}",
+      "host_call": {
+        "svc": "loot.write",
+        "args": {
+          "data_hex": "",
+          "kind": "k"
+        }
+      },
+      "module_outcome": "ok"
+    },
+    {
+      "name": "loot-write-host-refuses",
+      "svc": "loot.write",
+      "host": {
+        "scope_allow": false,
+        "error": "disk full"
+      },
+      "request_json": "{\"svc\":\"loot.write\",\"arg\":{\"kind\":\"k\",\"data\":\"AQ==\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"disk full\"}",
+      "host_call": {
+        "svc": "loot.write",
+        "args": {
+          "data_hex": "01",
+          "kind": "k"
+        }
+      },
+      "module_outcome": "refused"
+    },
+    {
+      "name": "progress",
+      "svc": "progress",
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"progress\",\"arg\":\"scanning 3/9\"}",
+      "response_json": "{\"ok\":true}",
+      "host_call": {
+        "svc": "progress",
+        "args": {
+          "text": "scanning 3/9"
+        }
+      },
+      "module_outcome": "ok"
+    },
+    {
+      "name": "mesh-dial-opens-through-one-peer",
+      "svc": "mesh.dial",
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"relay-1\"],\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":true,\"val\":1}",
+      "host_call": {
+        "svc": "mesh.dial",
+        "args": {
+          "addr": "10.0.0.9:22"
+        },
+        "hops": [
+          "relay-1"
+        ]
+      },
+      "module_outcome": "ok",
+      "module_val": "1"
+    },
+    {
+      "name": "mesh-dial-through-a-chain-keeps-its-order",
+      "svc": "mesh.dial",
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"relay-3\",\"relay-1\",\"relay-2\"],\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":true,\"val\":1}",
+      "host_call": {
+        "svc": "mesh.dial",
+        "args": {
+          "addr": "10.0.0.9:22"
+        },
+        "hops": [
+          "relay-3",
+          "relay-1",
+          "relay-2"
+        ]
+      },
+      "module_outcome": "ok",
+      "module_val": "1"
+    },
+    {
+      "name": "mesh-dial-at-the-hop-cap",
+      "svc": "mesh.dial",
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"h1\",\"h2\",\"h3\",\"h4\",\"h5\",\"h6\",\"h7\",\"h8\"],\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":true,\"val\":1}",
+      "host_call": {
+        "svc": "mesh.dial",
+        "args": {
+          "addr": "10.0.0.9:22"
+        },
+        "hops": [
+          "h1",
+          "h2",
+          "h3",
+          "h4",
+          "h5",
+          "h6",
+          "h7",
+          "h8"
+        ]
+      },
+      "module_outcome": "ok",
+      "module_val": "1"
+    },
+    {
+      "name": "mesh-dial-host-refuses",
+      "svc": "mesh.dial",
+      "host": {
+        "scope_allow": false,
+        "error": "no route"
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"relay-1\"],\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"no route\"}",
+      "host_call": {
+        "svc": "mesh.dial",
+        "args": {
+          "addr": "10.0.0.9:22"
+        },
+        "hops": [
+          "relay-1"
+        ]
+      },
+      "module_outcome": "refused"
+    },
+    {
+      "name": "unknown-service-is-an-error-not-silence",
+      "svc": "nuke",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"nuke\",\"arg\":null}",
+      "response_json": "{\"ok\":false,\"err\":\"unknown host service\"}",
+      "module_outcome": "unknown-service"
+    },
+    {
+      "name": "scope-check-empty-target",
+      "svc": "scope.check",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"scope.check\",\"arg\":\"\"}",
+      "response_json": "{\"ok\":false,\"err\":\"scope.check: argument must be a non-empty string\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "scope-check-wrong-type",
+      "svc": "scope.check",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"scope.check\",\"arg\":7}",
+      "response_json": "{\"ok\":false,\"err\":\"scope.check: argument must be a non-empty string\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "loot-write-null-data-is-a-module-bug",
+      "svc": "loot.write",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"loot.write\",\"arg\":{\"kind\":\"k\",\"data\":null}}",
+      "response_json": "{\"ok\":false,\"err\":\"loot.write: data is required (send an empty string for an empty collection)\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "loot-write-absent-data",
+      "svc": "loot.write",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"loot.write\",\"arg\":{\"kind\":\"k\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"loot.write: data is required (send an empty string for an empty collection)\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "loot-write-no-kind",
+      "svc": "loot.write",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"loot.write\",\"arg\":{\"kind\":\"\",\"data\":\"\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"loot.write: kind is required\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "progress-wrong-type",
+      "svc": "progress",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"progress\",\"arg\":{\"a\":1}}",
+      "response_json": "{\"ok\":false,\"err\":\"progress: argument must be a string\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-missing-addr",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"p\"]}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: argument must be {hops, addr}\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-empty-addr",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"p\"],\"addr\":\"\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: argument must be {hops, addr}\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-empty-hops-is-refused-not-direct",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[],\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: hops must name at least one peer (a direct connection is the module's own to make)\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-null-hops-is-refused",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":null,\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: hops must name at least one peer (a direct connection is the module's own to make)\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-absent-hops-is-refused",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: hops must name at least one peer (a direct connection is the module's own to make)\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-single-peer-form-is-refused",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"peer\":\"relay-1\",\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: hops must name at least one peer (a direct connection is the module's own to make)\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-a-hop-is-empty",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"relay-1\",\"\"],\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: a hop is empty\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-hops-is-a-string",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":\"relay-1,relay-2\",\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: argument must be {hops, addr}\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "mesh-dial-one-hop-over-the-cap",
+      "svc": "mesh.dial",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"h1\",\"h2\",\"h3\",\"h4\",\"h5\",\"h6\",\"h7\",\"h8\",\"h9\"],\"addr\":\"10.0.0.9:22\"}}",
+      "response_json": "{\"ok\":false,\"err\":\"mesh.dial: too many hops (9, the most allowed is 8)\"}",
+      "module_outcome": "refused"
+    },
+    {
+      "name": "neither-svc-nor-dial-ends-the-conversation",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"hello\":1}",
+      "response_json": "{\"ok\":false,\"err\":\"malformed request\"}",
+      "agent_ends": "malformed-request"
+    },
+    {
+      "name": "both-svc-and-dial-ends-the-conversation",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "{\"svc\":\"scope.check\",\"arg\":\"x\",\"dial\":1}",
+      "response_json": "{\"ok\":false,\"err\":\"malformed request\"}",
+      "agent_ends": "malformed-request"
+    },
+    {
+      "name": "not-json-ends-the-conversation",
+      "raw": true,
+      "host": {
+        "scope_allow": false
+      },
+      "request_json": "not json",
+      "response_json": "{\"ok\":false,\"err\":\"malformed request\"}",
+      "agent_ends": "malformed-request"
+    }
+  ],
+  "dial": [
+    {
+      "name": "peer-banner-module-reply-peer-hangs-up",
+      "peer_sends_hex": "6869",
+      "peer_receive_bytes": 2,
+      "peer_received_hex": "796f",
+      "steps": [
+        {
+          "dir": "module->agent",
+          "json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"relay-1\",\"relay-2\"],\"addr\":\"10.0.0.9:22\"}}"
+        },
+        {
+          "dir": "agent->module",
+          "json": "{\"ok\":true,\"val\":1}"
+        },
+        {
+          "dir": "agent->module",
+          "json": "{\"dial\":1,\"data\":\"aGk=\"}"
+        },
+        {
+          "dir": "module->agent",
+          "json": "{\"dial\":1,\"data\":\"eW8=\"}"
+        },
+        {
+          "dir": "agent->module",
+          "json": "{\"dial\":1,\"close\":true}"
+        }
+      ]
+    },
+    {
+      "name": "module-hangs-up",
+      "steps": [
+        {
+          "dir": "module->agent",
+          "json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"relay-1\",\"relay-2\"],\"addr\":\"10.0.0.9:22\"}}"
+        },
+        {
+          "dir": "agent->module",
+          "json": "{\"ok\":true,\"val\":1}"
+        },
+        {
+          "dir": "module->agent",
+          "json": "{\"dial\":1,\"close\":true}"
+        }
+      ]
+    },
+    {
+      "name": "second-dial-after-the-first-is-closed-gets-the-next-id",
+      "steps": [
+        {
+          "dir": "module->agent",
+          "json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"relay-1\",\"relay-2\"],\"addr\":\"10.0.0.9:22\"}}"
+        },
+        {
+          "dir": "agent->module",
+          "json": "{\"ok\":true,\"val\":1}"
+        },
+        {
+          "dir": "module->agent",
+          "json": "{\"dial\":1,\"close\":true}"
+        },
+        {
+          "dir": "module->agent",
+          "json": "{\"svc\":\"mesh.dial\",\"arg\":{\"hops\":[\"relay-2\"],\"addr\":\"10.0.0.7:445\"}}"
+        },
+        {
+          "dir": "agent->module",
+          "json": "{\"ok\":true,\"val\":2}"
+        },
+        {
+          "dir": "module->agent",
+          "json": "{\"dial\":2,\"close\":true}"
+        }
+      ]
+    },
+    {
+      "name": "frame-for-a-dial-that-is-not-open",
+      "steps": [
+        {
+          "dir": "module->agent",
+          "json": "{\"dial\":7,\"data\":\"AA==\"}"
+        },
+        {
+          "dir": "agent->module",
+          "json": "{\"dial\":7,\"close\":true,\"err\":\"no such open dial\"}"
+        }
+      ]
+    }
+  ],
+  "baked": [
+    {
+      "name": "mixed-groups-signed",
+      "input": "[{\"group\":\"bof\",\"verdict\":\"class-i-plane\",\"class\":1},{\"group\":\"media\",\"verdict\":\"baked-only\",\"class\":0},{\"group\":\"recon\",\"verdict\":\"deliverable\",\"class\":2,\"module_id\":\"capmod-recon\",\"signer_kid\":\"ab12cd34\"}]",
+      "emit": {
+        "groups": [
+          "recon",
+          "media",
+          "bof",
+          "recon"
+        ],
+        "signer_kid": "ab12cd34"
+      },
+      "valid": true,
+      "table": [
+        {
+          "group": "bof",
+          "verdict": "class-i-plane",
+          "class": 1,
+          "module_id": "",
+          "signer_kid": ""
+        },
+        {
+          "group": "media",
+          "verdict": "baked-only",
+          "class": 0,
+          "module_id": "",
+          "signer_kid": ""
+        },
+        {
+          "group": "recon",
+          "verdict": "deliverable",
+          "class": 2,
+          "module_id": "capmod-recon",
+          "signer_kid": "ab12cd34"
+        }
+      ]
+    },
+    {
+      "name": "deliverable-without-signer",
+      "input": "[{\"group\":\"cloud\",\"verdict\":\"deliverable\",\"class\":2,\"module_id\":\"capmod-cloud\"}]",
+      "emit": {
+        "groups": [
+          "cloud"
+        ],
+        "signer_kid": ""
+      },
+      "valid": true,
+      "table": [
+        {
+          "group": "cloud",
+          "verdict": "deliverable",
+          "class": 2,
+          "module_id": "capmod-cloud",
+          "signer_kid": ""
+        }
+      ]
+    },
+    {
+      "name": "empty-table",
+      "input": "[]",
+      "valid": true
+    },
+    {
+      "name": "class-outside-the-three-is-accepted-here",
+      "input": "[{\"group\":\"a\",\"verdict\":\"baked-only\",\"class\":2},{\"group\":\"b\",\"verdict\":\"deliverable\",\"class\":7,\"module_id\":\"m\"}]",
+      "valid": true,
+      "table": [
+        {
+          "group": "a",
+          "verdict": "baked-only",
+          "class": 2,
+          "module_id": "",
+          "signer_kid": ""
+        },
+        {
+          "group": "b",
+          "verdict": "deliverable",
+          "class": 7,
+          "module_id": "m",
+          "signer_kid": ""
+        }
+      ]
+    },
+    {
+      "name": "unknown-fields-are-dropped",
+      "input": "[{\"group\":\"media\",\"verdict\":\"baked-only\",\"class\":0,\"reason\":\"operator prose\",\"commands\":[\"screen\"]}]",
+      "valid": true,
+      "table": [
+        {
+          "group": "media",
+          "verdict": "baked-only",
+          "class": 0,
+          "module_id": "",
+          "signer_kid": ""
+        }
+      ]
+    },
+    {
+      "name": "not-json",
+      "input": "not json",
+      "valid": false,
+      "error": "malformed-json"
+    },
+    {
+      "name": "not-an-array",
+      "input": "{\"group\":\"media\"}",
+      "valid": false,
+      "error": "malformed-json"
+    },
+    {
+      "name": "class-is-not-a-number",
+      "input": "[{\"group\":\"media\",\"verdict\":\"baked-only\",\"class\":\"II\"}]",
+      "valid": false,
+      "error": "malformed-json"
+    },
+    {
+      "name": "entry-with-no-group",
+      "input": "[{\"verdict\":\"baked-only\",\"class\":0}]",
+      "valid": false,
+      "error": "no-group"
+    },
+    {
+      "name": "unknown-verdict",
+      "input": "[{\"group\":\"media\",\"verdict\":\"maybe\",\"class\":0}]",
+      "valid": false,
+      "error": "unknown-verdict"
+    },
+    {
+      "name": "deliverable-names-no-module",
+      "input": "[{\"group\":\"recon\",\"verdict\":\"deliverable\",\"class\":2}]",
+      "valid": false,
+      "error": "no-module"
+    },
+    {
+      "name": "group-listed-twice",
+      "input": "[{\"group\":\"media\",\"verdict\":\"baked-only\",\"class\":0},{\"group\":\"media\",\"verdict\":\"baked-only\",\"class\":0}]",
+      "valid": false,
+      "error": "duplicate-group"
+    }
+  ],
+  "tasks": [
+    {
+      "name": "task",
+      "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}",
+      "task": {
+        "command": "harvest",
+        "args": "sam --verbose"
+      }
+    },
+    {
+      "name": "task-empty-args-still-present",
+      "json": "{\"command\":\"cloud\",\"args\":\"\"}",
+      "task": {
+        "command": "cloud",
+        "args": ""
+      }
+    },
+    {
+      "name": "task-quotes-and-newline",
+      "json": "{\"command\":\"spray\",\"args\":\"say \\\"hi\\\"\\nthere\"}",
+      "task": {
+        "command": "spray",
+        "args": "say \"hi\"\nthere"
+      }
+    },
+    {
+      "name": "task-non-ascii-is-raw-utf8",
+      "json": "{\"command\":\"ldap\",\"args\":\"café 🦝\"}",
+      "task": {
+        "command": "ldap",
+        "args": "café 🦝"
+      }
+    },
+    {
+      "name": "task-key-order-and-whitespace-free",
+      "json": " { \"args\" : \"x\" , \"command\" : \"wql\" } ",
+      "decode_only": true,
+      "task": {
+        "command": "wql",
+        "args": "x"
+      }
+    },
+    {
+      "name": "task-escaped-spelling",
+      "json": "{\"command\":\"\\u0063loud\",\"args\":\"\\u00e9\"}",
+      "decode_only": true,
+      "task": {
+        "command": "cloud",
+        "args": "é"
+      }
+    },
+    {
+      "name": "result",
+      "json": "{\"output\":\"3 hosts\"}",
+      "result": {
+        "output": "3 hosts"
+      }
+    },
+    {
+      "name": "result-empty-error-is-omitted",
+      "json": "{\"output\":\"\"}",
+      "result": {
+        "output": ""
+      }
+    },
+    {
+      "name": "result-with-error",
+      "json": "{\"output\":\"partial\",\"err\":\"timed out\"}",
+      "result": {
+        "output": "partial",
+        "err": "timed out"
+      }
+    },
+    {
+      "name": "result-absent-output-reads-as-empty",
+      "json": "{\"err\":\"boom\"}",
+      "decode_only": true,
+      "result": {
+        "output": "",
+        "err": "boom"
+      }
+    }
+  ],
+  "invocations": [
+    {
+      "name": "task-then-result",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "result",
+          "json": "{\"output\":\"3 hosts\"}"
+        }
+      ],
+      "module_exit": 0,
+      "outcome": "ok",
+      "result": {
+        "output": "3 hosts"
+      }
+    },
+    {
+      "name": "host-services-between-task-and-result",
+      "note": "svc_request frames and the agent's answers sit between the task and the result, on the same two streams",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "svc_request",
+          "json": "{\"svc\":\"scope.check\",\"arg\":\"10.0.0.5\"}"
+        },
+        {
+          "dir": "agent->module",
+          "kind": "svc_response",
+          "json": "{\"ok\":true,\"val\":true}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "svc_request",
+          "json": "{\"svc\":\"progress\",\"arg\":\"scanning 3/9\"}"
+        },
+        {
+          "dir": "agent->module",
+          "kind": "svc_response",
+          "json": "{\"ok\":true}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "result",
+          "json": "{\"output\":\"3 hosts\"}"
+        }
+      ],
+      "module_exit": 0,
+      "outcome": "ok",
+      "result": {
+        "output": "3 hosts"
+      },
+      "host_calls": [
+        {
+          "svc": "scope.check",
+          "args": {
+            "target": "10.0.0.5"
+          }
+        },
+        {
+          "svc": "progress",
+          "args": {
+            "text": "scanning 3/9"
+          }
+        }
+      ]
+    },
+    {
+      "name": "module-reported-failure-is-still-a-result",
+      "note": "err set in a result is the module saying the invocation failed; it is not a transport failure",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "result",
+          "json": "{\"output\":\"\",\"err\":\"target unreachable\"}"
+        }
+      ],
+      "module_exit": 0,
+      "outcome": "ok",
+      "result": {
+        "output": "",
+        "err": "target unreachable"
+      }
+    },
+    {
+      "name": "result-carrying-only-err-is-still-a-result",
+      "note": "a result is recognised by having an output key or an err key and neither svc nor dial, so this is not malformed",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "result",
+          "json": "{\"err\":\"boom\"}"
+        }
+      ],
+      "module_exit": 0,
+      "outcome": "ok",
+      "result": {
+        "output": "",
+        "err": "boom"
+      }
+    },
+    {
+      "name": "exit-0-without-a-result",
+      "note": "a module that ends having said nothing is a failure, not an empty success",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        }
+      ],
+      "module_exit": 0,
+      "outcome": "no-result"
+    },
+    {
+      "name": "exit-1-without-a-result",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        }
+      ],
+      "module_exit": 1,
+      "outcome": "no-result"
+    },
+    {
+      "name": "result-then-non-zero-exit",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "result",
+          "json": "{\"output\":\"3 hosts\"}"
+        }
+      ],
+      "module_exit": 3,
+      "outcome": "non-zero-exit"
+    },
+    {
+      "name": "frame-after-the-result",
+      "note": "the result is the last frame; which of two results is the real one cannot be known",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "result",
+          "json": "{\"output\":\"3 hosts\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "svc_request",
+          "json": "{\"svc\":\"progress\",\"arg\":\"scanning 3/9\"}"
+        }
+      ],
+      "module_exit": 0,
+      "outcome": "frame-after-result"
+    },
+    {
+      "name": "unrecognised-frame",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "unrecognised",
+          "json": "{\"hello\":1}"
+        }
+      ],
+      "module_exit": 0,
+      "outcome": "unrecognised-frame"
+    },
+    {
+      "name": "empty-object-is-not-a-result",
+      "note": "no output key and no err key: nothing makes this a result",
+      "host": {
+        "scope_allow": true
+      },
+      "steps": [
+        {
+          "dir": "agent->module",
+          "kind": "task",
+          "json": "{\"command\":\"harvest\",\"args\":\"sam --verbose\"}"
+        },
+        {
+          "dir": "module->agent",
+          "kind": "unrecognised",
+          "json": "{}"
+        }
+      ],
+      "module_exit": 0,
+      "outcome": "unrecognised-frame"
+    }
+  ],
+  "envelopes": [
+    {
+      "name": "no-psk-is-the-bare-inner-form",
+      "note": "with an empty psk the outer seal is skipped: blob = magic || payload || signature",
+      "psk": "",
+      "signer_seed_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "payload_hex": "68656c6c6f206d6f64756c65",
+      "inner_hex": "52444341504d4f44310a68656c6c6f206d6f64756c65807d71c8446406952fedaf2d13fa540bd706548284575c4eb57fc3ad90c329ea0ecfad52a6398e7f906c1336bd7e10f1e41c72b78ccc9187ecb9189ea5c53c08",
+      "blob_hex": "52444341504d4f44310a68656c6c6f206d6f64756c65807d71c8446406952fedaf2d13fa540bd706548284575c4eb57fc3ad90c329ea0ecfad52a6398e7f906c1336bd7e10f1e41c72b78ccc9187ecb9189ea5c53c08",
+      "seal_reproducible": true
+    },
+    {
+      "name": "sealed-under-psk",
+      "note": "blob = nonce(12) || AES-256-GCM(inner) under Key32(psk, \"capmod\"), no additional data",
+      "psk": "correct horse battery staple",
+      "key_hex": "4f74223519e301a2cd22b046655fa5e30147d5fc7cf9648e6b367b0cd3bf303f",
+      "signer_seed_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "nonce_hex": "000102030405060708090a0b",
+      "payload_hex": "68656c6c6f206d6f64756c65",
+      "inner_hex": "52444341504d4f44310a68656c6c6f206d6f64756c65807d71c8446406952fedaf2d13fa540bd706548284575c4eb57fc3ad90c329ea0ecfad52a6398e7f906c1336bd7e10f1e41c72b78ccc9187ecb9189ea5c53c08",
+      "blob_hex": "000102030405060708090a0bb407afc9512af9067187b50bb550755c6a2a90fc9c431f971c936b4ededa5403b61edfe87d19483b2fd27bb8cc8f211313112a0d88d504aa10b9f8c9115837f4b5c78cdff929eb090f43e68a395330a0cde86f4a6715c512633e16de16e0dbb009de946e7ae2",
+      "seal_reproducible": true
+    },
+    {
+      "name": "sealed-empty-payload",
+      "note": "an operator-signed empty payload is legitimate and must open",
+      "psk": "correct horse battery staple",
+      "key_hex": "4f74223519e301a2cd22b046655fa5e30147d5fc7cf9648e6b367b0cd3bf303f",
+      "signer_seed_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "nonce_hex": "000102030405060708090a0b",
+      "payload_hex": "",
+      "inner_hex": "52444341504d4f44310ad9452bd4cc80bcecf4a18895094646e91a5a9bbf1b2707e05396b2cf67c9c2b7d9b847a0d562425ccbb71038c7649fdcbfd76ee0e8247c8ec9326999b6256a0b",
+      "blob_hex": "000102030405060708090a0bb407afc9512af9067187042bf2e8d6fcbba9002878b396ac2bb2357043f060c91ed39f849bddf8f4b9e72657d761410e92e07179b107cd012237e127f1c74fbcda7ff8938041b93017ffd8f00960a20064ede840795d45e40a35",
+      "seal_reproducible": true
+    },
+    {
+      "name": "sealed-binary-payload",
+      "psk": "correct horse battery staple",
+      "key_hex": "4f74223519e301a2cd22b046655fa5e30147d5fc7cf9648e6b367b0cd3bf303f",
+      "signer_seed_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "nonce_hex": "000102030405060708090a0b",
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b",
+      "inner_hex": "52444341504d4f44310a000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2ba42ccc334984bff3c633fe2b629fae534f12ec9bf8c57b3899d4d9a8ce7849415259b527263c497cc0d839b458a0f081033a586fb2d5715e2edb61af37302e0f",
+      "blob_hex": "000102030405060708090a0bb407afc9512af9067187dd6fdb3f1e790142fc80fa2d93e763543f3bca5c6ffb0f24d40b33098320654fdfceb2e2b049f69b92e78b14264893c46ec1ad1493ad90c60998d3e3332843cb2a07ea97985c933182c61156416ca8cf06b95f029e5a27c75e4bf4162e829f7ffe3b332997ba42f666608150745b6f1c3d8ba603589bc1c45a9aec45bf6a809538c2d68ceaba08a21f5042d8da0f82454748c681b2f7088cca2164360a48c362880f0026f1452b17388716583d53aa6c6d1bf3e6a67424a8c91e52115b12a8dbad368f9c4094c09812db831c5a4609b560385280bc7e709811b7a3694d47be8f020bbfee5e9869e85b857b98272a8e0a22a13b9037889e667ad5cb1e08a55f4dcd75c71f2a5f0c8ceaa0fa5fd36f04efc19d009aff866409a81818691789c7d0c670a09cc4efdb1fdafba81b74b215a127477781e562ef8173d3ab2f862ae79dd5ed971eb8169ae101e4aab5fc08c1d4f2e15f68c82a98892ab8b007f9a6767e92affa5c9372a40df4738f47763b2da4ebeca346af48deceda17040d",
+      "seal_reproducible": true
+    },
+    {
+      "name": "wrong-psk",
+      "note": "reported as seal-open, never as a signature failure",
+      "psk": "not the psk",
+      "payload_hex": "",
+      "blob_hex": "000102030405060708090a0bb407afc9512af9067187b50bb550755c6a2a90fc9c431f971c936b4ededa5403b61edfe87d19483b2fd27bb8cc8f211313112a0d88d504aa10b9f8c9115837f4b5c78cdff929eb090f43e68a395330a0cde86f4a6715c512633e16de16e0dbb009de946e7ae2",
+      "seal_reproducible": false,
+      "error": "seal-open"
+    },
+    {
+      "name": "flipped-last-tag-byte",
+      "note": "tamper, truncation, wrong psk and never-sealed all land on seal-open",
+      "psk": "correct horse battery staple",
+      "payload_hex": "",
+      "blob_hex": "000102030405060708090a0bb407afc9512af9067187b50bb550755c6a2a90fc9c431f971c936b4ededa5403b61edfe87d19483b2fd27bb8cc8f211313112a0d88d504aa10b9f8c9115837f4b5c78cdff929eb090f43e68a395330a0cde86f4a6715c512633e16de16e0dbb009de946e7ae3",
+      "seal_reproducible": false,
+      "error": "seal-open"
+    },
+    {
+      "name": "blob-shorter-than-nonce-and-tag",
+      "psk": "correct horse battery staple",
+      "payload_hex": "",
+      "blob_hex": "000102030405060708090a0bb407afc9512af906",
+      "seal_reproducible": false,
+      "error": "seal-open"
+    },
+    {
+      "name": "valid-seal-signed-by-an-untrusted-key",
+      "note": "the psk is shared by every agent; holding it must not be enough to get code accepted",
+      "psk": "correct horse battery staple",
+      "payload_hex": "",
+      "blob_hex": "000102030405060708090a0bb407afc9512af9067187b50bb550755c6a2a90fc9c433bb59ef081e0fe493f7a25c87946b38a53ecb2d62989ac1e991ed802fd39acdb1a226a6cead5a05b4b34b739916bf8ac37c966b2e1e1bca1bf823ed161105211aa617e259c34bf211e223310f0b8375c",
+      "seal_reproducible": false,
+      "error": "bad-signature"
+    },
+    {
+      "name": "valid-seal-around-something-that-is-not-a-module",
+      "psk": "correct horse battery staple",
+      "payload_hex": "",
+      "blob_hex": "000102030405060708090a0b882c98a86047db2d24f8b10b4ee12183c5ef64f3dc7f856b1876080e",
+      "seal_reproducible": false,
+      "error": "not-enveloped"
+    },
+    {
+      "name": "no-psk-no-magic",
+      "psk": "",
+      "payload_hex": "",
+      "blob_hex": "6e6f742061206d6f64756c65",
+      "seal_reproducible": false,
+      "error": "not-enveloped"
+    },
+    {
+      "name": "no-psk-magic-but-no-signature",
+      "note": "claims to be an envelope and has no usable signature",
+      "psk": "",
+      "payload_hex": "",
+      "blob_hex": "52444341504d4f44310a",
+      "seal_reproducible": false,
+      "error": "bad-signature"
+    },
+    {
+      "name": "no-psk-untrusted-signer",
+      "note": "dropping the psk must not drop the authority check",
+      "psk": "",
+      "payload_hex": "",
+      "blob_hex": "52444341504d4f44310a68656c6c6f206d6f64756c65a45ff3abaeca260644943cfbb5549a98ccd1c986d6663cdf0d7208be47f70de41047d787b4253f7cecac11c8a0ca117438dc1b468ba71475639beba7ab9f090c",
+      "seal_reproducible": false,
+      "error": "bad-signature"
+    },
+    {
+      "name": "no-psk-payload-swapped-under-a-genuine-signature",
+      "note": "the splice attack: a real signature over a different body",
+      "psk": "",
+      "payload_hex": "",
+      "blob_hex": "52444341504d4f44310a6d616c6963696f7573206d6f64756c65807d71c8446406952fedaf2d13fa540bd706548284575c4eb57fc3ad90c329ea0ecfad52a6398e7f906c1336bd7e10f1e41c72b78ccc9187ecb9189ea5c53c08",
+      "seal_reproducible": false,
+      "error": "bad-signature"
+    }
+  ]
+}

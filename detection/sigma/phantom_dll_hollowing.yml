@@ -1,0 +1,246 @@
+title: Phantom DLL Hollowing — Image Mapping Whose .text No Longer Matches Disk
+id: 7e2b4f81-0c63-49ad-b5f7-16d8a30e94c2
+status: experimental
+description: |
+  Detects Phantom DLL Hollowing (bof-src/phantom): a legitimate, signed DLL is
+  mapped as a SEC_IMAGE section and payload code is implanted in its .text, so
+  the resulting +RX region reports as MEM_IMAGE with a real file behind it
+  instead of as MEM_PRIVATE.
+
+  WHY THE USUAL RULES DO NOT FIRE. Every injection rule in this directory keys
+  on private executable memory: reflective_pe_loader_windows.yml looks for a
+  thread starting in unbacked MEM_PRIVATE, bof_process_injection.yml for a
+  cross-process write, poolparty_injection.yml for a laundered start address.
+  Phantom hollowing produces NONE of those. The region is MEM_IMAGE, its backing
+  file resolves to a genuinely Microsoft-signed DLL in System32, the file on disk
+  is bit-for-bit unmodified, and the whole thing happens inside one process.
+  Forrest Orr's measurement is why the technique works: executable memory on a
+  normal host is almost exclusively MEM_IMAGE, so looking for private +RX finds
+  everything EXCEPT this.
+
+  SO THE DETECTION IS A COMPARISON, NOT AN EVENT. There are three usable angles,
+  in descending order of reliability, and only the first is conclusive:
+
+    1. MEMORY VS DISK. Read the .text of every mapped image and compare it with
+       the file on disk. A mismatch on a signed Microsoft DLL is close to
+       conclusive — this is what Moneta and pe-sieve do, and there is no way to
+       hide from it while the payload is resident in cleartext. It is also
+       expensive and not a Sigma rule: it is a scheduled scan, and it is
+       recorded here as the actual answer so this file does not imply the
+       cheaper signals below are sufficient.
+    2. AN IMAGE MAPPING WITH NO LOADER ENTRY. A view mapped with
+       NtMapViewOfSection rather than by the loader is absent from all three PEB
+       module lists. x64dbg, VMMap and Moneta all notice; this BOF deliberately
+       does not fix it (see its README — linking the module in means writing
+       loader structures at version-dependent offsets, and a wrong offset kills
+       the process). An EDR that enumerates mapped images and cross-checks the
+       loader lists catches every run of this technique today.
+    3. THE MODE-SPECIFIC ARTIFACTS, which are what the two rules below cover.
+
+  MODE `map` LEAVES TWO THINGS and mode `txf` leaves NEITHER, which is the whole
+  difference between them:
+    * an NtProtectVirtualMemory that flips a page of IMAGE memory to RW and back
+      AFTER the view was mapped — rule 1 below, EDR-schema;
+    * one PRIVATE (copy-on-write) page inside an otherwise shared image mapping,
+      because modifying a shared image page forces a private copy. That is the
+      cheapest high-signal query a memory scanner can make and it is
+      point-in-time, not event-driven.
+
+  MODE `txf` IS CAUGHT BY ITS OWN PRELUDE INSTEAD. It needs a transacted write,
+  so NtCreateTransaction followed by CreateFileTransactedW on a DLL and then a
+  section creation from that handle — rule 2 below. TxF is deprecated and
+  essentially unused by modern software, so a transacted handle to a .dll is
+  rare enough to alert on by itself.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Rule 1 is EDR-SCHEMA and will NOT fire on stock Sysmon. There is no
+      standard log for "a page of image memory had its protection changed";
+      the field names below are illustrative of a memory-protection telemetry
+      shape (Elastic `api`/`memory_protection`, Defender `DeviceEvents`) and
+      must be mapped. Same caveat as amsi_patch.yml and etw_patch.yml.
+    * Rule 2 needs process-creation or API telemetry carrying the transaction
+      calls. Sysmon does not emit them at all.
+    * NEITHER rule sees the implant itself. They see the preparation. A scanner
+      that runs after the fact needs angle 1 or 2 above.
+    * This technique is RUNTIME UNVERIFIED in this tree (see
+      pkg/bof/phantombof.RestGaps), so these rules are written from the
+      mechanism rather than from observed telemetry. Treat the field mappings
+      as a starting point, not as measured.
+  SCHEMA CAVEAT: rule 1 models an EDR memory-protection event; rule 2 models
+  Sysmon EventID 1 / an API-telemetry source.
+references:
+  - bof-src/phantom/phantom.c
+  - bof-src/phantom/README.md
+  - pkg/bof/phantombof/phantombof.go
+  - https://www.forrest-orr.net/post/malicious-memory-artifacts-part-i-dll-hollowing
+  - https://attack.mitre.org/techniques/T1055/012/
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+logsource:
+  product: windows
+  category: memory_protection
+detection:
+  image_memory:
+    MemoryRegionType: 'IMAGE'
+  became_writable:
+    NewProtection|contains:
+      - 'PAGE_READWRITE'
+      - 'PAGE_EXECUTE_READWRITE'
+  after_mapping:
+    # The region was mapped by this process and is NOT in the loader's module
+    # list — the combination that separates a hollowed mapping from an ordinary
+    # relocation fixup.
+    InLoaderModuleList: 'false'
+  condition: image_memory and became_writable and after_mapping
+fields:
+  - Image
+  - MemoryRegionType
+  - MemoryRegionBase
+  - MappedFileName
+  - NewProtection
+  - OldProtection
+  - InLoaderModuleList
+falsepositives:
+  - "Legitimate runtime patching of image memory - .NET's JIT, hot-patching
+    frameworks, some anti-cheat and some licensing systems. Those are in the
+    loader module list, which is why after_mapping is part of the condition."
+  - Debuggers setting software breakpoints.
+level: high
+tags:
+  - attack.defense-evasion
+  - attack.t1055.012
+  - attack.t1620
+  - attack.t1027
+---
+title: Phantom DLL Hollowing — NTFS Transacted Handle to a DLL (TxF Prelude)
+id: 4d708e35-91ca-4f26-b3e8-5a01c7d2846b
+status: experimental
+description: |
+  The txf-mode companion. Mode `txf` avoids both artifacts the `map` mode leaves
+  — no protection change on image memory, no private copy-on-write page —
+  because the payload is written into the FILE inside an NTFS transaction and
+  the section is created from the transacted handle. The bytes never reach disk,
+  so the file's hash and signature are unchanged, and the mapped view arrives
+  with the payload already resident at +RX.
+
+  WHAT IS LEFT TO DETECT IS THE PRELUDE. The sequence is
+  NtCreateTransaction -> CreateFileTransactedW(<a .dll>, GENERIC_WRITE) ->
+  NtWriteFile -> NtCreateSection(SEC_IMAGE) on that handle. TxF has been
+  deprecated for years and is used by essentially nothing on a modern host, so a
+  transacted handle opened for WRITE against a .dll is rare enough to alert on
+  with no further correlation — which is the one advantage defenders have here.
+
+  TWO REASONS THIS IS A STRONGER POSITION THAN IT LOOKS:
+    * The transacted open needs GENERIC_WRITE on the DLL. System32 does not
+      grant that to an unprivileged user, so the operator has to copy a signed
+      DLL into a writable directory first — which produces a file-create event
+      for a Microsoft-signed DLL appearing somewhere it does not belong, and
+      that IS visible to stock Sysmon (EID 11). Rule 3 below.
+    * Microsoft may remove or restrict TxF. A technique whose prelude depends on
+      a deprecated API is a technique with an expiry date.
+
+  HONEST LIMITS: Sysmon emits none of the transaction calls, so this needs API
+  telemetry or an ETW provider that carries them. Without that, rule 3 (the copy
+  of a signed DLL into a writable directory) is the only part of txf mode a
+  default-configured estate can see.
+  SCHEMA CAVEAT: models an API-telemetry source carrying NT transaction calls.
+references:
+  - bof-src/phantom/phantom.c
+  - https://www.forrest-orr.net/post/malicious-memory-artifacts-part-i-dll-hollowing
+author: raccoons-den (paired detection)
+date: 2026/10/13
+logsource:
+  product: windows
+  category: api_call
+detection:
+  transacted_open:
+    ApiName:
+      - 'CreateFileTransactedW'
+      - 'CreateFileTransactedA'
+      - 'NtCreateTransaction'
+  on_a_dll:
+    TargetFilename|endswith: '.dll'
+  condition: transacted_open and on_a_dll
+fields:
+  - Image
+  - ApiName
+  - TargetFilename
+  - DesiredAccess
+  - ProcessId
+falsepositives:
+  - Installers that genuinely use TxF for rollback — the original purpose of the
+    API. Rare on a modern host and worth confirming either way.
+level: high
+tags:
+  - attack.defense-evasion
+  - attack.t1055.012
+  - attack.t1027
+---
+title: Microsoft-Signed DLL Copied into a User-Writable Directory
+id: 51b9a6c8-74e3-4d02-8af1-2c6093be7d14
+status: experimental
+description: |
+  The part of Phantom DLL Hollowing's txf mode that a DEFAULT-CONFIGURED estate
+  can actually see, and the reason it is a separate rule: it needs only Sysmon
+  EID 11, which most estates already have, while the two rules above need
+  telemetry most do not.
+
+  Mode `txf` needs a WRITE handle to the host DLL. System32 does not grant one
+  to an unprivileged user, so the operator copies a signed Microsoft DLL into a
+  directory they control. The resulting event is a Microsoft-signed system DLL
+  appearing in ProgramData, a user profile or a temp directory — somewhere no
+  Windows component ever puts one.
+
+  THIS ALSO CATCHES A MUCH LARGER CLASS. "A signed Microsoft DLL turned up
+  somewhere it does not belong" is the staging step for ordinary DLL
+  side-loading, for proxy execution through a copied LOLBin, and for several
+  UAC-bypass patterns. It is a good rule to have regardless of whether anybody
+  is hollowing anything, which is why it is not scoped to this technique.
+
+  HONEST LIMITS:
+    * Needs the signature status on the file-create event, which Sysmon does not
+      provide directly — pair with a hash lookup or an EDR that annotates it.
+      Without that, the rule degrades to "a .dll was created in a writable
+      directory", which is the medium-level rule in
+      dll_hijack_probe_and_plant.yml and is noisier.
+    * An operator who uses a non-Microsoft signed DLL avoids the "signed by
+      Microsoft" part entirely while keeping most of the benefit, and the BOF
+      does not require a Microsoft DLL — only a valid, non-loaded PE.
+  SCHEMA CAVEAT: models Sysmon EventID 11 plus signature enrichment.
+references:
+  - bof-src/phantom/README.md
+  - https://attack.mitre.org/techniques/T1574/002/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+logsource:
+  product: windows
+  category: file_event
+detection:
+  dll_created:
+    TargetFilename|endswith: '.dll'
+  writable_dir:
+    TargetFilename|contains:
+      - '\ProgramData\'
+      - '\Users\Public\'
+      - '\AppData\Local\Temp\'
+      - '\Windows\Temp\'
+  ms_signed:
+    # Enrichment field: set by an EDR or a post-processing hash lookup.
+    SignatureSubject|contains: 'Microsoft'
+  condition: dll_created and writable_dir and ms_signed
+fields:
+  - Image
+  - TargetFilename
+  - SignatureSubject
+  - User
+  - ProcessId
+falsepositives:
+  - Microsoft installers and the Visual C++ redistributables staging into temp
+    directories. Baseline by the creating process.
+  - Developer tool-chains copying redistributable DLLs next to build output.
+level: medium
+tags:
+  - attack.defense-evasion
+  - attack.t1574.002
+  - attack.t1055.012

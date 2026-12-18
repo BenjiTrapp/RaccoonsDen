@@ -1,0 +1,88 @@
+title: Defender Disabled via Group-Policy Registry Rollout (Windows)
+id: 4c7a2e18-9b6d-4a31-8f2c-1e0d5a7c93b6
+status: experimental
+description: |
+  Detects the gporoll BOF (bof-src/gporoll) — and any equivalent tradecraft —
+  disabling Microsoft Defender Antivirus by writing the Group-Policy
+  administrative-template values directly into the registry (MITRE T1562.001,
+  Impair Defenses: Disable or Modify Tools). gpedit / domain GPO back these
+  toggles with the same HKLM\SOFTWARE\Policies\Microsoft\Windows Defender values,
+  so an attacker skips the domain entirely and just writes them.
+
+  The defining tell is WHO writes them: legitimate policy application flows
+  through the Group-Policy client-side extension (gpsvc / svchost, or the domain
+  CSE), NOT an arbitrary interactive/implant process. This rule fires on the
+  value-set itself (stock Sysmon EID 13) and is paired with Defender's own
+  operational events for corroboration.
+references:
+  - bof-src/gporoll/README.md
+  - https://attack.mitre.org/techniques/T1562/001/
+author: raccoons-den (paired detection)
+date: 2026/09/20
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  # Stage 2 — Turn off Microsoft Defender Antivirus.
+  defender_off:
+    TargetObject|endswith: '\SOFTWARE\Policies\Microsoft\Windows Defender\DisableAntiSpyware'
+    Details: 'DWORD (0x00000001)'
+  # Stage 1 — Turn off real-time protection (and the sibling real-time toggles).
+  rtp_off:
+    TargetObject|contains|all:
+      - '\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection\'
+    TargetObject|endswith:
+      - '\DisableRealtimeMonitoring'
+      - '\DisableBehaviorMonitoring'
+      - '\DisableOnAccessProtection'
+      - '\DisableScanOnRealtimeEnable'
+    Details: 'DWORD (0x00000001)'
+  # Benign baseline: policy pushed by the Group-Policy client-side extension.
+  filter_gpsvc:
+    Image|endswith:
+      - '\svchost.exe'
+      - '\services.exe'
+      - '\GroupPolicy\gpsvc.dll'
+  condition: (defender_off or rtp_off) and not filter_gpsvc
+falsepositives:
+  - Legitimate hardening/GPO baselines applied through gpedit by an administrator
+    (the writing process there is the GP client-side extension, filtered above; a
+    hands-on-keyboard admin running gpedit.exe is the residual FP to triage).
+  - MDM/Intune-driven Defender configuration on unmanaged-to-managed transitions.
+level: high
+---
+# Corroborating detection (Defender's own operational channel) — use alongside
+# the registry rule above; these fire when the policy actually takes effect.
+title: Defender Real-Time Protection / Antivirus Turned Off (Operational)
+id: 8f1b6d24-2c05-4e7a-9d13-a6b40f2e7c91
+status: experimental
+description: |
+  Microsoft Defender reporting its own real-time protection / scanning being
+  disabled — the effect of the gporoll rollout (or any T1562.001 tamper) after a
+  reboot. Pair with the registry_set rule; the registry write is the ACTION, this
+  is the CONSEQUENCE.
+references:
+  - bof-src/gporoll/README.md
+  - https://attack.mitre.org/techniques/T1562/001/
+author: raccoons-den (paired detection)
+date: 2026/09/20
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+logsource:
+  product: windows
+  service: windefend
+detection:
+  selection:
+    EventID:
+      - 5001   # Real-time protection is disabled
+      - 5010   # Antivirus scanning is disabled
+      - 5012   # Antivirus scanning for viruses is disabled
+  condition: selection
+falsepositives:
+  - Deliberate administrative disablement during troubleshooting or third-party
+    AV install (which also disables Defender).
+level: high

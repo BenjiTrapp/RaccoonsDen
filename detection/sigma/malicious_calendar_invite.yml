@@ -1,0 +1,80 @@
+title: Weaponized Calendar Invite — Spoofed Auto-Processed Meeting Request
+id: 7b1e4c92-3a6d-4f08-9c21-5d8e0a4f6b33
+status: experimental
+description: |
+  Detects a weaponized iCalendar (.ics) meeting invite of the kind produced by
+  the `icalweapon` Initial Access primitive (pkg/icalweapon): a spoofed
+  METHOD:REQUEST calendar part designed to abuse automatic calendar processing
+  in Microsoft Outlook/Exchange and Gmail/Google Workspace (MITRE T1566.002),
+  so the event lands on the victim's calendar — with a reminder and a clickable
+  join/lure link — often before any user interaction.
+
+  The mail-side tells, in order of fidelity:
+    1. A text/calendar MIME part with `method=REQUEST` (or CANCEL) whose VEVENT
+       ORGANIZER mailto DOMAIN does NOT match the authenticated SMTP envelope
+       sender / From domain — i.e. a spoofed organizer. For an EXTERNAL sender
+       this mismatch is the high-fidelity signal.
+    2. PRODID spoofing an internal mail stack (e.g. "Microsoft Exchange Server
+       …") on a message that did NOT originate from that estate's Exchange.
+    3. An invite that suppresses the usual meeting UX to stay quiet:
+       X-MICROSOFT-ISRESPONSEREQUESTED:FALSE together with
+       X-MICROSOFT-DONOTFORWARDMEETING:TRUE.
+    4. An embedded conferencing URL (X-MICROSOFT-SKYPETEAMSMEETINGURL /
+       X-GOOGLE-CONFERENCE) pointing off the organization's own tenant domains.
+
+  HONESTY / tuning: legitimate cross-org invites and third-party scheduling
+  tools (Calendly, booking systems, newsletters-as-invites) also carry
+  method=REQUEST with an external/mismatched organizer and should be allow-listed
+  — key on the ORGANIZER-vs-sender domain mismatch for EXTERNAL senders plus one
+  corroborating signal (PRODID spoof OR response/forward suppression OR an
+  off-tenant meeting URL), not on method=REQUEST alone. This models a
+  mail-gateway / message-trace schema; field names must be mapped to your
+  platform (M365 message trace, Proofpoint, a MIME-parsing sensor, etc.).
+references:
+  - pkg/icalweapon/icalweapon.go
+  - controller/initaccess.go
+  - https://attack.mitre.org/techniques/T1566/002/
+  - https://attack.mitre.org/techniques/T1534/
+author: raccoons-den (paired detection)
+date: 2026/10/01
+logsource:
+  product: email
+  category: mail
+detection:
+  is_meeting_request:
+    content_type|contains: 'text/calendar'
+    ics_method:
+      - 'REQUEST'
+      - 'CANCEL'
+  from_external:
+    sender_is_external: true
+  organizer_spoof:
+    organizer_domain_matches_sender: false
+  corroborating_prodid_spoof:
+    ics_prodid|contains:
+      - 'Microsoft Exchange Server'
+      - 'Microsoft Outlook'
+  corroborating_quiet_invite:
+    ics_x_props|contains|all:
+      - 'X-MICROSOFT-ISRESPONSEREQUESTED:FALSE'
+      - 'X-MICROSOFT-DONOTFORWARDMEETING:TRUE'
+  corroborating_offtenant_url:
+    ics_meeting_url_offtenant: true
+  condition: is_meeting_request and from_external and organizer_spoof and (corroborating_prodid_spoof or corroborating_quiet_invite or corroborating_offtenant_url)
+fields:
+  - sender
+  - organizer
+  - ics_method
+  - ics_prodid
+  - ics_meeting_url
+  - subject
+falsepositives:
+  - Legitimate cross-organization meeting invitations
+  - Third-party scheduling / booking tools (Calendly, Doodle, room systems) that set an external organizer
+  - Mailing lists or newsletters delivered as calendar invites
+level: high
+tags:
+  - attack.initial-access
+  - attack.t1566.002
+  - attack.t1534
+  - attack.t1598.002

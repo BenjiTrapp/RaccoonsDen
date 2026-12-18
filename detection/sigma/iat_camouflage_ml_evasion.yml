@@ -1,0 +1,73 @@
+title: IAT-Camouflaged Loader — Static-ML Evasion Defeated by Runtime Behaviour
+id: aa11f8df-0f5a-41a2-bbd2-7cd7331e7da0
+status: experimental
+description: |
+  Pairs with the Nim loader's IAT-camouflage hardening (loader/nim/camouflage.nim,
+  kitgen generate --mode nim-loader --loader-iat-camouflage). The technique pads the
+  loader PE's import table with benign, never-called imports spread across five DLLs
+  (user32/gdi32/advapi32/shell32/version) plus optional compile-time string
+  obfuscation, so a STATIC-PE ML classifier (EMBER-style) sees an ordinary GUI/utility
+  application instead of a loader. Per-build random import selection makes the IAT
+  polymorphic. See https://msecops.de/blog/posts/ml-evasion/.
+
+  HONEST DETECTION POSTURE: this is a build-time, static-feature evasion — it is
+  explicitly designed so that static import-table / entropy features look benign, so a
+  log-based rule CANNOT reliably catch it on the static story. The reliable signal is
+  the RUNTIME behaviour the camouflage cannot change: the very imports it advertises
+  (GUI/versioning DLLs) are never exercised, while the process instead allocates
+  private RX memory, executes a decrypted payload, and beacons. This rule therefore
+  keys on that mismatch, NOT on the import list. Treat the static YARA companion
+  (detection/yara/nim_loader_hardening.yar) as the on-disk control and this as the
+  behavioural pivot.
+references:
+  - loader/nim/camouflage.nim
+  - loader/nim/strobf.nim
+  - detection/yara/nim_loader_hardening.yar
+  - https://msecops.de/blog/posts/ml-evasion/
+  - https://attack.mitre.org/techniques/T1027/
+  - https://attack.mitre.org/techniques/T1622/
+author: raccoons-den (paired detection)
+date: 2026/09/18
+# SCHEMA CAVEAT: the correlation below models an EDR/ETW telemetry shape (image-load
+# imports + private-RX allocation + network connect from the same image). Stock Sysmon
+# does not log a process's imported-function *usage*, so the "advertised-but-unused
+# GUI imports" half is a hunt hint, not a Sysmon-firing condition. The private-RX +
+# outbound-connect half IS observable (Sysmon EventID 1/3 + a memory-scan sensor).
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  # A binary linking the full benign spread the camouflage picker draws from — on its
+  # own this is common in real desktop apps (LOW fidelity, hence the correlation).
+  camouflage_import_spread:
+    Imports|contains|all:
+      - 'USER32.dll'
+      - 'GDI32.dll'
+      - 'ADVAPI32.dll'
+      - 'SHELL32.dll'
+      - 'VERSION.dll'
+  # ...yet the process never opens a window / touches the registry / reads version
+  # info (the imports are dead weight) and instead beacons out. Modelled as a follow-on
+  # network connection from the same image with no GUI thread. Map to your sensor.
+  behaves_as_loader:
+    Image|endswith:
+      - '.exe'
+    HasVisibleWindow: false
+    OutboundConnection: true
+  condition: camouflage_import_spread and behaves_as_loader
+falsepositives:
+  - Console utilities that statically link the CRT/common DLLs and phone home
+    (updaters, telemetry agents) — baseline per host; this rule is a hunt pivot, not
+    a standalone alert. Require the private-RX execution correlation from
+    reflective_pe_loader_windows.yml / sleep_mask_page_flip.yml for confidence.
+  - Legitimately signed GUI apps run headless (service mode) — check the signer.
+level: low
+tags:
+  - attack.defense_evasion
+  - attack.t1027
+  - attack.t1622
+fields:
+  - Image
+  - Imports
+  - OriginalFileName
+  - Signed

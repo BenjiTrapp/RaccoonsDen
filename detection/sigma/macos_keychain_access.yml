@@ -1,0 +1,71 @@
+title: macOS Keychain Credential Access (file read of keychain DB or security dump-keychain)
+id: 2c7f5a19-8d34-4e60-b1a2-6f9c3e84d571
+status: experimental
+description: |
+  Detects credential access against the macOS keychain, covering BOTH the loud
+  classic technique and the quieter file-read technique used by Raccoon's Den
+  (mac-2, pkg/harvest/keychain_darwin.go).
+
+  Two detections, deliberately paired:
+
+  1) FILE READ of the keychain databases by a non-Apple process. The Raccoon's
+     Den keychain collector never calls the Security framework — it LOCATES the
+     keychain DBs and, with `full`, reads their raw bytes to exfiltrate for
+     OFFLINE decryption. The load-bearing IOC is therefore a plain file read of:
+       * ~/Library/Keychains/*.keychain-db   (user login keychain + others)
+       * /Library/Keychains/System.keychain  (system keychain)
+     by a process that is not a legitimate keychain manager. This read needs no
+     root and no Full Disk Access (the login keychain is the user's own file),
+     so it is quiet — file-read telemetry is the only host-side signal.
+
+  2) The LOUD classic path (`security dump-keychain [-d]`, or SecKeychain* /
+     SecItemCopyMatching API use), which decrypts on-host and typically triggers
+     a per-item user consent prompt. Raccoon's Den deliberately AVOIDS this, but
+     other tooling uses it, so it is worth catching: a process invoking the
+     `security` CLI with a dump/find subcommand.
+
+  HONEST SCOPE / what this does NOT catch:
+    * Offline decryption happens on the operator's machine (chainbreaker + the
+      user's login password) — there is no host event for it.
+    * A backup/MDM/AV agent legitimately reading the keychain files will match
+      the file-read arm — baseline and scope by signing identity.
+    * Injection into a signed keychain-manager process would defeat the Image
+      filter.
+references:
+  - pkg/harvest/keychain_darwin.go
+  - https://attack.mitre.org/techniques/T1555/001/   # Credentials from Password Stores: Keychain
+  - https://github.com/n0fate/chainbreaker
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+detection:
+  # Arm 1 — file read of a keychain database (category: file_event).
+  keychain_file:
+    TargetFilename|contains:
+      - '/Library/Keychains/'
+    TargetFilename|endswith:
+      - '.keychain-db'
+      - '/System.keychain'
+  apple_keychain:
+    Image|endswith:
+      - '/security'          # excluded here; caught explicitly in arm 2 below
+      - '/securityd'
+      - '/trustd'
+      - '/SecurityAgent'
+  # Arm 2 — the loud `security` CLI dump/find (category: process_creation).
+  security_cli_dump:
+    Image|endswith: '/security'
+    CommandLine|contains:
+      - 'dump-keychain'
+      - 'find-generic-password'
+      - 'find-internet-password'
+  condition: (keychain_file and not apple_keychain) or security_cli_dump
+falsepositives:
+  - Backup, MDM, AV/EDR, or migration tools that hold access and read the keychain
+    files (baseline by signing identity and scope them out).
+  - Admin/support scripts that legitimately call `security find-*-password`.
+level: medium
+tags:
+  - attack.credential_access
+  - attack.t1555.001

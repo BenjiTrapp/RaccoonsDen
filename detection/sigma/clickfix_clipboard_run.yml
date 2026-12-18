@@ -1,0 +1,195 @@
+title: ClickFix — Command Pasted from Clipboard into the Run Dialog
+id: 5a9c3e71-8d42-4b06-91f7-2c6ab0f94d13
+status: experimental
+description: |
+  Detects the execution half of a ClickFix lure (T1204.004 User Execution:
+  Malicious Copy and Paste): a fake browser-verification page silently writes a
+  command to the victim's clipboard and instructs them to press Win+R, Ctrl+V,
+  Enter. The page itself runs nothing — so there is no download, no macro and no
+  exploit to catch. The only host-visible artifact is the resulting process, and
+  its distinguishing feature is its PARENT and its provenance: a shell spawned by
+  `explorer.exe` (the Run dialog's owner) moments after a browser was in the
+  foreground, with a command line the user did not type.
+
+  Built by this project's Initial Access ▸ ClickFix designer (pkg/webweapon). The
+  same pattern is used by ClickMyPayload, the "fake CAPTCHA"/fake-hCaptcha
+  campaigns, and the ClickFix-delivered loader families.
+
+  TWO COMPLEMENTARY SIGNALS, both needed because either alone is noisy:
+    1. the Run-dialog parentage (explorer.exe → powershell/cmd/mshta/wscript), and
+    2. a RunMRU registry trail: Windows records every Run-dialog entry under
+       HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU, so a
+       pasted one-liner leaves a durable forensic record even after the process
+       exits. A RunMRU value containing `powershell`, `curl`, `mshta`, `iex` or a
+       base64 blob is extremely rarely user-typed.
+
+  OBFUSCATION DOES NOT HELP THE ATTACKER HERE: whatever encoding the lure used
+  (-EncodedCommand, string concatenation, character codes, or all three), PowerShell
+  Script Block Logging (4104) records the DECODED script. Pair this rule with
+  4104 keyword hunting rather than trying to match the encoded command line.
+
+  LOCALISATION DOES NOT HELP THE ATTACKER EITHER, and this rule needs NO language
+  variant. The designer can render the lure in eight languages with locale-correct
+  key names (German "Strg + V", French "Ctrl + Maj + V", Spanish "Intro"), or let the
+  victim's navigator.languages pick one at runtime — but none of that touches the
+  command. Every selection below matches the PROCESS and its COMMAND LINE, which are
+  identical whatever language the page was written in; there is deliberately not a
+  single page-wording string in this rule. The one thing that changes is the step
+  text the victim reads, which is not host-observable.
+
+  WHERE LOCALISATION *IS* VISIBLE is the artifact, and only to content inspection of
+  the page itself — which no logsource modelled here provides, so it is written up as
+  a hunting note rather than faked as a Sigma rule for fields that do not exist:
+    * A fixed-language build is a single language and sets <html lang="de">, which is
+      indistinguishable from any localised site.
+    * An AUTO-mode build carries EVERY translation inline: look for one HTML document
+      containing `navigator.languages`, several `data-l10n="` attributes and the same
+      verification sentence in six-plus languages. That combination is rare in a
+      legitimate page (real sites localise server-side or load dictionaries over the
+      network), but it needs response-BODY inspection — a web proxy with content
+      scanning, a mail gateway unpacking the attachment, or retro-hunting saved HTML.
+      Treat it as a hunting lead for triage, not an alerting rule: enterprise SPAs do
+      ship inline i18n bundles.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Needs process-creation logging WITH the parent image and the full command
+      line (Sysmon EID 1, or Security 4688 with "Include command line" enabled —
+      off by default).
+    * `explorer.exe` legitimately launches shells: admins and developers use Win+R
+      constantly. BASELINE: the signal is the command-line CONTENT, not the
+      parentage alone, which is why the selection requires both.
+    * It cannot see the clipboard write (that happens in the browser, in the page's
+      own context) and cannot attribute the paste to a specific lure page. The
+      browser's history/proxy log is where the page itself is found.
+    * A victim who pastes into an already-open terminal instead of the Run dialog
+      has a different parent (the terminal) and no RunMRU entry — this rule misses
+      that path by design; the 4104 content rules cover it.
+    * macOS/Linux variants (Terminal + ⌘V / Ctrl+Shift+V) are out of scope for a
+      Windows logsource; the designer offers those OS step variants.
+  SCHEMA CAVEAT: models Sysmon EventID 1 for the process half and EventID 13 for
+  the RunMRU half. Map ParentImage/Image/CommandLine to your estate's fields.
+references:
+  - pkg/webweapon/webweapon.go
+  - pkg/webweapon/obfuscate.go
+  - pkg/webweapon/i18n.go
+  - https://attack.mitre.org/techniques/T1204/004/
+  - https://attack.mitre.org/techniques/T1059/001/
+author: raccoons-den (paired detection)
+date: 2026/10/05
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  run_dialog_parent:
+    ParentImage|endswith: '\explorer.exe'
+  interpreter:
+    Image|endswith:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\cmd.exe'
+      - '\mshta.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\curl.exe'
+      - '\msiexec.exe'
+  suspicious_content:
+    CommandLine|contains:
+      - ' -enc '
+      - ' -EncodedCommand'
+      - 'FromBase64String'
+      - 'iex'
+      - 'Invoke-Expression'
+      - 'DownloadString'
+      - 'DownloadFile'
+      - 'Invoke-WebRequest'
+      - 'iwr '
+      - 'IWR'
+      - '[char['
+      - 'http://'
+      - 'https://'
+      - '-w hidden'
+      - '-WindowStyle Hidden'
+      - '/c start'
+  condition: run_dialog_parent and interpreter and suspicious_content
+fields:
+  - ParentImage
+  - Image
+  - CommandLine
+  - User
+  - ProcessId
+falsepositives:
+  - Administrators and developers pasting legitimate one-liners into Win+R. Baseline
+    per user; a privileged user doing this routinely needs an exclusion rather than
+    a lowered level.
+  - Software deployment and self-service portals that instruct users to run a
+    command (some vendors genuinely do this — which is precisely why the lure works).
+  - '`msiexec` from the Run dialog is a normal install flow in some estates.'
+level: high
+tags:
+  - attack.execution
+  - attack.t1204.004
+  - attack.t1059.001
+---
+title: ClickFix — Run-Dialog History (RunMRU) Contains an Interpreter One-Liner
+id: 8e2d41bf-7c09-4a53-b6d8-1f0e5a93c742
+status: experimental
+description: |
+  The forensic companion to the rule above. Windows persists every Run-dialog entry
+  as a value under
+  HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU, so a pasted
+  ClickFix one-liner survives the process that ran it. This is the artifact to hunt
+  retrospectively on a host suspected of a paste-and-run compromise, and the one
+  that answers "what exactly did the user paste?" when no process logging existed.
+
+  Values are written as `<command>\\1` and the `MRUList` value records the order.
+  A value containing an interpreter plus a URL or a base64 blob is close to
+  conclusive: users do not type those.
+
+  HONEST LIMITS:
+    * Registry-value auditing is required (Sysmon EID 13 / 14 on that key, or
+      Security 4657 with a SACL). Neither is on by default.
+    * RunMRU is per-user and cleared by "Clear recent items"; a careful attacker
+      can delete the key afterwards (its ABSENCE together with other evidence is
+      itself worth noting).
+    * It records what was PASTED, not what the clipboard originally held — an
+      obfuscated command appears exactly as the lure built it.
+  SCHEMA CAVEAT: models Sysmon EventID 13 (registry value set).
+references:
+  - https://attack.mitre.org/techniques/T1204/004/
+  - pkg/webweapon/webweapon.go
+author: raccoons-den (paired detection)
+date: 2026/10/05
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  runmru:
+    TargetObject|contains: '\Explorer\RunMRU\'
+  interpreter_content:
+    Details|contains:
+      - 'powershell'
+      - 'pwsh'
+      - 'mshta'
+      - 'curl '
+      - 'certutil'
+      - 'iex'
+      - 'FromBase64String'
+      - ' -enc '
+      - 'http://'
+      - 'https://'
+  filter_mrulist:
+    TargetObject|endswith: '\MRUList'
+  condition: runmru and interpreter_content and not filter_mrulist
+fields:
+  - TargetObject
+  - Details
+  - User
+  - Image
+falsepositives:
+  - Administrators pasting legitimate commands into Win+R.
+  - Documented self-service procedures that ask users to run a command.
+level: high
+tags:
+  - attack.execution
+  - attack.t1204.004
+  - attack.t1059.001

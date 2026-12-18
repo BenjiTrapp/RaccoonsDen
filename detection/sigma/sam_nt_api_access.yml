@@ -1,0 +1,76 @@
+title: SAM Hive Credential Access (SYSKEY bootkey read + SAM registry access for NT-hash extraction)
+id: ae877b48-1092-46b6-957e-f7032eb15982
+status: experimental
+description: |
+  Detects local SAM-hive credential access, covering BOTH the technique used by
+  Raccoon's Den's SILPH collector (mac-J, pkg/harvest/secrets_windows.go +
+  pkg/harvest/samdecrypt.go) and the classic offline-dump paths used by other
+  tooling.
+
+  Three detections, deliberately paired to the offense:
+
+  1) BOOTKEY (SYSKEY) READ. To decrypt SAM/LSA secrets, every implementation
+     first reassembles the bootkey from the class-names of four registry keys:
+       HKLM\SYSTEM\CurrentControlSet\Control\Lsa\{JD,Skew1,GBG,Data}
+     A process opening these four specific subkeys (RegQueryInfoKey for the class
+     string) is a high-fidelity precursor — legitimate software almost never
+     reads all four Lsa\{JD,Skew1,GBG,Data} classes together.
+
+  2) LIVE SAM REGISTRY ACCESS with backup semantics. SILPH enables
+     SeBackupPrivilege and opens HKLM\SAM\SAM\Domains\Account (F value) and the
+     per-user \Users\<RID> V values with REG_OPTION_BACKUP_RESTORE. The IOC is a
+     non-system process being granted a handle to \REGISTRY\MACHINE\SAM (object
+     access / registry auditing) after enabling SeBackupPrivilege.
+
+  3) CLASSIC OFFLINE DUMP. `reg save hklm\sam` / `reg.exe save hklm\security`,
+     or copying the hives via esentutl / a volume shadow copy (vssadmin create
+     shadow, then read \Windows\System32\config\SAM). Raccoon's Den decrypts a
+     LIVE hive in-process instead, but these remain the most common paths.
+
+  HONEST SCOPE / what this does NOT catch:
+    * SILPH's in-process decryption produces NO child process and NO file write —
+      arms 1 and 2 (registry/handle telemetry) are the only host signal for it,
+      so SACL auditing on HKLM\SAM and the Lsa subkeys must be enabled.
+    * The recovered NT hashes are cracked OFFLINE (hashcat -m 1000) on the
+      operator host — no local event.
+    * Legitimate backup/AV/EDR agents that read SAM will match arm 2 — baseline
+      and scope by signing identity.
+references:
+  - pkg/harvest/secrets_windows.go
+  - pkg/harvest/samdecrypt.go
+  - https://attack.mitre.org/techniques/T1003/002/   # OS Credential Dumping: Security Account Manager
+  - https://attack.mitre.org/techniques/T1003/008/   # /etc/passwd (N/A) — see T1003.002 for SAM
+author: raccoons-den (paired detection)
+date: 2026/09/08
+logsource:
+  product: windows
+  category: registry_event
+detection:
+  # Arm 1 — bootkey/SYSKEY class-name reads of the four Lsa control subkeys.
+  bootkey_lsa_subkeys:
+    TargetObject|contains:
+      - '\CurrentControlSet\Control\Lsa\JD'
+      - '\CurrentControlSet\Control\Lsa\Skew1'
+      - '\CurrentControlSet\Control\Lsa\GBG'
+      - '\CurrentControlSet\Control\Lsa\Data'
+  # Arm 2 — live SAM registry access (per-user V / domain F).
+  sam_registry:
+    TargetObject|contains:
+      - '\SAM\SAM\Domains\Account'
+      - '\REGISTRY\MACHINE\SAM\SAM\Domains'
+  # Arm 3 — classic offline dump via the reg CLI (category: process_creation logs).
+  reg_save_sam:
+    Image|endswith: '\reg.exe'
+    CommandLine|contains:
+      - 'save hklm\sam'
+      - 'save hklm\security'
+      - 'save hklm\system'
+  condition: bootkey_lsa_subkeys or sam_registry or reg_save_sam
+falsepositives:
+  - Backup, imaging, or EDR agents that legitimately read SAM/SYSTEM hives
+    (baseline by signing identity and scope them out).
+  - Administrative provisioning scripts using `reg save` for hive backup.
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1003.002

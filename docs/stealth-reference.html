@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stealth &amp; OpSec Reference</title>
+<style>
+  @font-face {
+    font-family: 'Mono';
+    src: local('Cascadia Code'), local('JetBrains Mono'), local('Fira Code'), local('Consolas'), local('monospace');
+  }
+
+  :root {
+    --bg: #0c0e12;
+    --surface: #141820;
+    --surface-raised: #1a1f2a;
+    --border: #252b38;
+    --text: #c8cdd8;
+    --text-muted: #6b7280;
+    --text-dim: #3d4452;
+    --accent: #4ade80;
+    --accent-dim: rgba(74, 222, 128, 0.12);
+    --accent-glow: rgba(74, 222, 128, 0.06);
+    --warn: #f59e0b;
+    --warn-dim: rgba(245, 158, 11, 0.12);
+    --pending: #6b7280;
+    --pending-dim: rgba(107, 114, 128, 0.10);
+    --active: #38bdf8;
+    --active-dim: rgba(56, 189, 248, 0.12);
+    --critical-line: #ef4444;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #f8f9fb;
+      --surface: #ffffff;
+      --surface-raised: #f0f2f5;
+      --border: #e0e3e8;
+      --text: #1a1f2a;
+      --text-muted: #6b7280;
+      --text-dim: #b0b5c0;
+      --accent: #16a34a;
+      --accent-dim: rgba(22, 163, 74, 0.10);
+      --accent-glow: rgba(22, 163, 74, 0.04);
+      --warn: #d97706;
+      --warn-dim: rgba(217, 119, 6, 0.10);
+      --pending: #9ca3af;
+      --pending-dim: rgba(156, 163, 175, 0.10);
+      --active: #0284c7;
+      --active-dim: rgba(2, 132, 199, 0.10);
+      --critical-line: #dc2626;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #0c0e12;
+    --surface: #141820;
+    --surface-raised: #1a1f2a;
+    --border: #252b38;
+    --text: #c8cdd8;
+    --text-muted: #6b7280;
+    --text-dim: #3d4452;
+    --accent: #4ade80;
+    --accent-dim: rgba(74, 222, 128, 0.12);
+    --accent-glow: rgba(74, 222, 128, 0.06);
+    --warn: #f59e0b;
+    --warn-dim: rgba(245, 158, 11, 0.12);
+    --pending: #6b7280;
+    --pending-dim: rgba(107, 114, 128, 0.10);
+    --active: #38bdf8;
+    --active-dim: rgba(56, 189, 248, 0.12);
+    --critical-line: #ef4444;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Mono', 'Cascadia Code', 'JetBrains Mono', 'Fira Code', monospace;
+    margin: 0;
+    padding: 24px;
+    line-height: 1.5;
+    font-size: 13px;
+  }
+
+  .wrap { max-width: 1080px; margin: 0 auto; }
+
+  .theme-toggle {
+    position: fixed; top: 16px; right: 16px;
+    background: var(--surface); color: var(--text-muted);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 10px; font-family: inherit; font-size: 11px;
+    cursor: pointer; z-index: 10;
+  }
+  .theme-toggle:hover { border-color: var(--text-dim); color: var(--text); }
+
+  .header {
+    text-align: center;
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .header h1 {
+    font-size: 18px; font-weight: 600; letter-spacing: 0.08em;
+    text-transform: uppercase; margin: 0 0 6px 0; color: var(--text);
+  }
+  .header .subtitle { color: var(--text-muted); font-size: 12px; letter-spacing: 0.03em; }
+
+  .stats-bar { display: flex; gap: 24px; justify-content: center; margin-top: 16px; flex-wrap: wrap; }
+  .stat { display: flex; flex-direction: column; align-items: center; }
+  .stat-value { font-size: 22px; font-weight: 700; }
+  .stat-value.done { color: var(--accent); }
+  .stat-value.gap { color: var(--warn); }
+  .stat-value.total { color: var(--text); }
+  .stat-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-muted); margin-top: 2px; }
+
+  .hint-line { margin-top: 12px; font-size: 10px; color: var(--text-dim); letter-spacing: 0.04em; }
+
+  .filter-bar { display: flex; gap: 8px; justify-content: center; margin-top: 16px; flex-wrap: wrap; }
+  .filter-bar input {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+    color: var(--text); font-family: inherit; font-size: 12px; padding: 6px 10px; width: 260px;
+  }
+  .filter-bar input:focus { outline: none; border-color: var(--accent); }
+  .fbtn {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+    color: var(--text-muted); font-family: inherit; font-size: 11px; padding: 6px 10px; cursor: pointer;
+  }
+  .fbtn:hover { border-color: var(--text-dim); color: var(--text); }
+
+  /* Wire architecture paths */
+  .paths { margin: 8px 0 28px; padding: 18px 0 4px; border-bottom: 1px solid var(--border); }
+  .paths h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); margin: 0 0 14px 0; font-weight: 600; }
+  .path-row { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .path-label { font-size: 11px; color: var(--text-muted); width: 96px; flex-shrink: 0; }
+  .path-node {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 4px 9px; border-radius: 4px; font-size: 11px; font-weight: 700;
+    border: 1px solid var(--accent); background: var(--accent-dim); color: var(--accent);
+  }
+  .path-node.opt { border-style: dashed; }
+  .path-node.alt { border-color: var(--active); background: var(--active-dim); color: var(--active); }
+  .path-arrow { color: var(--text-dim); font-size: 12px; }
+
+  .sprint { margin-bottom: 26px; }
+  .sprint-header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .sprint-name { font-size: 13px; font-weight: 600; color: var(--text); text-transform: uppercase; letter-spacing: 0.06em; }
+  .sprint-desc { font-size: 11px; color: var(--text-muted); }
+  .sprint-badge { margin-left: auto; font-size: 10px; padding: 2px 8px; border-radius: 3px; font-weight: 600; letter-spacing: 0.04em; background: var(--accent-dim); color: var(--accent); }
+
+  .modules { display: grid; gap: 8px; }
+  .module {
+    display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 10px;
+    padding: 10px 14px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 6px; border-left: 3px solid var(--accent); transition: border-color 0.2s;
+    cursor: pointer; position: relative;
+  }
+  .module:hover { border-color: var(--text-dim); }
+  .module.gap { border-left: 3px solid var(--warn); }
+  .module-status { width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0; background: var(--accent-dim); color: var(--accent); }
+  .module.gap .module-status { background: var(--warn-dim); color: var(--warn); }
+  .module-name { font-size: 12px; color: var(--text); }
+  .module-name .code { color: var(--text-muted); font-weight: 700; margin-right: 8px; }
+  .module-detail { font-size: 11px; color: var(--text-muted); text-align: right; white-space: nowrap; }
+  .module-detail::after { content: '\25B8'; margin-left: 10px; color: var(--text-dim); transition: transform 0.2s; display: inline-block; }
+  .module.expanded .module-detail::after { transform: rotate(90deg); color: var(--accent); }
+
+  .subtasks {
+    background: var(--surface-raised); border: 1px solid var(--border); border-left: 3px solid var(--active);
+    border-radius: 6px; padding: 12px 16px 14px; margin: -2px 2px 4px; animation: st-in 0.18s ease;
+  }
+  @keyframes st-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+  .subtasks .st-head { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); margin-bottom: 6px; }
+  .subtasks ul { list-style: none; margin: 0; padding: 0; }
+  .subtasks li { display: flex; gap: 9px; padding: 3px 0; align-items: baseline; font-size: 11px; color: var(--text); }
+  .subtasks .st-mark { flex-shrink: 0; width: 13px; font-weight: 700; font-size: 11px; }
+  .st-done .st-mark { color: var(--accent); }
+  .st-param .st-mark { color: var(--active); }
+  .st-param { color: var(--text-muted); }
+  .st-gap .st-mark { color: var(--warn); }
+  .st-gap { color: var(--text-muted); }
+  .subtasks .st-note { margin-top: 8px; font-size: 10px; color: var(--text-dim); border-top: 1px dashed var(--border); padding-top: 7px; }
+  .subtasks code, .module-name code { background: var(--bg); border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; font-size: 10px; }
+
+  .timestamp { text-align: center; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 10px; color: var(--text-dim); letter-spacing: 0.04em; }
+</style>
+</head>
+<body>
+<button class="theme-toggle" id="themeToggle">◐ Theme</button>
+<div class="wrap">
+
+  <div class="header">
+    <h1>Raccoon's Den — Stealth &amp; OpSec Reference</h1>
+    <div class="subtitle">Protokolle · Netzwerk-Stealth · Härtungen · dokumentierte Rest-Gaps</div>
+    <div class="stats-bar" id="statsBar"></div>
+    <div class="filter-bar">
+      <input type="text" id="filterInput" placeholder="Filter … (z.B. psk, uTLS, knock, gap)">
+      <button class="fbtn" id="expandAll">Alle aufklappen</button>
+      <button class="fbtn" id="collapseAll">Alle zuklappen</button>
+    </div>
+    <div class="hint-line">&#9656; Karte klicken f&uuml;r Details &nbsp;&middot;&nbsp; &#10003; implementiert &nbsp; &#9679; Parameter/Fakt &nbsp; &#9888; dokumentierter Rest-Gap (Ehrlichkeits-Kontrakt)</div>
+  </div>
+
+  <!-- Wire architecture -->
+  <div class="paths">
+    <h2>Wire-Architektur (Layer-Reihenfolge)</h2>
+    <div class="path-row">
+      <span class="path-label">Egress P2P</span>
+      <span class="path-node">TCP</span><span class="path-arrow">&#8594;</span>
+      <span class="path-node opt">uTLS §uTLS</span><span class="path-arrow">&#8594;</span>
+      <span class="path-node opt">knock</span><span class="path-arrow">&#8594;</span>
+      <span class="path-node opt">obfs</span><span class="path-arrow">&#8594;</span>
+      <span class="path-node">Noise XX + yamux</span><span class="path-arrow">&#8594;</span>
+      <span class="path-node">GossipSub / Direct-Stream</span>
+    </div>
+    <div class="path-row">
+      <span class="path-label">Discovery</span>
+      <span class="path-node alt">mDNS</span><span class="path-arrow">&middot;</span>
+      <span class="path-node alt">Kademlia DHT</span><span class="path-arrow">&middot;</span>
+      <span class="path-node alt">Bootstrap</span><span class="path-arrow">&middot;</span>
+      <span class="path-node alt">Dead-Drop-Kaskade</span>
+    </div>
+    <div class="path-row">
+      <span class="path-label">Fallback-C2</span>
+      <span class="path-node alt">HTTPS-Polling</span><span class="path-arrow">&middot;</span>
+      <span class="path-node alt">CDN-Fronting</span><span class="path-arrow">&middot;</span>
+      <span class="path-node alt">LoTS (Slack/Sheets/Notion/OneDrive)</span>
+    </div>
+    <div class="hint-line" style="margin-top:14px">Gestrichelt = optional (PSK / Flag-gesteuert). Alle Nutzlasten sind bei gesetztem PSK NaCl-Secretbox-versiegelt; jeder Schl&uuml;ssel stammt aus dem <code>pkg/keyderiv</code>-Plan.</div>
+  </div>
+
+  <div id="sections"></div>
+
+  <div class="timestamp" id="footer"></div>
+</div>
+
+<script>
+  // ── Datenmodell ─────────────────────────────────────────────────────────
+  // status je Eintrag/Task: 'done' (implementiert) | 'param' (Parameter/Fakt) | 'gap' (dok. Rest-Gap)
+  var MARK = { done: '✓', param: '●', gap: '⚠' };
+
+  var DATA = [
+    {
+      title: 'Schlüssel-Ableitung', desc: 'pkg/keyderiv — der eine KDF, aus dem alle Schlüssel & IDs stammen',
+      items: [
+        { code: 'KDF', name: 'PSK-Schlüsselplan', detail: 'argon2id → HKDF',
+          note: 'Domain-Separation über Labels; Secretbox liefert zugleich Authentizität — nur PSK-Halter erzeugen gültige Blobs.',
+          tasks: [
+            { s: 'done', t: 'argon2id(psk, salt="sync-mesh/kdf/v1", time=3, memory=32 MiB, threads=2, len=32) → Master-Key (gecacht)' },
+            { s: 'done', t: 'HKDF-Expand(SHA-256, masterKey, info=label) je Verwendung' },
+            { s: 'param', t: 'Key32(label)=32 B · IDHex(label,n)=hex[:n] · Marker(label)=[8hex]…[/tag]' },
+            { s: 'param', t: 'Labels: swarm, envelope, knock, obfs, polling, lots, proto, topic, mdns, rendezvous, deaddrop' },
+            { s: 'gap', t: 'App-Salt ist ein fixer globaler Konstant — kein per-Deployment-Salt (residual, keyderiv.go)' }
+          ] }
+      ]
+    },
+    {
+      title: 'Protokolle — Wire & Trust', desc: 'Nachrichtenformat, Verschlüsselung, Signatur, Routing, IPC',
+      items: [
+        { code: 'WIRE', name: 'Binäres Wire-Format', detail: 'pkg/protocol/wire.go',
+          note: 'Kein JSON, keine protobuf-Deskriptoren auf dem Draht.',
+          tasks: [
+            { s: 'param', t: '1 B Version · 1 B Typ · Flags · BE-Timestamp · 1 B TTL · längenpräfigierte Felder' },
+            { s: 'done', t: 'MsgTypes (single-char): c=command r=response p=ping q=pong t=toporeq u=topores' },
+            { s: 'done', t: 'Felder cmd_id (Response-Korrelation) + signature; KEIN "route"-Typ' },
+            { s: 'param', t: 'Direct-Streams: 4-Byte Längenpräfix, max 2 MB' }
+          ] },
+        { code: 'ENV', name: 'NaCl-Secretbox-Envelope', detail: 'XSalsa20-Poly1305',
+          note: 'Nur aktiv bei gesetztem PSK; sonst Klartext-Wire (Dev-Fallback).',
+          tasks: [
+            { s: 'done', t: 'Key = Key32(psk,"envelope")' },
+            { s: 'param', t: 'Layout [24 B Nonce][Secretbox]' },
+            { s: 'done', t: 'Umhüllt jede Message auf GossipSub & Direct-Streams' }
+          ] },
+        { code: 'SIGN', name: 'Ed25519-Command-Signing', detail: 'pkg/signing — fail-closed',
+          note: 'Trust-Anker ist ein zur Build-Zeit gebackener Operator-Pubkey; ohne Key wird alles abgelehnt.',
+          tasks: [
+            { s: 'done', t: 'Signatur über type|source|target|payload|timestamp (bindet Message-ID)' },
+            { s: 'done', t: 'Verifikation vor Ausführung — GossipSub & Direct-Stream' },
+            { s: 'done', t: 'Multi-Operator: komma-getrennte -ldflags -X ...publicKeyB64=<b64,b64,...>' },
+            { s: 'param', t: 'Visited/Signature bewusst ausgeklammert → Signatur übersteht Multi-Hop' }
+          ] },
+        { code: 'REPLAY', name: 'Replay-Schutz', detail: 'LRU 4096 · 5 min',
+          note: 'Verhindert wiedergespielte/veraltete Kommandos.',
+          tasks: [
+            { s: 'done', t: 'LRU-Dedup (4096 Einträge) + 5-Minuten-Expiry' },
+            { s: 'done', t: 'Dedup nach signierter Message-ID — GossipSub & Direct-Stream' }
+          ] },
+        { code: 'GOSSIP', name: 'GossipSub 1.1 Mesh', detail: 'pkg/pubsub',
+          note: '"No need to re-route — GossipSub handles propagation." Direct-Stream nur als Fastpath zu verbundenen Peers.',
+          tasks: [
+            { s: 'param', t: 'Mesh-Grad D=6, D_lo=4, D_hi=8' },
+            { s: 'done', t: 'PSK-abgeleitetes Topic; nur Ziel-Node verarbeitet, Rest verwirft still' },
+            { s: 'param', t: 'TTL(=10)/Visited sind Legacy-Loop-Guards; Primär-Dedup = Replay-Guard' }
+          ] },
+        { code: 'IPC', name: 'Rascal↔Controller IPC', detail: 'pkg/ipc — lokal',
+          note: 'Der Controller berührt nie das P2P-Netz; er steuert nur den lokalen Rascal.',
+          tasks: [
+            { s: 'param', t: 'Unix: /tmp/.dbus-session-bus (D-Bus-artig) · Windows: Named-Pipe mojo.* (Chromium-Mojo-artig)' },
+            { s: 'param', t: 'Transport: JSON + newline' },
+            { s: 'param', t: 'Sync-Req/Res · Async-Response (cmd_id) · Events (Peer connect/disconnect)' }
+          ] }
+      ]
+    },
+    {
+      title: 'Discovery & Bootstrap', desc: 'Infrastrukturlose Peer-Findung — PSK-gebunden',
+      items: [
+        { code: 'mDNS', name: 'LAN-Discovery', detail: 'PSK-abgeleiteter Tag',
+          tasks: [
+            { s: 'done', t: 'Service-Tag aus PSK abgeleitet (ServiceTagFromPSK)' },
+            { s: 'param', t: 'Default-Tag _p2p-mesh._udp.local. ohne PSK' }
+          ] },
+        { code: 'DHT', name: 'Kademlia DHT (WAN)', detail: 'PSK-Rendezvous — IOC-R1/R2',
+          note: 'Rendezvous & Protocol-Extension sind PSK-gebunden → nicht framework-identifizierend, keine Cross-Deployment-Korrelation.',
+          tasks: [
+            { s: 'done', t: 'Rendezvous = "sync/" + IDHex(psk,"rendezvous",16) — IOC-R1' },
+            { s: 'done', t: 'Protocol-Ext = "/" + IDHex(psk,"dhtproto",12) — IOC-R2' },
+            { s: 'param', t: 'Advertise 25-45s · FindPeers 20-40s · Bootstrap-Jitter 300-1500ms' },
+            { s: 'param', t: 'Fallback /sync + sync/updates ohne PSK; --rendezvous übersteuert' }
+          ] },
+        { code: 'BOOT', name: 'Bootstrap-Peers', detail: '--bootstrap / --dht-bootstrap',
+          tasks: [
+            { s: 'done', t: 'Statische Multiaddr-Listen (komma-getrennt)' },
+            { s: 'done', t: 'Thread-safe AddAddrs — Kaskade reicht neue Peers nach' }
+          ] },
+        { code: 'DROP', name: 'Dead-Drop-Kaskade', detail: 'pkg/discovery — resilient',
+          note: 'Ein öffentlich publizierter Drop gibt ohne PSK keine Infra preis. Re-Discovery ohne hartcodierte Peers.',
+          tasks: [
+            { s: 'done', t: 'Provider: HTTP, DoH-TXT, Static, Gist, LoTS, Blockchain (alle real)' },
+            { s: 'param', t: 'Blob [24 B Nonce][Secretbox] Key32(psk,"deaddrop"), base64; JSON {peers, ts, ttl}' },
+            { s: 'done', t: 'Cascade.Resolve (Jitter 200-1200ms); StartResilient re-resolved wenn peerCount < minPeers' },
+            { s: 'done', t: 'Operator: deaddrop-encode <ttl> <addr...>' },
+            { s: 'gap', t: 'Gist ohne Revision-Walk · LoTS marker-only · Blockchain: Explorer-Trust, ~80 B OP_RETURN, keine Ordering, kein ENS' }
+          ] }
+      ]
+    },
+    {
+      title: 'Netzwerk-Stealth', desc: 'DPI-/Fingerprint-/Active-Probing-Resistenz & verdeckte Kanäle',
+      items: [
+        { code: 'uTLS', name: 'Chrome-TLS-Fingerprint', detail: 'HelloChrome_133 (gepinnt)',
+          note: 'Ein FortiGate/Zeek-Sensor sieht einen Standard-Chrome-Handshake. Noise+yamux laufen im Tunnel.',
+          tasks: [
+            { s: 'done', t: 'Gepinnt HelloChrome_133 (ChromeMajorVersion=133), ALPN h2/http1.1' },
+            { s: 'done', t: 'LRU-ClientSessionCache(32) → Session-Ticket-Resumption — IOC-R7' },
+            { s: 'done', t: 'Default Chrome-User-Agent (IOC-R11) · NewUTLSRoundTripper(sni) · CONNECT-Proxy' },
+            { s: 'param', t: 'H2 MaxHeaderListSize=262144; Handshake InsecureSkipVerify (self-signed + PSK-Payload-Crypto)' },
+            { s: 'gap', t: 'Volle H2-SETTINGS-Frame-Treue via x/net/http2 nicht erreichbar — IOC-R8 (uroundtrip.go)' }
+          ] },
+        { code: 'WS', name: 'WebSocket-Transport', detail: 'Port-443-Blending',
+          tasks: [
+            { s: 'done', t: 'Listener/Dial über Port 443 — ununterscheidbar von HTTPS/WS' },
+            { s: 'param', t: '--transport ws | both' }
+          ] },
+        { code: 'KNOCK', name: 'Knock + Gatekeeper', detail: 'pkg/stealth — IOC-R3',
+          note: 'Prober sehen nie /multistream/1.0.0. Benötigt PSK + --tls-mimic.',
+          tasks: [
+            { s: 'param', t: '56-B-Frame = 8 B ts(BE) + 16 B Nonce + 32 B HMAC-SHA256(Key32(psk,"knock"), ts‖nonce)' },
+            { s: 'done', t: 'KnockWindow 30s · KnockTimeout 3s · Replay-Cache 60s · RandomDelay 50-200ms' },
+            { s: 'done', t: 'Cover-Site: statische Wartungsseite oder Reverse-Proxy einer echten Site' },
+            { s: 'done', t: 'Stabiler (einmal pro Instanz gewählter) Server-Header (nginx/Apache/Microsoft-IIS/cloudflare); keine libp2p/Go-Identifier' }
+          ] },
+        { code: 'OBFS', name: 'AES-CTR Wire-Obfuskation', detail: '--obfs',
+          note: 'Verbirgt Klartext-Marker wie /multistream/1.0.0. Reihenfolge: TLS → knock → obfs → Noise.',
+          tasks: [
+            { s: 'done', t: 'AES-256-CTR XOR-Keystream, Key = Key32(psk,"obfs")' },
+            { s: 'param', t: '16-B IV je Richtung, im Klartext getauscht (ObfsConn)' },
+            { s: 'gap', t: 'Reine Muster-Verschleierung — KEIN eigener MAC (obfs.go)' }
+          ] },
+        { code: 'DoH', name: 'DNS-over-HTTPS', detail: 'RFC 8484 · pkg/resolver',
+          note: 'Eliminiert Klartext-DNS-IOCs.',
+          tasks: [
+            { s: 'done', t: 'RFC-8484-GET-Queries, Default Cloudflare' },
+            { s: 'done', t: 'LookupTXT (qtype 16) für DoH-TXT-Dead-Drop' },
+            { s: 'gap', t: 'Nutzt Standard-net/http-Client, NICHT den uTLS-RoundTripper — einziger nicht Chrome-gefingerprinter HTTPS-Pfad (doh.go)' }
+          ] },
+        { code: 'POLL', name: 'HTTPS-Polling-Fallback', detail: 'pkg/polling',
+          note: 'Beacon-Style, wenn P2P blockiert ist.',
+          tasks: [
+            { s: 'param', t: 'Endpoints /api/v1/sync,/api/v1/events,/api/v2/config,/cdn/manifest.json,/telemetry/collect,/g/collect' },
+            { s: 'done', t: 'GET fetch / POST submit; Key32(psk,"polling"); über uTLS-RoundTripper + Chrome-UA' },
+            { s: 'param', t: 'MinInterval 5s · MaxInterval 30s · Long-Poll 500-2500ms' }
+          ] },
+        { code: 'CDN', name: 'CDN-Fronting', detail: 'pkg/lots/cdn.go',
+          tasks: [
+            { s: 'done', t: 'CDNFront{EdgeHost,FrontHost}: SNI=Edge (Port entfernt), Host=Front; über uTLS-RoundTripper' },
+            { s: 'gap', t: 'Nur operator-kontrollierte Edge — kein klassisches Domain-Fronting (moderne CDNs blockieren es) (cdn.go)' }
+          ] },
+        { code: 'LoTS', name: 'Living-off-Trusted-Sites', detail: 'pkg/lots',
+          tasks: [
+            { s: 'done', t: 'Backends: Slack · Google Sheets · Notion · MS-Graph OneDrive' },
+            { s: 'done', t: 'Token aus $LOTS_TOKEN — nie auf argv' }
+          ] },
+        { code: 'TNORM', name: 'Traffic-Normalisierung', detail: 'nur bei aktivem PSK',
+          note: 'Bricht Paketlängen-, Idle- und Burst-Korrelation.',
+          tasks: [
+            { s: 'done', t: '128-Byte-Block-Padding (Random-Fill)' },
+            { s: 'done', t: 'Heartbeat-Cover-Traffic 15-45s (crypto/rand-Jitter)' },
+            { s: 'done', t: 'Burst-Shaper mit Send-Interval-Jitter' }
+          ] }
+      ]
+    },
+    {
+      title: 'OpSec & Härtung', desc: 'Binär, Host, Laufzeit, Identität, Secrets',
+      items: [
+        { code: 'BIN', name: 'Binär-Härtung', detail: 'kitgen build',
+          tasks: [
+            { s: 'done', t: '-s -w (Symbole/DWARF strippen), -trimpath, CGO_ENABLED=0 (statisch)' },
+            { s: 'done', t: '-ldflags -X ...signing.publicKeyB64= (Key zur Build-Zeit)' },
+            { s: 'done', t: 'Optionale garble-Obfuskation: make GARBLE=1 (-literals -tiny -seed=random)' },
+            { s: 'done', t: '-mod=vendor → reproduzierbar aus eingebettetem Source-Snapshot' }
+          ] },
+        { code: 'MUTATE', name: 'Binär-Metadaten-Cleaner', detail: 'kitgen --mutate / binmutate',
+          note: 'Toolchain-Fingerprints entfernen, ohne ladbare Bytes zu ändern.',
+          tasks: [
+            { s: 'done', t: 'PE: TimeDateStamp, CheckSum, Rich-Header, Section-Namen, Debug/PDB, Go build-id' },
+            { s: 'done', t: 'ELF: build-id-Notes + non-loaded Sections, Section-Header-Tabelle strippen' },
+            { s: 'param', t: 'Läuft direkt nach dem Build; cmd/binmutate mit -n Dry-Run' },
+            { s: 'gap', t: 'Mach-O/darwin = No-Op; risikoreiche Astral-Rewrites (EntryPoint/Reloc/TLS/Import) bewusst nicht portiert (mutate.go)' }
+          ] },
+        { code: 'MORPH', name: 'Runtime-Morphing', detail: 'pkg/morph · signiert',
+          note: 'Operator pusht eine frisch permutierte, signierte Variante; Implant verifiziert gegen den gebackenen Key.',
+          tasks: [
+            { s: 'done', t: 'Signierter In-Place-Re-Exec via syscall.Exec (unix), Ed25519-verifiziert, gleiche PID' },
+            { s: 'done', t: 'Per-Build-Permutation: kitgen --variants N (pkg/buildtag)' },
+            { s: 'done', t: 'morph Peer-Command + morph-sign Controller-Command' },
+            { s: 'gap', t: 'Windows In-Place-Swap (gesperrte laufende .exe) nicht unterstützt → ErrUnsupported (morph_other.go)' }
+          ] },
+        { code: 'HOST', name: 'Host-OPSEC', detail: 'Socket-/Prozess-Tarnung',
+          note: 'Prozess-/Socket-Fußabdruck wie ein legitimer Systemdienst.',
+          tasks: [
+            { s: 'done', t: 'Socket/Prozess/Protokoll-Namenssanierung — keine libp2p/Go/raccoon-Identifier' },
+            { s: 'done', t: 'Unix-Socket /tmp/.dbus-session-bus · Windows Named-Pipe mojo.*' },
+            { s: 'done', t: 'argv-Scrub (/proc/self/cmdline in-place) · PR_SET_NAME (Linux comm)' },
+            { s: 'done', t: '--stealth-logging unterdrückt operatives Logging' }
+          ] },
+        { code: 'LOCAL', name: 'Lokale Ausführungs-Sicherheit', detail: 'Executor',
+          tasks: [
+            { s: 'done', t: '30s Exec-Timeout · 1 MB Output-Cap' },
+            { s: 'done', t: 'Prozessgruppen-Kill (SIGKILL an Gruppe) auf Unix' },
+            { s: 'done', t: 'Separater File-Stream /app/file/1.0.0 (isoliert von C2-Traffic)' }
+          ] },
+        { code: 'IDENT', name: 'Node-Identität', detail: 'ephemer / --identity',
+          tasks: [
+            { s: 'done', t: 'Ephemer per Prozess (Default) — kein persistenter Fingerprint über Neustarts' },
+            { s: 'done', t: '--identity <path> persistiert das Keypair optional' }
+          ] },
+        { code: 'CONN', name: 'Verbindungs-Härtung', detail: 'ConnMgr + Gater',
+          tasks: [
+            { s: 'done', t: 'Dynamischer Port 0 (OS-zugewiesen)' },
+            { s: 'done', t: 'Connection-Jitter 500-2000ms (crypto/rand)' },
+            { s: 'param', t: 'ConnMgr LowWater 6 / HighWater 12 · GracePeriod 30s' },
+            { s: 'done', t: 'ConnectionGater lehnt unbekannte Inbound-Peers ab, wenn das Mesh voll ist' }
+          ] },
+        { code: 'TTL', name: 'Self-Destruct / TTL', detail: 'pkg/stealth/ttl.go',
+          tasks: [
+            { s: 'done', t: '--max-lifetime (Gesamtlaufzeit) · --max-silence (Stille-Purge)' },
+            { s: 'param', t: 'Überschreibt erste 4096 Bytes des eigenen Executables + SIGINT (best-effort)' }
+          ] },
+        { code: 'PNET', name: 'Private Network (pnet)', detail: '--psk',
+          tasks: [
+            { s: 'done', t: 'libp2p pnet über PSK (derivePSK = Key32(psk,"swarm"))' },
+            { s: 'done', t: 'Peers ohne PSK schließen den Handshake nicht ab — Swarm für Scanner unsichtbar' }
+          ] },
+        { code: 'AUDIT', name: 'Secret-Hygiene & Audit', detail: 'nie argv',
+          note: 'Nachvollziehbarkeit, ohne je Geheimnisse zu loggen.',
+          tasks: [
+            { s: 'done', t: 'Secrets aus Env: $MESH_PSK · $LOTS_TOKEN · $APP_SYNC_KEY — nie auf argv' },
+            { s: 'done', t: 'JSONL-Operator-Audit-Log: nur Optionen/Ziele/Metadaten, nie Geheimnisse/Material' }
+          ] }
+      ]
+    },
+    {
+      title: 'Aktive Reconnaissance', desc: 'Operator-getriebene Netz-/Host-Aufklärung mit OPSEC-Reglern',
+      items: [
+        { code: 'SCAN', name: 'CIDR-Scan', detail: 'pkg/command/scan.go',
+          note: 'Reverse-DNS standardmäßig aus (OPSEC).',
+          tasks: [
+            { s: 'done', t: 'TCP-Connect-Ping-Sweep; Default-Ports 22,80,135,443,445,3389,5985,8080' },
+            { s: 'done', t: '--stealth (Concurrency 8, Jitter 250-1200ms, Shuffle, Rand-Src-Port)' },
+            { s: 'param', t: '--jitter min-max · --shuffle · --rand-src-port · --ports · --timeout · --concurrency/--rate' },
+            { s: 'done', t: '--syn: Half-Open (Linux + CAP_NET_RAW), Dual-Stack IPv4/IPv6, ehrlicher Fallback auf Connect-Scan' },
+            { s: 'done', t: '--syn-drop-rst: Kernel-RST auf SYN-ACK via scoped nftables unterdrückt (opt-in, CAP_NET_ADMIN)' },
+            { s: 'param', t: 'Ohne --syn-drop-rst sendet der Kernel weiterhin RST (Default); Suppression nur Linux+nftables' }
+          ] },
+        { code: 'RECON', name: 'Weitere Recon-Kommandos', detail: 'topology · radar · discover',
+          tasks: [
+            { s: 'done', t: 'topology: Mesh-Graph + lokal angereicherte IP/CIDR/Internet-Erreichbarkeit + CIDR-Cluster' },
+            { s: 'done', t: 'radar: Broadcast-Ping + Round-Trip-Latenz je Peer' },
+            { s: 'done', t: 'discover (Interfaces/Routen) · netshare-search (SMB) · addrs/known-peers (IPC)' },
+            { s: 'done', t: 'recon (SMB-Enum) · security (AV/EDR) · ldap (read-only AD-Enum) — je gepaarte Sigma-Regel' },
+            { s: 'param', t: 'spray/winrm/wql: ⚠ LAUT/aktiv, nur autorisiertes Lab — gepaarte Sigma-Regeln' },
+            { s: 'param', t: '--via tunnelt SMB/LDAP/WinRM über Mesh-Peer(s) — der Forward-Peer stellt die echte Verbindung her (sein Host/EDR sieht den Traffic)' }
+          ] }
+      ]
+    }
+  ];
+
+  // ── Rendering ───────────────────────────────────────────────────────────
+  function cardStatus(item) {
+    // Karte gilt als 'gap', wenn sie ausschließlich Rest-Gap-Charakter hat — hier: nie, wir markieren nur Tasks.
+    return 'done';
+  }
+
+  function el(tag, cls, txt) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  }
+
+  function buildPanel(item) {
+    var panel = el('div', 'subtasks');
+    var head = el('div', 'st-head', item.code + ' — ' + item.name);
+    panel.appendChild(head);
+    var ul = el('ul');
+    item.tasks.forEach(function (task) {
+      var li = el('li', 'st-' + task.s);
+      var mark = el('span', 'st-mark', MARK[task.s]);
+      var span = el('span', null, task.t);
+      li.appendChild(mark); li.appendChild(span);
+      ul.appendChild(li);
+    });
+    panel.appendChild(ul);
+    if (item.note) panel.appendChild(el('div', 'st-note', item.note));
+    return panel;
+  }
+
+  function hasGap(item) { return item.tasks.some(function (t) { return t.s === 'gap'; }); }
+
+  function render() {
+    var root = document.getElementById('sections');
+    root.innerHTML = '';
+    DATA.forEach(function (section) {
+      var wrap = el('div', 'sprint');
+      var header = el('div', 'sprint-header');
+      header.appendChild(el('span', 'sprint-name', section.title));
+      header.appendChild(el('span', 'sprint-desc', section.desc));
+      header.appendChild(el('span', 'sprint-badge', section.items.length + ' Einträge'));
+      wrap.appendChild(header);
+
+      var mods = el('div', 'modules');
+      section.items.forEach(function (item) {
+        var gap = hasGap(item);
+        var mod = el('div', 'module' + (gap ? ' gap' : ''));
+        mod.appendChild(el('div', 'module-status', gap ? MARK.gap : MARK.done));
+
+        var name = el('div', 'module-name');
+        name.appendChild(el('span', 'code', item.code));
+        name.appendChild(document.createTextNode(item.name));
+        mod.appendChild(name);
+
+        mod.appendChild(el('div', 'module-detail', item.detail || ''));
+
+        // Suchindex für Filter
+        mod._search = (item.code + ' ' + item.name + ' ' + (item.detail || '') + ' ' +
+          (item.note || '') + ' ' + item.tasks.map(function (t) { return t.s + ' ' + t.t; }).join(' ')).toLowerCase();
+
+        mod.addEventListener('click', function () {
+          var next = mod.nextElementSibling;
+          if (next && next.classList.contains('subtasks')) { next.remove(); mod.classList.remove('expanded'); return; }
+          mod.parentNode.insertBefore(buildPanel(item), mod.nextSibling);
+          mod.classList.add('expanded');
+        });
+        mods.appendChild(mod);
+      });
+      wrap.appendChild(mods);
+      root.appendChild(wrap);
+    });
+  }
+
+  function renderStats() {
+    var items = 0, tasks = 0, gaps = 0;
+    DATA.forEach(function (s) { items += s.items.length; s.items.forEach(function (i) { tasks += i.tasks.length; gaps += i.tasks.filter(function (t) { return t.s === 'gap'; }).length; }); });
+    var bar = document.getElementById('statsBar');
+    var defs = [
+      { v: DATA.length, l: 'Kategorien', c: 'total' },
+      { v: items, l: 'Einträge', c: 'done' },
+      { v: tasks, l: 'Fakten/Params', c: 'total' },
+      { v: gaps, l: 'Rest-Gaps', c: 'gap' }
+    ];
+    defs.forEach(function (d) {
+      var st = el('div', 'stat');
+      st.appendChild(el('span', 'stat-value ' + d.c, String(d.v)));
+      st.appendChild(el('span', 'stat-label', d.l));
+      bar.appendChild(st);
+    });
+  }
+
+  // ── Filter + Steuerung ──────────────────────────────────────────────────
+  function applyFilter(q) {
+    q = q.trim().toLowerCase();
+    document.querySelectorAll('.sprint').forEach(function (sec) {
+      var anyVisible = false;
+      sec.querySelectorAll('.module').forEach(function (mod) {
+        var match = !q || (mod._search && mod._search.indexOf(q) !== -1);
+        mod.style.display = match ? '' : 'none';
+        if (!match) {
+          var next = mod.nextElementSibling;
+          if (next && next.classList.contains('subtasks')) { next.remove(); mod.classList.remove('expanded'); }
+        }
+        if (match) anyVisible = true;
+      });
+      sec.style.display = anyVisible ? '' : 'none';
+    });
+  }
+
+  function setAllExpanded(open) {
+    document.querySelectorAll('.module').forEach(function (mod) {
+      var next = mod.nextElementSibling;
+      var isOpen = next && next.classList.contains('subtasks');
+      if (open && !isOpen && mod.style.display !== 'none') { mod.click(); }
+      if (!open && isOpen) { mod.click(); }
+    });
+  }
+
+  // ── Init ────────────────────────────────────────────────────────────────
+  renderStats();
+  render();
+  document.getElementById('footer').textContent = 'Raccoon’s Den · Stand main @ 2026-09-03 · alle Fakten gegen den Code verifiziert · Rest-Gaps folgen dem Ehrlichkeits-Kontrakt';
+
+  document.getElementById('filterInput').addEventListener('input', function (e) { applyFilter(e.target.value); });
+  document.getElementById('expandAll').addEventListener('click', function () { setAllExpanded(true); });
+  document.getElementById('collapseAll').addEventListener('click', function () { setAllExpanded(false); });
+
+  var toggle = document.getElementById('themeToggle');
+  toggle.addEventListener('click', function () {
+    var cur = document.documentElement.getAttribute('data-theme');
+    var next = cur === 'dark' ? 'light' : (cur === 'light' ? 'dark' : 'light');
+    document.documentElement.setAttribute('data-theme', next);
+  });
+</script>
+</body>
+</html>

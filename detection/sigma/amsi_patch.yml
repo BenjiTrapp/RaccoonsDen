@@ -1,0 +1,38 @@
+title: AMSI AmsiScanBuffer In-Memory Prologue Patch
+id: e5b4a7c6-3f85-4b1e-cd65-4c9a5e1f7b43
+status: experimental
+description: |
+  Detects the amsi-patch BOF (bof-src/telemetry): amsi.dll!AmsiScanBuffer is
+  overwritten in memory with a stub that returns a failed HRESULT so every scan
+  is treated as "allow". The canonical stub is B8 57 00 07 80 C3
+  (mov eax, 0x80070057 ; ret). Detection is memory code-integrity: a private,
+  modified copy of the AmsiScanBuffer prologue that diverges from the on-disk
+  amsi.dll, and/or an anomalous RWX transition on an amsi.dll code page.
+references:
+  - bof-src/telemetry/README.md
+author: raccoons-den (paired detection)
+date: 2026/09/02
+# SCHEMA CAVEAT: the fields below (ModifiedModule / ModifiedRegion) model an EDR
+# memory-scan telemetry shape and are ILLUSTRATIVE — map them to your sensor
+# (Elastic memory_protection, MDE DeviceEvents, custom minifilter). This will NOT
+# fire against stock Sysmon; there is no standard log for in-memory prologue edits.
+logsource:
+  product: windows
+  category: image_load
+detection:
+  patched_prologue:
+    ModifiedModule|endswith: '\amsi.dll'
+    ModifiedRegion|contains:
+      - 'B8570007 80C3'    # mov eax, 0x80070057 ; ret
+      - 'B857000780C3'
+  rwx_transition:
+    ModifiedModule|endswith: '\amsi.dll'
+    NewProtection|contains: 'PAGE_EXECUTE_READWRITE'
+  condition: patched_prologue or rwx_transition
+falsepositives:
+  - Legitimate AV/EDR self-instrumentation of amsi.dll (baseline your security
+    stack's own memory activity)
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001

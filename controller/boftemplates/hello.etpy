@@ -1,0 +1,15 @@
+// hello.etpy — minimal Entropia BOF.
+//
+// Entropia (entropykit/entropia) is a Rust compiler that emits COFF BOFs with
+// per-build polymorphism. Compile with the Entropia toolchain (entc), selected in
+// the Designer when `entc` is present on the operator host:
+//
+//   entc compile hello.etpy --type=bof --opsec=all --seed=random
+//
+// The entry point is `go(args, len)`, mirroring the C ABI. Beacon API and Win32
+// modules are referenced as `BeaconPrintf(...)`, `Kernel32.X(...)`, `Ntdll.X(...)`.
+use bof;
+
+fn go(args: char*, len: int) -> void {
+    BeaconPrintf(CALLBACK_OUTPUT, "hello from an entropia BOF");
+}

@@ -1,0 +1,216 @@
+title: Browser Saved a File Whose Mark-of-the-Web Origin Is a Blob or Data URL
+id: 7f2c04a9-61d3-4e8b-9a57-3b0e1d6c85f4
+status: experimental
+description: |
+  The strongest single-event signal for HTML smuggling. When a page assembles bytes
+  in JavaScript and saves them via `URL.createObjectURL(new Blob([...]))`, the file
+  did not come from a URL — so the Mark-of-the-Web that Windows attaches records the
+  **blob:** (or `data:`) origin rather than an https download URL.
+
+  A file downloaded normally gets a `HostUrl` naming the server it came from. A file
+  produced by script gets `HostUrl: blob:https://…` or no usable host at all. That
+  difference is a property of how the download happened, not of any particular tool,
+  so it covers raccdrop, SmuggleMyPayload, the Office-lure smuggling pages and
+  anything else in the family.
+
+  Paired detection for static/raccdrop.html (every encoding method, including the
+  PNG pixel carrier).
+
+  PREREQUISITES (honest):
+    * Sysmon Event 15 (FileCreateStreamHash) with the Zone.Identifier contents, or
+      an EDR that surfaces the ADS body. Event 15 must be configured to include
+      `:Zone.Identifier` — the shipped Sysmon configs usually do, but verify.
+    * Field name for the stream body differs by collector (`Contents`, `Details`,
+      `StreamContents`). Map it.
+    * macOS/Linux have no MOTW; this rule is Windows-only by construction.
+references:
+  - static/raccdrop.html
+  - https://attack.mitre.org/techniques/T1027/006/
+  - https://attack.mitre.org/techniques/T1105/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+  category: create_stream_hash
+detection:
+  motw_stream:
+    TargetFilename|contains: ':Zone.Identifier'
+  script_origin:
+    Contents|contains:
+      - 'HostUrl: blob:'
+      - 'HostUrl: data:'
+      - 'HostUrl=blob:'
+      - 'HostUrl=data:'
+  condition: motw_stream and script_origin
+fields:
+  - Image
+  - TargetFilename
+  - Contents
+  - User
+falsepositives:
+  - Web applications that legitimately export a file the browser assembled —
+    a CSV from a reporting dashboard, a generated PDF, an image editor's "save".
+    These are common, so filter on the saved file's EXTENSION in your environment
+    (an .exe/.dll/.iso/.vhd/.lnk/.js from a blob is not a report) rather than
+    suppressing the rule.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.command_and_control
+  - attack.t1027.006
+  - attack.t1105
+---
+title: Executable or Container File Written to a Download Folder by a Browser
+id: 8a1d53e7-92b4-4c06-bf28-5d7e0a2c91b6
+status: experimental
+description: |
+  A browser writing an executable, script or disk-image container into a user's
+  download path. This is the behavioural backstop for HTML smuggling when the
+  Mark-of-the-Web rule above cannot be used (no Event 15, or the ADS body is not
+  collected), and it is also where the chain becomes actionable: the operator still
+  needs the user to run the file (T1204.002), so there is a window between the write
+  and the execution.
+
+  Container formats are included deliberately. ISO, VHD, IMG and 7z are the usual
+  way to carry a payload past Mark-of-the-Web, because files extracted from a mounted
+  image historically inherit no zone marking.
+
+  PREREQUISITES (honest):
+    * Sysmon Event 11 (FileCreate) or an EDR file-write feed. Event 11 must not have
+      the download directory excluded — many shipped configs exclude broad paths.
+    * On its own this is NOISY: users download installers. It is a hunting and
+      correlation rule, which is why the level is medium and why the MOTW rule above
+      is the one to alert on. Correlate the two on TargetFilename.
+references:
+  - static/raccdrop.html
+  - https://attack.mitre.org/techniques/T1027/006/
+  - https://attack.mitre.org/techniques/T1204/002/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+  category: file_event
+detection:
+  browser:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\firefox.exe'
+      - '\brave.exe'
+      - '\opera.exe'
+  download_path:
+    TargetFilename|contains:
+      - '\Downloads\'
+      - '\Desktop\'
+      - '\AppData\Local\Temp\'
+  payload_shape:
+    TargetFilename|endswith:
+      - '.exe'
+      - '.dll'
+      - '.scr'
+      - '.js'
+      - '.jse'
+      - '.vbs'
+      - '.hta'
+      - '.lnk'
+      - '.iso'
+      - '.img'
+      - '.vhd'
+      - '.vhdx'
+      - '.7z'
+  partial:
+    TargetFilename|endswith:
+      - '.crdownload'
+      - '.part'
+      - '.tmp'
+  condition: browser and download_path and payload_shape and not partial
+fields:
+  - Image
+  - TargetFilename
+  - User
+falsepositives:
+  - Ordinary software downloads. Baseline the publishers your users fetch from and
+    pair this with the Mark-of-the-Web rule rather than alerting on it alone.
+  - Browser auto-update packages written under AppData.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1027.006
+  - attack.t1204.002
+---
+title: Hidden Cross-Origin Image Fetched From a Raw-Content Host (Steganographic Carrier Hunt)
+id: 9c4e81f2-07a6-4d53-8b19-6e2f5a0d73c8
+status: experimental
+description: |
+  HUNTING RULE, NOT AN ALERT — read the limits before deploying.
+
+  Looks for the network half of a remote steganographic carrier: a lure page pulls a
+  PNG from a public file host and reads its pixels to reconstruct a payload
+  (raccdrop's remote `canvas` carrier, T1027.003 + T1608.001). What a proxy sees is
+  an ordinary image request to a reputable domain, which is exactly why the technique
+  is attractive — the payload bytes never cross the wire as a PE, and they arrive
+  from a domain most allowlists already trust.
+
+  The only usable signals in proxy telemetry are weak and circumstantial:
+    * an image fetched from a RAW-CONTENT host (code/file hosting, not an image CDN)
+    * a response much larger than a page's decorative images
+    * the referer being an unrelated site — the carrier host is not the lure host
+
+  WHY THIS CANNOT BE STRONG. A carrier is a structurally valid PNG served by a
+  legitimate host over TLS with correct headers. Nothing in the request distinguishes
+  it from a developer fetching a screenshot out of a repository. The durable detection
+  is on the ENDPOINT (the Mark-of-the-Web rule in this file) or in the pixel domain
+  (see the header of detection/yara/raccdrop_html_smuggling.yar: per-channel entropy,
+  adjacent-pixel correlation, constant alpha). Treat output here as a list of
+  candidates to pivot on, and expect the volume to be unworkable without a per-
+  environment size threshold.
+
+  PREREQUISITES (honest):
+    * Proxy or TLS-inspecting egress logs with URL, response size and referer. Without
+      inspection you see only the hostname, which is not enough.
+    * The host list is illustrative, not complete. Any host that sends
+      Access-Control-Allow-Origin AND serves files byte-exact works as a carrier;
+      measured examples that do NOT work are gravatar.com and
+      avatars.githubusercontent.com, because they re-render per `?s=`.
+references:
+  - static/raccdrop.html
+  - https://attack.mitre.org/techniques/T1027/003/
+  - https://attack.mitre.org/techniques/T1608/001/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  category: proxy
+detection:
+  raw_content_host:
+    c-uri|contains:
+      - 'raw.githubusercontent.com'
+      - 'gitlab.com/-/raw/'
+      - 'bitbucket.org/'
+      - 'cdn.jsdelivr.net/gh/'
+      - 'gitea.com/'
+      - 'codeberg.org/'
+  image_file:
+    c-uri|endswith:
+      - '.png'
+      - '.bmp'
+      - '.webp'
+  condition: raw_content_host and image_file
+fields:
+  - c-uri
+  - cs-referer
+  - sc-bytes
+  - cs-host
+  - src_ip
+falsepositives:
+  - Developers and CI pulling images out of repositories — the dominant case by a
+    wide margin. Scope to non-engineering user populations, require a response size
+    above your environment's 99th percentile for images, and require a referer that
+    is not the carrier host.
+  - README badges and documentation screenshots rendered in a browser.
+level: low
+tags:
+  - attack.defense_evasion
+  - attack.resource_development
+  - attack.t1027.003
+  - attack.t1608.001

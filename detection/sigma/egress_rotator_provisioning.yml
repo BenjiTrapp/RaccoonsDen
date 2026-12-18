@@ -1,0 +1,68 @@
+title: Serverless Egress-Proxy Fleet Provisioning (GCP Cloud Audit)
+id: 6b2f0a91-3d7e-4c58-9a1b-2e8c4f6d0a53
+status: experimental
+description: |
+  Detects the PROVISIONING footprint of an operator-side egress-IP rotator
+  (fireprox/tmt-style; pkg/egress, controller `egress` command) inside the
+  operator's OWN attack-cloud audit trail. This is the honest counterpart to a
+  limitation the tool itself surfaces (`egress gaps`): "provisioning is logged in
+  the operator's own cloud audit trail (Cloud Audit Logs / Azure Activity Log)."
+  A blue team that owns the cloud tenancy — or a cloud provider's abuse team — can
+  catch the fleet as it is stood up.
+
+  THE SIGNAL (stateless, what this rule keys on):
+    Cloud Run v2 CreateService calls, followed by SetIamPolicy granting the
+    run.invoker role to `allUsers` (public, unauthenticated ingress). The tool
+    deploys one service per region and immediately opens each to the world (the
+    real access gate is a per-deploy shared secret checked inside the container,
+    not IAM), so a public-invoker Cloud Run service is the cheap marker.
+
+  THE STRONGER SIGNAL (NOT expressible in stateless Sigma — called out honestly):
+    The SAME principal creating public Cloud Run services across MANY regions in a
+    short window, all with near-identical names (default prefix `rd-egress-*`) and
+    a short lifetime before deletion. That multi-region fan-out + churn is the true
+    tell and is a BEHAVIORAL correlation — join on protoPayload.authenticationInfo
+    .principalEmail across resource.labels.location within minutes in your SIEM.
+
+  CROSS-CLOUD EQUIVALENTS (different logsources, not in this rule):
+    Azure (Activity Log / Resource logs): rapid `Microsoft.App/managedEnvironments/
+    write` + `Microsoft.App/containerApps/write` by one service principal across
+    multiple locations, each container app configured with external ingress
+    (properties.configuration.ingress.external = true).
+    AWS (CloudTrail): API Gateway PutIntegration type=HTTP_PROXY / CreateDeployment
+    (proxy-per-region) or Lambda CreateFunctionUrlConfig authType=NONE +
+    AddPermission InvokeFunctionUrl to Principal "*" (jump-host) — see the dedicated
+    rule egress_rotator_provisioning_aws.yml.
+    Same multi-region + churn correlation applies on all three.
+references:
+  - pkg/egress/gcp.go
+  - pkg/egress/azure.go
+  - pkg/egress/aws.go
+  - detection/sigma/egress_rotator_provisioning_aws.yml
+  - controller/egress.go
+  - https://attack.mitre.org/techniques/T1583/003/   # Acquire Infrastructure: Virtual Private Server
+  - https://attack.mitre.org/techniques/T1090/        # Proxy
+author: raccoons-den (paired detection)
+date: 2026/09/11
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  create_service:
+    data.protoPayload.methodName: 'google.cloud.run.v2.Services.CreateService'
+  public_invoker_grant:
+    data.protoPayload.methodName|endswith: '.SetIamPolicy'
+    data.protoPayload.serviceName: 'run.googleapis.com'
+    data.protoPayload.request.policy.bindings|contains|all:
+      - 'roles/run.invoker'
+      - 'allUsers'
+  condition: create_service or public_invoker_grant
+falsepositives:
+  - Legitimate public Cloud Run services / APIs intentionally exposed to allUsers.
+  - CI/CD that deploys public services (baseline the deploying principal + naming).
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1090
+  - attack.resource_development
+  - attack.t1583.003

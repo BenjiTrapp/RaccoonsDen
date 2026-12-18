@@ -1,0 +1,137 @@
+title: Potato Token Impersonation — SYSTEM Process Spawned From a Non-SYSTEM Parent (raccoons-den `getsystem`)
+id: 9f4b1c07-2a86-4d3e-b5c1-7e0a2d9f6b34
+status: experimental
+description: |
+  Detects the IMPERSONATION half of the Windows "Potato" family as shipped in
+  raccoons-den's `getsystem` (pkg/bof/potatobof, bof-src/potato/potato.c): a
+  process owns a named pipe, accepts a client, and calls
+  ImpersonateNamedPipeClient -> DuplicateTokenEx -> CreateProcessWithTokenW to
+  start a child under the CLIENT's token. When the client is a SYSTEM service —
+  produced by an EXTERNAL coercion (spooler RPC, DCOM, EFSRPC), which
+  raccoons-den does NOT build in — the child comes up as NT AUTHORITY\SYSTEM.
+
+  The discriminating signal is the TOKEN, not the binary. A new process running
+  as SYSTEM whose PARENT process is a regular user is the anomaly: a valid SYSTEM
+  parent (services.exe, svchost.exe, wininit.exe, lsass.exe, …) is filtered out,
+  so what remains is a process that came up privileged out of an unprivileged
+  parent — i.e. a stolen token. This is tool-independent: it fires for
+  PrintSpoofer, GodPotato, SweetPotato, RoguePotato and this BOF alike.
+
+  HONEST SCOPE:
+    * Needs Sysmon v13+ (or an EDR that emits) the `ParentUser` field on process
+      creation, plus `IntegrityLevel`. Without ParentUser, fall back to the
+      companion pipe rule below plus an EDR call-trace view of the three-API
+      sequence in the same process.
+    * The COERCION that makes a SYSTEM service connect the pipe runs in a
+      DIFFERENT process and is not covered here; the companion rule below is a
+      low-signal correlation seed for it.
+    * `getsystem detect` and `getsystem selftest` are read-only and escalate
+      nothing, so they do NOT fire this rule; only a real impersonation does.
+    * A parent whose user is LOCAL SERVICE / NETWORK SERVICE (services that are
+      not SYSTEM) is excluded too — those can legitimately create SYSTEM children.
+references:
+  - bof-src/potato/potato.c
+  - pkg/bof/potatobof/potatobof.go
+  - pkg/command/getsystem.go
+  - https://attack.mitre.org/techniques/T1134/001/
+  - https://attack.mitre.org/techniques/T1068/
+author: raccoons-den (paired detection)
+date: 2026/10/11
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_system_child:
+    IntegrityLevel:
+      - 'System'
+      - 'S-1-16-16384'
+  filter_system_parents:
+    ParentUser|endswith:
+      - '\SYSTEM'
+      - '\LOCAL SERVICE'
+      - '\NETWORK SERVICE'
+  condition: selection_system_child and not filter_system_parents
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ParentImage
+  - ParentCommandLine
+  - ParentUser
+  - IntegrityLevel
+falsepositives:
+  - Software deployment and updater agents (a user-context updater launching a
+    SYSTEM worker), some installers, and antivirus/EDR brokers can create a SYSTEM
+    process from a user or service-owned parent. These are stable, signed, and
+    usually repeat on a schedule — baseline the ParentImage/ParentUser pair and
+    alert on new ones.
+  - Windows Task Scheduler and WMI run SYSTEM children, but their parent is
+    svchost.exe or WmiPrvSE.exe under a SYSTEM/service user, which the filter
+    removes. A scheduled task parented by a user context is itself worth a look.
+level: high
+tags:
+  - attack.privilege_escalation
+  - attack.t1134.001
+  - attack.t1134
+  - attack.t1068
+---
+title: Named Pipe Created by a Non-Service Process — Potato Impersonation Setup (raccoons-den `getsystem`)
+id: 4c8d2e15-7b93-4a6f-9c02-1f5e8a3b6d70
+status: experimental
+description: |
+  Companion CORRELATION SEED for the rule above and for the external coercion
+  step of a Potato attack. The impersonation half must OWN a named pipe before a
+  coerced SYSTEM service connects to it; that pipe is created by a NON-service
+  process (the operator's user context), which is the observable here.
+
+  HONEST SCOPE: this is deliberately LOW signal. Every browser, IDE, agent and
+  RPC endpoint creates named pipes, so the vendor filters below will always be
+  incomplete and a lone hit means little. Use it by JOINING it to the SYSTEM
+  process creation above in the same window and on the same host: an unusual
+  pipe created by a user process, followed within seconds by a SYSTEM child whose
+  parent is that process, is the Potato shape. Pipe names are often random
+  (`\Device\NamedPipe\<random>`) for this BOF and for PrintSpoofer/GodPotato, so
+  do not key on a fixed name — key on the pipe events that are NOT from a known
+  service and are NOT in the vendor baseline.
+references:
+  - bof-src/potato/potato.c
+  - https://attack.mitre.org/techniques/T1134/001/
+author: raccoons-den (paired detection)
+date: 2026/10/11
+logsource:
+  product: windows
+  category: pipe_created
+detection:
+  selection_pipe:
+    EventType: 'CreatePipe'
+  filter_system:
+    User|endswith:
+      - '\SYSTEM'
+      - '\LOCAL SERVICE'
+      - '\NETWORK SERVICE'
+  filter_vendor_pipes:
+    PipeName|contains:
+      - '\chrome.'
+      - '\msedge.'
+      - '\firefox'
+      - '\discord'
+      - '\mojo.'
+      - '\crashpad_'
+      - '\sessions\'
+      - '\sql\query'
+      - '\MsFteWds'
+      - '\Winsock2\CatalogChangeListener'
+  condition: selection_pipe and not filter_system and not filter_vendor_pipes
+fields:
+  - EventType
+  - PipeName
+  - Image
+  - User
+falsepositives:
+  - Almost any interactive user process — browsers, Electron apps, IDE language
+    servers, background update agents. Treat this rule as a join key, not a
+    standalone alert, and grow the vendor pipe baseline for your fleet.
+level: low
+tags:
+  - attack.privilege_escalation
+  - attack.t1134.001

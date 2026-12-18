@@ -1,0 +1,86 @@
+title: In-Memory VNC Server BOF — X11 screen capture and XTest injection (Linux)
+id: 3f8c1d52-7a94-4e61-b2d8-9c05ea71f4b3
+status: experimental
+description: |
+  Detects the in-memory RFB/VNC server BOF (pkg/bof/vncbof, bof-src/vncserver/
+  vnc_linux.c). The object is loaded by the implant's own ELF loader — nothing
+  reaches disk, there is no vncserver process, and no package is installed — so
+  process-creation telemetry sees nothing at all. What it CANNOT avoid is needing
+  X11: to capture the screen and to inject input it must reach into the running
+  display, and it does that by dlopen()ing the system X libraries from inside the
+  implant process.
+
+    xs.XOpenDisplay      <- dlsym(dlopen("libX11.so.6"))    screen + geometry
+    xs.XGetImage         <- dlsym(dlopen("libX11.so.6"))    one capture per frame
+    xs.XTestFakeKeyEvent <- dlsym(dlopen("libXtst.so.6"))   KEYBOARD INJECTION
+    xs.XTestFakeButton/MotionEvent                          MOUSE INJECTION
+
+  libXtst is the discriminator. libX11 is opened by every graphical application;
+  libXtst (the XTEST extension) is opened by almost nothing — it exists to
+  SYNTHESISE input, and its legitimate users are a short, nameable list
+  (xdotool, automation/accessibility tooling, some test harnesses, remote-desktop
+  servers). A long-running non-graphical process mapping libXtst.so.6 is the lead.
+
+  PREREQUISITES (honest):
+    * auditd watching library opens, e.g.
+        -w /usr/lib/x86_64-linux-gnu/libXtst.so.6 -p r -k xtest_load
+        -w /usr/lib/aarch64-linux-gnu/libXtst.so.6 -p r -k xtest_load
+      A watch is cheap; auditing every openat() is not. Adjust the multiarch
+      directory to the host.
+    * On a DESKTOP this rule is baseline-sensitive and `exe` must be baselined.
+      On a SERVER with no graphical session it is nearly silent, which is also
+      where a VNC server BOF is most interesting.
+
+  WHAT THIS DOES NOT CATCH:
+    * The BOF's execution. That is the loader's signal, not this one — pair with
+      detection/sigma/bof_loader_linux.yml (memfd + RW→RX mprotect); a match on
+      BOTH from one pid is far stronger than either alone.
+    * The input injection itself. XTEST events are delivered inside the X server
+      and leave no syscall trace; distinguishing synthetic from real input needs
+      an X-side observer (`xinput test-xi2`) and that is not a log source most
+      estates have.
+    * Wayland targets. The BOF is X11-only and fails there with
+      "XOpenDisplay(NULL) failed", so there is nothing to detect — and nothing
+      the operator achieved either.
+    * Screen capture through other paths (ffmpeg/x11grab, import, scrot). Those
+      are separate processes and ordinary process-creation rules see them.
+references:
+  - bof-src/vncserver/vnc_linux.c
+  - pkg/bof/vncbof/vncbof.go
+  - detection/sigma/bof_loader_linux.yml
+  - https://attack.mitre.org/techniques/T1113/
+  - https://attack.mitre.org/techniques/T1056/001/
+author: raccoons-den (paired detection)
+date: 2026/10/09
+logsource:
+  product: linux
+  service: auditd
+detection:
+  xtest_library:
+    type: 'SYSCALL'
+    syscall:
+      - 'open'
+      - 'openat'
+  xtest_path:
+    name|contains: 'libXtst.so'
+  condition: xtest_library and xtest_path
+fields:
+  - exe
+  - comm
+  - pid
+  - ppid
+  - name
+falsepositives:
+  - xdotool, wmctrl and similar automation utilities — short-lived, and their own
+    binary is the `exe`.
+  - Accessibility tooling (at-spi, screen readers) and some IDE/test harnesses.
+  - A real remote-desktop server (x11vnc, TigerVNC, xrdp). Baseline those by
+    `exe`; the point of this rule is a process that is NOT one of them.
+level: medium
+tags:
+  - attack.collection
+  - attack.t1113
+  - attack.credential_access
+  - attack.t1056.001
+  - attack.defense_evasion
+  - attack.t1620

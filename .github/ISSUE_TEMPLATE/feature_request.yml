@@ -1,0 +1,53 @@
+name: ✨ Feature request
+description: Propose a capability or improvement for Raccoon's Den.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        New offensive tradecraft is expected to come with (or reference) paired
+        blue-team detection, and to preserve the honesty contract. See
+        [`CONTRIBUTING.md`](https://github.com/BenjiTrapp/RaccoonsDen/blob/main/CONTRIBUTING.md)
+        and [`docs/THREAT-MODEL.md`](https://github.com/BenjiTrapp/RaccoonsDen/blob/main/docs/THREAT-MODEL.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What operator need or gap does this address? Link a blueprint sprint/module if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed capability
+      description: What should the framework do? Where would it live (`pkg/…`, command surface)?
+    validations:
+      required: true
+  - type: dropdown
+    id: opsec
+    attributes:
+      label: OpSec profile
+      description: Is this quiet tradecraft or an inherently loud/active technique?
+      options:
+        - Quiet / blending (low detection)
+        - Active / loud (authorized-lab only, high detection)
+        - Not applicable (tooling, docs, build, detection)
+    validations:
+      required: true
+  - type: textarea
+    id: detection
+    attributes:
+      label: Paired detection
+      description: >-
+        For new offensive capability: what is the blue-team signal, and can it be
+        expressed as a Sigma/YARA rule under `detection/`? State honestly if it is
+        genuinely hard to detect.
+    validations:
+      required: false
+  - type: textarea
+    id: restgaps
+    attributes:
+      label: Known limits / rest-gaps
+      description: What would this NOT do in a first cut (platform limits, verification you can't perform)?
+    validations:
+      required: false

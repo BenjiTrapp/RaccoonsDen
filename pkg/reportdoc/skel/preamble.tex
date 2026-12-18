@@ -1,0 +1,338 @@
+% preamble.tex — package set and document macros.
+%
+% GENERATED ONCE at project creation, then yours. The console does not rewrite
+% this file, so a macro you add here survives every sync.
+%
+% This file is also a CONTRACT. The console ships its own Go PDF renderer so an
+% operator host with no TeX distribution still produces a deliverable, and that
+% renderer implements exactly the subset used below. Adding a package here is
+% allowed and sometimes right — but it makes the project compile only with a
+% real TeX engine, and the console will say so instead of failing obscurely.
+% See docs/REPORT_ENGINE_BLUEPRINT.md §5 for the supported subset.
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+% ── the house faces ──────────────────────────────────────────────────────
+%
+% Helvetica for text, Courier for monospace — NOT scaled, because the whole
+% document is set in them and there is no Computer Modern left to match an
+% x-height to.
+%
+% WHY THESE TWO. The console's own renderer draws with the PDF base-14 faces,
+% which are Helvetica and Courier; the template used Computer Modern, so the
+% same project compiled two ways produced a serif document and a sans one.
+% Every other difference between the engines has been closed by now, and this
+% was the last one that a client would see. helvet and courier are URW's
+% metric-compatible clones and ship with every TeX distribution, so the
+% alignment costs no font file and no licence.
+\usepackage{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage[margin=2.5cm,left=3cm,right=2cm,top=2.2cm,bottom=2.2cm,footskip=35pt]{geometry}
+\usepackage{graphicx}
+% pifont is NOT optional: EscapeTeX turns the pictographs an operator types
+% (✓ ✗ ■ ▸ ★) into \ding{N}, which selects ZapfDingbats — a PDF base-14 face, so
+% nothing is embedded and nothing is licensed. Without this line a generated
+% chapter containing a tick stops the engine with "Undefined control sequence".
+\usepackage{pifont}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{colortbl}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{tikz}
+% calc is NOT optional: the title page positions every element with ($<point>+(
+% <offset>)$) coordinate arithmetic, which is a calc construct. Without this
+% line pdflatex stops with "Package pgf Error: No shape named is known" on the
+% cover — i.e. the ONE page every reader sees first, and a failure invisible to
+% the built-in renderer, which never reads this file.
+\usetikzlibrary{calc}
+\usepackage{eso-pic}
+\usepackage{titlesec}
+% Bibliography. The ATT&CK techniques the report cites are a generated .bib
+% (bib/mitre_ttps.bib), built offline from the console's own embedded ATT&CK
+% corpus — no download, no Python. The console's own renderer resolves the
+% citations itself and needs no backend at all.
+%
+% WHY backend=bibtex AND NOT biber, which is biblatex's default. biber must
+% VERSION-MATCH the biblatex it is driven by, and the two travel separately: a
+% system biber 2.22 against tectonic's bundled biblatex 3.17 aborts the compile
+% with "Found biblatex control file version 3.8, expected version 3.11" — which
+% is what this template did on a machine with a perfectly normal TeX setup.
+% bibtex ships with every distribution and has no such coupling.
+%
+% The cost is real but small: bibtex cannot sort Unicode and supports fewer
+% styles. This bibliography is generated @book entries with sorting=none, so
+% neither applies — and a template that compiles everywhere beats one that
+% sorts better on the machines where it runs at all.
+\usepackage[style=@@BIBSTYLE@@,backend=bibtex,sorting=none]{biblatex}
+% hyperref last, as it patches a great deal of what the packages above define.
+\usepackage{hyperref}
+
+% ── defaults, so this file compiles even without config.tex ──────────────
+% config.tex redefines every one of these. Declaring them here means a project
+% whose generated config is missing still builds (with neutral placeholders)
+% instead of dying on an undefined macro — and it lets the macros below
+% reference a colour that is guaranteed to exist.
+
+\definecolor{rdprimary}{HTML}{1F3A5F}
+\definecolor{rdaccent}{HTML}{2E8B74}
+\definecolor{rdalert}{HTML}{B3344A}
+\definecolor{rdimpact}{HTML}{FFF8E6}
+\definecolor{rdadvice}{HTML}{EEF4FB}
+\definecolor{rdcover}{HTML}{171730}
+% Cover-only neutrals. They are typographic, not brand: the silver carries the
+% meta block and the gray the lines nobody should read before the title. Kept
+% out of Branding so a re-brand has three colours to think about, not six.
+\definecolor{rdcoverdark}{HTML}{0C0C1C}
+\definecolor{rdcoversilver}{HTML}{C2C2CE}
+\definecolor{rdcovergray}{HTML}{8D8D8D}
+% The cover's accent is its OWN colour, not the document's. The document accent
+% carries headings and callouts throughout; making the cover's breach wedge the
+% same colour would either tint the whole report red or leave the cover green.
+\definecolor{rdcoveraccent}{HTML}{D7263D}
+
+\definecolor{rdsevcritical}{HTML}{8E1B2E}
+\definecolor{rdsevhigh}{HTML}{C2452D}
+\definecolor{rdsevmedium}{HTML}{C8922A}
+\definecolor{rdsevlow}{HTML}{3F7F6B}
+\definecolor{rdsevinfo}{HTML}{5A6B7C}
+\definecolor{rdrule}{HTML}{D4D9DE}
+\definecolor{rdrowtint}{HTML}{F2F5F8}
+
+\providecommand{\rdCompany}{}
+\providecommand{\rdCompanyShort}{}
+\providecommand{\rdWebsite}{}
+\providecommand{\rdAddress}{}
+\providecommand{\rdTitle}{Assessment Report}
+\providecommand{\rdSubtitle}{}
+\providecommand{\rdOperation}{}
+\providecommand{\rdAssessment}{}
+\providecommand{\rdReportDate}{}
+\providecommand{\rdVendor}{}
+\providecommand{\rdCommandControl}{}
+\providecommand{\rdTeam}{}
+\providecommand{\rdAuthor}{}
+\providecommand{\rdClassification}{Confidential}
+\providecommand{\rdTLP}{}
+\providecommand{\rdFooterLeft}{}
+\providecommand{\rdFooterRight}{}
+\providecommand{\rdLogo}{}
+\providecommand{\rdCover}{}
+\providecommand{\rdCoverGrid}{1}
+
+\providecommand{\rdShowIntroduction}{1}
+\providecommand{\rdShowMethodology}{1}
+\providecommand{\rdShowTimeline}{1}
+\providecommand{\rdShowExecutiveSummary}{1}
+\providecommand{\rdShowNarrative}{1}
+\providecommand{\rdShowAttackFlow}{1}
+\providecommand{\rdShowTtps}{1}
+\providecommand{\rdShowFindings}{1}
+\providecommand{\rdShowAppendix}{1}
+
+% ── \rdFigure — a figure the console can also draw itself ────────────────
+%
+% \rdFigure{<kind>}{<LaTeX fallback>}
+%
+% A real TeX engine expands the fallback and ignores the kind. The console's Go
+% renderer recognises the kind and draws the figure NATIVELY from the engagement
+% data in the encrypted store — so the attack flow and the Threat Box are real
+% vector graphics in both paths without our renderer having to interpret TikZ.
+% Known kinds: cover, tiberphases, attackflow, threatbox, severitypie.
+\newcommand{\rdFigure}[2]{#2}
+
+% ── \rdImage — \includegraphics that cannot stop the build ────────────────
+%
+% \rdImage{<key=value>}{<path>}
+%
+% WHY IT EXISTS. \includegraphics on a path that is not there is a HARD ERROR:
+% the engine stops and there is no PDF at all. The console's own renderer warns
+% and carries on, so one missing screenshot meant an operator with TeX got
+% nothing while an operator without TeX got a document — the worst possible
+% split, because the one with the real engine is the one producing the
+% deliverable.
+%
+% The placeholder is deliberately VISIBLE and names the path. An empty space
+% where a screenshot belongs is how an unfinished report reaches a client.
+% \expandafter twice because the argument is usually \rdLogo, not a literal
+% path: plain \detokenize printed "[missing asset: \rdLogo ]", which names the
+% macro instead of the file and is useless to whoever has to put the file back.
+% \detokenize is still needed around it — an asset path may contain _ .
+\newcommand{\rdMissingAsset}[1]{%
+  \typeout{Report WARNING: missing asset #1}%
+  \textsf{\small[missing asset: \expandafter\detokenize\expandafter{#1}]}}
+\newcommand{\rdImage}[2]{%
+  \IfFileExists{#2}{\includegraphics[#1]{#2}}{\rdMissingAsset{#2}}}
+
+% \rdIfSet{<macro>}{<then>}{<else>} — is this \rd… macro empty?
+%
+% #1 must be a SINGLE macro token (\rdLogo, \rdSubtitle). \ifx compares
+% replacement texts, so a macro \def'd to nothing tests equal to \empty. The
+% obvious \def\tmp{#1}\ifx\tmp\empty does NOT work: it stores the macro's own
+% token rather than its expansion and is therefore true for nothing at all.
+\newcommand{\rdIfSet}[3]{\ifx#1\empty#3\else#2\fi}
+
+% \rdIfText{<text>}{<then>}{<else>} — is this arbitrary TEXT blank?
+%
+% Needed wherever the argument is prose rather than a macro (a caption), where
+% \rdIfSet's single-token assumption does not hold. \detokenize flattens the
+% argument to characters, so an empty one compares equal to \relax.
+\newcommand{\rdIfText}[3]{%
+  \expandafter\ifx\expandafter\relax\detokenize{#1}\relax#3\else#2\fi}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\renewcommand{\arraystretch}{1.25}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=rdprimary,
+  urlcolor=rdaccent,
+  citecolor=rdprimary,
+  pdftitle={\rdTitle},
+  pdfsubject={\rdAssessment},
+  pdfauthor={\rdVendor}
+}
+
+% ── running head / foot ──────────────────────────────────────────────────
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+% No foot rule: the band's own accent hairline is the divider now.
+\renewcommand{\footrulewidth}{0pt}
+% The TLP label keeps its standard colour in the foot as well: a marking is only
+% a marking if it is on every page, and one shown red on page 1 and grey on page
+% 4 reads as decoration.
+\fancyfoot[L]{\small\rdIfSet{\rdTLP}{\textbf{\textcolor{rdtlp}{\rdTLP}}%
+  \color{rdcovergray}\,\textbar\,}{}\color{rdcoversilver}\rdFooterLeft}
+\fancyfoot[C]{\small\color{rdcovergray}\rdAssessment}
+\fancyfoot[R]{\small\color{rdcoversilver}\rdFooterRight\hspace{2mm}\textcolor{rdcovergray}{$\vert$}\hspace{2mm}\thepage}
+
+% ── page edges: the cover's two bands, at interior scale ─────────────────
+%
+% The cover is a full-bleed navy page with red rules at the head and a dark band
+% at the foot. An interior page has to stay white to be read, so the same motif
+% appears as two thin full-bleed bars: red at the top edge, navy at the bottom.
+% It is the cheapest honest link between the cover and the chapters — no tint
+% behind the text, no grid, nothing that costs legibility.
+%
+% PAGE 1 IS EXCLUDED. The cover draws its own bands 2mm in, and a second red bar
+% at the very edge read as a printing error — the same mistake as the slanted
+% rule, so it is tested for rather than left to the eye.
+\newlength{\rdEdgeBar}\setlength{\rdEdgeBar}{1.5mm}
+\newlength{\rdFootBand}\setlength{\rdFootBand}{15mm}
+\AddToShipoutPictureBG{%
+  \ifnum\value{page}>1
+    \AtPageUpperLeft{\raisebox{-\rdEdgeBar}[0pt][0pt]{%
+      \textcolor{rdcoveraccent}{\rule{\paperwidth}{\rdEdgeBar}}}}%
+    % The foot is a BAND, not a bar: the cover's 34mm navy footer at interior
+    % scale, with the running foot reversed out of it and the same accent
+    % hairline on top. A page that ends in the cover's colour is the strongest
+    % cheap link between the two, and it costs no space the text was using —
+    % the band sits inside the 22mm bottom margin.
+    \AtPageLowerLeft{\raisebox{0pt}[0pt][0pt]{%
+      \textcolor{rdcover}{\rule{\paperwidth}{\rdFootBand}}}}%
+    \AtPageLowerLeft{\raisebox{\rdFootBand}[0pt][0pt]{%
+      \textcolor{rdcoveraccent}{\rule{\paperwidth}{0.8pt}}}}%
+  \fi}
+
+\fancypagestyle{rdcoverpage}{%
+  \fancyhf{}
+  \renewcommand{\headrulewidth}{0pt}
+  \renewcommand{\footrulewidth}{0pt}
+}
+
+% ── section styling ─────────────────────────────────────────────────────
+% A short accent mark before each section number: the cover's red, at the size
+% of a word. A full-width rule under every heading was the other candidate and
+% it turned a report into a brochure.
+%
+% IT HANGS IN THE MARGIN (\makebox[0pt][r]) rather than sitting inline. Inline it
+% pushed the number right in TeX and, in the console's renderer — which draws the
+% mark at an absolute position — sat ON TOP of the number. Hanging, both put it
+% in the same place and the text block keeps its edge.
+\titleformat{\section}{\Large\bfseries\color{rdprimary}}%
+  {\makebox[0pt][r]{\textcolor{rdcoveraccent}{\rule[-0.15ex]{2.4pt}{1.05em}}\hspace{2.2mm}}%
+   \thesection}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries\color{rdprimary}}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{\thesubsubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.6em}{0.7em}
+
+% ── severity badge ──────────────────────────────────────────────────────
+% \rdSeverity{critical|high|medium|low|info} — a coloured inline label.
+\newcommand{\rdSeverity}[1]{%
+  \def\rdSevArg{#1}%
+  \def\rdSevCrit{critical}\def\rdSevHigh{high}\def\rdSevMed{medium}%
+  \def\rdSevLow{low}\def\rdSevInfo{info}%
+  \ifx\rdSevArg\rdSevCrit\colorbox{rdsevcritical}{\textcolor{white}{\scriptsize\bfseries\ CRITICAL\ }}\else
+  \ifx\rdSevArg\rdSevHigh\colorbox{rdsevhigh}{\textcolor{white}{\scriptsize\bfseries\ HIGH\ }}\else
+  \ifx\rdSevArg\rdSevMed\colorbox{rdsevmedium}{\textcolor{white}{\scriptsize\bfseries\ MEDIUM\ }}\else
+  \ifx\rdSevArg\rdSevLow\colorbox{rdsevlow}{\textcolor{white}{\scriptsize\bfseries\ LOW\ }}\else
+  \colorbox{rdsevinfo}{\textcolor{white}{\scriptsize\bfseries\ INFO\ }}%
+  \fi\fi\fi\fi}
+
+% ── the finding macro ───────────────────────────────────────────────────
+% Three-digit zero padding for the auto-numbered identifier.
+\newcounter{rdfinding}
+\newcommand{\rdPadThree}[1]{%
+  \ifnum\value{#1}<10 00\arabic{#1}\else
+  \ifnum\value{#1}<100 0\arabic{#1}\else\arabic{#1}\fi\fi}
+
+% \finding{<id>}{<severity>}{<title>}{<description>}{<impact items>}
+%         {<ATT&CK items>}{<remediation items>}
+%
+% An empty <id> auto-numbers as <assessment>-<nnn>. Generated findings pass the
+% identifier the store assigned them, so the document and the findings table
+% can never disagree; a hand-written finding can leave it blank.
+\newcommand{\finding}[7]{%
+  \refstepcounter{rdfinding}%
+  \def\rdFindArg{#1}%
+  \ifx\rdFindArg\empty
+    \def\rdFID{\rdAssessment-\rdPadThree{rdfinding}}%
+  \else
+    \def\rdFID{#1}%
+  \fi
+  \subsubsection{\rdFID: #3}%
+  \nopagebreak\par\noindent\rdSeverity{#2}\par\medskip
+  #4\par\medskip
+  \noindent\textbf{Measurable event or impact}\par\nopagebreak
+  \noindent\colorbox{rdimpact}{%
+    \begin{minipage}{\dimexpr\linewidth-2\fboxsep\relax}
+      \vspace{0.3em}
+      \begin{itemize}[leftmargin=1.3em,topsep=2pt,itemsep=1pt]#5\end{itemize}
+      \vspace{0.3em}
+    \end{minipage}}\par\medskip
+  \noindent\textbf{MITRE ATT\&CK}\par\nopagebreak
+  \begin{itemize}[leftmargin=1.3em,topsep=2pt,itemsep=1pt]#6\end{itemize}\par\medskip
+  \noindent\textbf{Mitigation / recommendation}\par\nopagebreak
+  \noindent\colorbox{rdadvice}{%
+    \begin{minipage}{\dimexpr\linewidth-2\fboxsep\relax}
+      \vspace{0.3em}
+      \begin{itemize}[leftmargin=1.3em,topsep=2pt,itemsep=1pt]#7\end{itemize}
+      \vspace{0.3em}
+    \end{minipage}}\par\bigskip}
+
+% ── evidence / code block ───────────────────────────────────────────────
+% \rdEvidence{<caption>}{<lines, separated by \\>} — monospaced, dark, framed.
+% Deliberately not a verbatim environment: the body is escaped by the generator
+% so it can be interpolated, and a verbatim here would break \input-ed content.
+\newcommand{\rdEvidence}[2]{%
+  \begin{figure}[H]\centering
+  \colorbox{rdcover}{%
+    \begin{minipage}{\dimexpr0.95\linewidth-2\fboxsep\relax}
+      \vspace{0.4em}\color{white}\ttfamily\footnotesize\raggedright
+      #2
+      \vspace{0.4em}
+    \end{minipage}}
+  \rdIfText{#1}{\caption{#1}}{}
+  \end{figure}}
+
+% ── a table that shades alternate rows ──────────────────────────────────
+\newcommand{\rdHeadRow}{\rowcolor{rdprimary}}
+\newcommand{\rdHeadCell}[1]{\textcolor{white}{\textbf{#1}}}
+\newcommand{\rdTintRow}{\rowcolor{rdrowtint}}
+
+% ── cover page ──────────────────────────────────────────────────────────

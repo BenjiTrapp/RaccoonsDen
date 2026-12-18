@@ -1,0 +1,372 @@
+title: Relay Sibling Launched as a Direct Child of the Implant
+name: rly_sibling_launch
+id: 8481f465-b27a-4dd4-85ba-dd2f39d7f0d3
+status: experimental
+description: |
+  The relay transport's set is fixed at process start, so an agent that came up
+  on `tcp` can never open a relay tunnel itself. The capability is therefore
+  DELIVERED as a sibling: `rly deliver` (pkg/rlysibling) starts a second rascal
+  — built `-tags relayalt`, `--transport rly+tcp`, `--capset sleeper` — as a
+  DIRECT child of the running implant, with no shell or interpreter in between,
+  and the two meet on the local mesh over 127.0.0.1.
+
+  That parent/child relationship is the LOUDEST ARTEFACT THE WHOLE FEATURE
+  PRODUCES, and it is louder than anything on the wire for a reason that has
+  nothing to do with the relay: it is readable from process and socket
+  telemetry with NO inspection of the relay traffic at all, and EDR telemetry
+  reads process relationships well.
+
+  The argv shape this rule keys on is what pkg/rlysibling builds and is not
+  operator-tunable — `--arg` refuses `-transport` and `-bootstrap` at the flag
+  parser and again where the child's argv is assembled, precisely because a
+  later occurrence would win in Go's flag package:
+
+    * `-transport rly+tcp` — the bridge posture, on one host;
+    * `-bootstrap` with a LOOPBACK multiaddr — `/ip4/127.0.0.1/tcp/…` or, on a
+      v6-only loopback listen set, `/ip6/::1/tcp/…` (both are accepted by
+      pkg/command/rly.go pickLoopbackAddr, so both are keyed on below) — a
+      process being told to dial the loopback address of the process that
+      started it.
+
+  What IS operator-chosen is argv[0] (`--as`, default `a.out`) and the memfd
+  label, so do not key on the image name.
+
+  This document is the launch half. The sustained TLS session to the relay
+  front end is rly_sibling_relay_tls below, and the correlation at the bottom
+  of the file is the pair that does not occur by accident.
+references:
+  - pkg/rlysibling/sibling.go
+  - pkg/rlysibling/launch_linux.go
+  - pkg/rlysibling/launch_other.go
+  - pkg/command/rly.go
+  - detection/sigma/teams_relay_credential_fetch.yml
+  - detection/yara/rly_artefact.yar
+  - https://attack.mitre.org/techniques/T1105/
+  - https://attack.mitre.org/techniques/T1572/
+author: raccoons-den (paired detection)
+date: 2026/11/08
+logsource:
+  category: process_creation
+detection:
+  relay_bridge_argv:
+    CommandLine|contains|all:
+      - '-transport rly+tcp'
+      - '-bootstrap'
+  dials_its_own_host:
+    # BOTH loopback families, because pkg/command/rly.go pickLoopbackAddr
+    # accepts `/ip4/127.0.0.1/tcp/` OR `/ip6/::1/tcp/` — a v6-only loopback
+    # listen set produces the second, and a rule that knew only the first
+    # would miss that host silently. The multiaddr prefixes rather than the
+    # bare addresses: a bare `127.0.0.1` subsumes the prefix and would make
+    # the narrower clause decorative, so the narrow form is what is written.
+    CommandLine|contains:
+      - '/ip4/127.0.0.1/tcp/'
+      - '/ip6/::1/tcp/'
+  # An interpreter or shell in between means this is NOT the launcher's shape:
+  # pkg/rlysibling uses os/exec directly and never a shell. A match here is
+  # either a hand-run command line or a different tool, which is worth knowing
+  # and worth separating.
+  a_shell_or_interpreter_parent:
+    ParentImage|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '/bash'
+      - '/sh'
+      - '/zsh'
+      - '/dash'
+  condition: relay_bridge_argv and dials_its_own_host and not a_shell_or_interpreter_parent
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - ProcessId
+  - ParentProcessId
+  - User
+falsepositives:
+  - THE FALSE-POSITIVE RATE OF THIS RULE WAS NOT MEASURED. No process-telemetry
+    corpus from a production estate was available in this repository, so nobody
+    has counted how often this argv shape occurs outside the technique. A rule
+    with no number beside it is an assertion, and that is what this is.
+  - The argv strings are this framework's own flag names, so the rule is
+    specific to this toolkit rather than to the technique in general. Another
+    implementation of the same idea — a child process bridging to a public
+    relay — would not match, and a quiet rule is therefore not evidence that
+    the technique is absent. The parent/child plus relay-TLS correlation below
+    is the part that generalises.
+  - Operators and developers running the agent by hand on a lab host produce
+    exactly this command line, which is the expected benign source on any
+    machine where this framework is being worked on.
+level: high
+tags:
+  - attack.command_and_control
+  - attack.lateral_movement
+  - attack.t1105
+  - attack.t1572
+---
+title: Relay Sibling Executed from an Anonymous memfd Image (Linux)
+name: rly_sibling_fileless_launch_linux
+id: 8062f1b8-919f-4361-befc-ec9f3fa1aee4
+status: experimental
+description: |
+  On Linux the sibling is launched from a memfd, so the kit never lands on
+  disk — `rly deliver --from` streams it over the mesh file plane straight into
+  memory. THE THREE INDICATORS BELOW ARE MEASURED IN A CONTAINER, not inferred
+  from the design, and all three are properties of the kernel rather than of
+  the launcher, so none of them is operator-tunable:
+
+    * `/proc/<pid>/exe` resolves to `memfd:<label> (deleted)` — an anonymous
+      inode, never a path;
+    * the execve path is the literal `/proc/self/fd/3`;
+    * `comm` ends up as the fd NUMBER (`3`), because the kernel derives comm
+      from the basename of the exec path. A task whose comm is a bare integer
+      is anomalous on its own. argv[0] and the memfd label ARE operator-chosen
+      (`--as`); comm is NOT.
+
+  WHAT WAS MEASURED IS THE KERNEL, NOT THE SCHEMA: those values were read from
+  /proc on the live child, and no auditd ran in that container — so which
+  auditd field carries each one is reasoned from the record layout and is NOT
+  measured. The detection block says which is which, clause by clause.
+
+  This is the same facility detection/sigma/reflective_memfd_exec.yml covers
+  for `run --reflect`, and the indicators are identical because the kernel is.
+  The rule is kept here anyway rather than cross-referenced only, so that the
+  delivery path of THIS feature has a rule of its own that an analyst finds by
+  searching for the feature. On Windows and macOS there is no memfd and the
+  image is WRITTEN to a 0700 temp directory instead — `rly status` names that
+  path and `rly close` removes it — so this document deliberately does not
+  apply there.
+references:
+  - pkg/rlysibling/launch_linux.go
+  - detection/sigma/reflective_memfd_exec.yml
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/11/08
+# Requires an auditd rule auditing execve, e.g.
+#   -a always,exit -F arch=b64 -S execve,execveat -F key=exec_from_fd
+logsource:
+  product: linux
+  service: auditd
+detection:
+  execve_syscall:
+    type:
+      - 'SYSCALL'
+      - 'EXECVE'
+  # WHAT WAS MEASURED, AND WHAT WAS NOT. The four values below were read off
+  # the live child in the container (task 14, golang:1.27):
+  #
+  #   comm              = "3"
+  #   argv[0]/cmdline   = "a.out"                    <-- OPERATOR-CHOSEN
+  #   /proc/<pid>/exe   -> "/memfd:a.out (deleted)"
+  #   /proc/<pid>/fd/3  -> "/memfd:a.out (deleted)"
+  #
+  # So the anonymous-inode string is what the image path RESOLVES to, while
+  # `/proc/self/fd/3` is the path handed to execve (launch_linux.go). NOTE
+  # WHICH FIELD DOES NOT CARRY IT: argv[0] is `a.out`, so an `a0` clause
+  # looking for `/proc/self/fd/` cannot fire on this artefact — an earlier
+  # draft of this selection had one, and it was a clause that read as coverage
+  # while matching nothing. It is gone; `name` (the PATH record, which is
+  # where auditd puts an execve pathname) is what replaced it.
+  #
+  # HONEST LIMIT ON THE MAPPING: no auditd ran in that container, so WHICH
+  # auditd field carries each of the four values above is reasoned from the
+  # record layout and is NOT measured. Verify the field names against your own
+  # collector before trusting this document; the kernel-side facts are the
+  # measured part, the schema mapping is not.
+  exec_from_anonymous_image:
+    - exe|contains: 'memfd:'
+    - name|contains: '/proc/self/fd/'
+    - proctitle|contains: '/proc/self/fd/'
+  comm_is_bare_fd:
+    comm|re: '^[0-9]{1,3}$'
+  relay_bridge_argv:
+    proctitle|contains: 'rly+tcp'
+  condition: execve_syscall and (exec_from_anonymous_image or comm_is_bare_fd or relay_bridge_argv)
+fields:
+  - exe
+  - comm
+  - name
+  - proctitle
+  - pid
+  - ppid
+falsepositives:
+  - THE FALSE-POSITIVE RATE WAS NOT MEASURED against a real Linux estate. The
+    four kernel-side values the rule rests on were read off the artefact's live
+    child in a container, which establishes what the kernel does and says
+    nothing at all about how often anything else produces it. WHICH AUDITD
+    FIELD carries each value is reasoned from the record layout and was not
+    measured either — no auditd ran in that container.
+  - auditd does not record argv beyond what proctitle holds, and proctitle is
+    truncated, so the relay_bridge_argv branch may be absent on a long command
+    line. The two memfd branches are the reliable ones and they are not
+    specific to this feature — they match any fileless ELF exec, this
+    framework's `run --reflect` included.
+  - The `exe|contains memfd:` clause is the broadest one here and will match
+    every memfd exec on the host, legitimate ones included. Some shells and
+    build tooling exec through /proc/self/fd during redirection tricks, and a
+    process legitimately named by a single digit is rare but possible.
+    Baseline before alerting on comm alone.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
+---
+title: Sustained TLS Session to a Teams Relay Front End from a Non-Conferencing Process
+name: rly_sibling_relay_tls
+id: d7fce051-09a8-4bab-9f07-8a88c04faf96
+status: experimental
+description: |
+  The socket half. The sibling holds a long-lived TLS session to the Teams
+  relay front end on 443 and frames every TURN message on it
+  (pkg/rlymesh/alloc.go — `worldaz.relay.teams.microsoft.com`, port 443, and
+  443 is not a fallback from TURN's 3478, it is the port the transport came
+  for). The RFC 8656 allocation is kept refreshed underneath, so a `persistent`
+  posture holds this session for as long as the credential's stated ceiling
+  allows.
+
+  WHAT MAKES IT A FINDING IS THE COMPANY IT KEEPS, not the destination:
+  Microsoft's relay is ordinary traffic in any tenant that uses Teams calling.
+  The two facts that are not ordinary are (a) the process holding the session
+  is not a conferencing client, and (b) it is simultaneously peered to its own
+  parent over loopback.
+
+  SIGMA CANNOT EXPRESS "NO TEAMS CLIENT IS RUNNING ON THE HOST". That is a
+  host-state question, not an event, and it is the strongest half of the
+  signal — so it has to come from an inventory or a scheduled host query, and
+  it is written out as a hunt at the bottom of this file rather than pretended
+  into a condition here. The same applies to the loopback peering: most Sysmon
+  configurations filter 127.0.0.1 network events away, so the loopback socket
+  is usually visible only in the child's argv (rly_sibling_launch above).
+references:
+  - pkg/rlymesh/alloc.go
+  - pkg/rlysibling/sibling.go
+  - https://attack.mitre.org/techniques/T1572/
+  - https://attack.mitre.org/techniques/T1090/
+  - https://datatracker.ietf.org/doc/html/rfc8656
+author: raccoons-den (paired detection)
+date: 2026/11/08
+logsource:
+  category: network_connection
+detection:
+  # `contains` rather than `endswith`: the measured default is
+  # worldaz.relay.teams.microsoft.com, the regional label in front of it varies,
+  # and some schemas record the name with a trailing dot or a port appended.
+  relay_front_end:
+    DestinationHostname|contains: '.relay.teams.microsoft.com'
+  outbound_443:
+    Initiated: true
+    DestinationPort: 443
+  a_conferencing_or_browser_client:
+    Image|endswith:
+      - '\Teams.exe'
+      - '\ms-teams.exe'
+      - '\msteams.exe'
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\firefox.exe'
+      - '\Microsoft.AAD.BrokerPlugin.exe'
+      - '/Teams'
+      - '/MSTeams'
+      - '/Google Chrome'
+      - '/Microsoft Edge'
+      - '/firefox'
+  condition: relay_front_end and outbound_443 and not a_conferencing_or_browser_client
+fields:
+  - Image
+  - ProcessId
+  - User
+  - DestinationHostname
+  - DestinationIp
+  - DestinationPort
+  - Initiated
+falsepositives:
+  - THE FALSE-POSITIVE RATE WAS NOT MEASURED. No network or process telemetry
+    from an estate with real Teams users exists in this repository, so there is
+    no corpus against which to count how often a non-conferencing process talks
+    to this relay. The honest reading of a quiet rule here is "unmeasured", not
+    "low".
+  - Microsoft's relay is a legitimate media destination for every Teams client,
+    Teams web view, Teams Room device, Edge/Chrome WebRTC session and anything
+    embedding the Teams SDK. The process allowlist above is a starting point for
+    one estate and will be wrong for another — extend it, and expect
+    helper/broker processes and VDI media-optimisation agents in it.
+  - Sysmon's `DestinationHostname` is frequently EMPTY (it depends on a cached
+    reverse lookup), in which case this rule does not fire at all and the
+    destination has to be recovered from DNS or TLS SNI telemetry instead. That
+    is a silent failure mode, not a quiet host.
+  - Nothing in a stateless rule establishes that the session is SUSTAINED, and
+    duration is part of the claim in the description. Use a flow-duration
+    analytic (Zeek conn.log, NetFlow) for that half.
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1572
+  - attack.t1090
+---
+title: Relay Sibling Delivery — Implant Child Bridging to a Public Teams Relay
+id: 6b459806-10ee-4bd3-b77d-cacfbebf30aa
+status: experimental
+description: |
+  THE PAIR IS THE RULE, and it is the pair the feature's own honesty surface
+  names as its loudest artefact: a direct child of the implant, told to dial
+  its own parent on loopback, which then holds a sustained TLS session to a
+  public conferencing relay. Neither half alone is remarkable; together they
+  do not occur by accident.
+
+  Joined temporally because they are two events of different categories — a
+  process creation and a network connection — and grouped by the acting
+  process, which is the field that ties the launch to the socket.
+
+  Timespan 10 minutes: the sibling fetches a credential and allocates shortly
+  after start, but the launch is reported before the kit has finished coming up
+  and a slow allocation is a slow network rather than a different technique.
+references:
+  - pkg/rlysibling/sibling.go
+  - pkg/evasion/profiles.go
+  - https://attack.mitre.org/techniques/T1572/
+  - https://attack.mitre.org/techniques/T1105/
+author: raccoons-den (paired detection)
+date: 2026/11/08
+correlation:
+  type: temporal
+  rules:
+    - rly_sibling_launch
+    - rly_sibling_relay_tls
+  group-by:
+    - Image
+  timespan: 10m
+falsepositives:
+  - THE FALSE-POSITIVE RATE OF THE CORRELATION WAS NOT MEASURED, and the join
+    inherits every weakness of its two halves — the toolkit-specific argv in
+    one and the frequently-empty destination hostname in the other. It was
+    never run against real telemetry of any kind.
+  - Grouping by `Image` is wrong whenever argv[0] is operator-chosen, which it
+    is here — `--as`, default `a.out`. Two unrelated processes sharing an image
+    name would be joined, and the same process renamed between the two events
+    would not. Group by a process GUID or a process-id plus host where your
+    schema has one — Sysmon's `ProcessGuid` is the right key and is not used
+    above only because it is not present in every schema this corpus targets.
+  - A developer or operator working on this framework on their own host
+    produces both events legitimately.
+level: high
+tags:
+  - attack.command_and_control
+  - attack.lateral_movement
+  - attack.t1572
+  - attack.t1105
+# HOST HUNT — the half Sigma cannot express, and the strongest one.
+#
+# "A sustained TLS session to the relay while NO conferencing client runs on
+# the host" is host state, so ask the host. On Linux:
+#
+#   ss -tnp state established '( dport = :443 )' |
+#     grep -F 'relay.teams.microsoft.com' || true
+#   # then, for each pid found, the two questions that decide it:
+#   #   readlink /proc/<pid>/exe      -> "memfd:<label> (deleted)" is conclusive
+#   #   pgrep -f '[Tt]eams'           -> NO hit while the session is open is the finding
+#
+# A process holding that session with no Teams client anywhere on the host, and
+# a loopback peer that is its own parent, is the shape this file describes. It
+# needs no inspection of the relay traffic at all.

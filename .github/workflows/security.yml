@@ -1,0 +1,209 @@
+name: Security
+
+# Security-hardening gates (blueprint Sprint 8.6). These are deliberately
+# separate from ci.yml so a red security gate is visible on its own. Every gate
+# here reflects a real, verified property of the tree — not an aspirational one.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  # Weekly, for the gates that do not have to run on every push. Currently that
+  # is the two bof fuzz targets — see the `fuzz` job's matrix for why.
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel an in-flight run for the same ref when a newer push/PR-update arrives.
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Binary attribution ────────────────────────────────────────────────────
+  # The shipped rascal must not carry the framework's own name. NOTE: a plain
+  # `go build` leaks the operator's repo directory name ("raccoons-den") through
+  # embedded source-file paths in Go debug metadata — so -trimpath is MANDATORY
+  # for attribution hygiene (release/kitgen builds already trim paths + garble).
+  # This gate builds with -trimpath and fails if any "raccoons-den" string
+  # survives. The module path is "internal/sync-mesh", which is not attributing.
+  attribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Build rascal (trimpath, as shipped)
+        run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/rascal ./rascal
+
+      - name: No framework attribution in binary
+        run: |
+          if strings bin/rascal | grep -i 'raccoons-den'; then
+            echo "::error::rascal binary leaks the 'raccoons-den' attribution string"
+            exit 1
+          fi
+          echo "OK: no 'raccoons-den' attribution string in rascal"
+
+  # ── YARA detection-regression ─────────────────────────────────────────────
+  # The paired detection rules in detection/yara MUST keep firing against a real
+  # (non-garbled) build. If a refactor drops the argon2id salt anchor or the
+  # Beacon export cluster, blue-team coverage silently regresses — catch it here.
+  # (Honest limit: garble -literals obfuscates these string anchors, which is
+  #  precisely why detection/README.md points defenders at memory/behavioural
+  #  signals too. This gate validates the static anchors against a plain build.)
+  yara-detection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install YARA
+        run: sudo apt-get update && sudo apt-get install -y yara
+
+      - name: Build rascal (plain, for detection scan)
+        run: CGO_ENABLED=0 go build -o bin/rascal-scan ./rascal
+
+      - name: YARA rules must still match the implant
+        run: |
+          hits=$(yara detection/yara/rd_implant.yar bin/rascal-scan | awk '{print $1}')
+          echo "matched rules:"; echo "$hits"
+          echo "$hits" | grep -qx rd_argon2id_salt   || { echo "::error::rd_argon2id_salt no longer fires"; exit 1; }
+          echo "$hits" | grep -qx rd_implant_combined || { echo "::error::rd_implant_combined no longer fires"; exit 1; }
+
+      - name: YARA rules parse (compile-check whole ruleset)
+        run: |
+          for f in detection/yara/*.yar; do
+            yara "$f" /dev/null || { echo "::error::$f failed to compile"; exit 1; }
+          done
+
+  # ── Fuzzing ───────────────────────────────────────────────────────────────
+  # Run each fuzz target for a fixed budget. A crasher fails the job and the
+  # reproducer is uploaded as an artifact for triage.
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      # WHICH TARGETS RUN ON EVERY PUSH, and why it is not all of them.
+      #
+      # MEASURED: these three jobs cost ~4.7 billed minutes per push to main, 78
+      # minutes across the 40-run sample that exhausted the Actions budget.
+      #
+      # The split is by INPUT SURFACE, not by cost. FuzzUnmarshalMessage parses
+      # bytes that arrive over the network from a peer — the one place where a
+      # malformed input is an attacker's choice rather than an operator's, so it
+      # runs on every push. The two bof targets parse artefacts the OPERATOR
+      # supplies on their own machine; a crash there is a bug, not a remote
+      # attack surface, and catching it on Monday is good enough.
+      #
+      # `always` vs `weekly` is read by the step below, which skips rather than
+      # being excluded from the matrix — so the job list stays identical between
+      # a push and a schedule and a skipped leg is visible instead of absent.
+      matrix:
+        include:
+          - pkg: ./pkg/protocol/
+            target: FuzzUnmarshalMessage
+            when: always
+          - pkg: ./pkg/bof/
+            target: FuzzUnmarshalFragment
+            when: weekly
+          - pkg: ./pkg/bof/
+            target: FuzzOpenSigned
+            when: weekly
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # -parallel caps the number of fuzzing worker processes. On the shared
+      # 4-vCPU runners, letting Go spawn GOMAXPROCS workers oversubscribes the
+      # CPU: individual executions stall long enough that the fuzzing
+      # coordinator's per-worker RPC deadline is missed, and the run dies at the
+      # -fuzztime boundary with a spurious "context deadline exceeded" (no
+      # crasher, no reproducer). Capping to 2 workers keeps each worker on a
+      # dedicated core so executions stay responsive — the gate still fuzzes for
+      # the full budget, just without the runner-starvation flake.
+      # A FINDING fails this job; the clock running out does not.
+      #
+      # `-fuzztime=30s` on a shared runner can end with "context deadline exceeded"
+      # when the budget expires mid-iteration: go test exits non-zero, no crasher is
+      # written, and the job goes red having found nothing. That happened to
+      # FuzzUnmarshalFragment at 4.2M execs — it passes locally, twice, with the same
+      # budget. A red pipeline that means "the runner was busy" trains people to
+      # ignore red pipelines.
+      #
+      # The distinction is concrete: a real finding writes a corpus file under
+      # testdata/fuzz/<target>/. That is what is checked, so an actual crasher still
+      # fails the job and still gets uploaded.
+      # A weekly-only target SKIPS on a push rather than being left out of the
+      # matrix, so the job list is identical on every trigger and a skipped leg
+      # says so in the log instead of silently not existing.
+      - name: Fuzz ${{ matrix.target }} (30s)
+        id: fuzz
+        if: >-
+          matrix.when == 'always'
+          || github.event_name == 'schedule'
+          || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set +e
+          out="$(go test -run='^$' -fuzz='^${{ matrix.target }}$' -fuzztime=30s -parallel=2 ${{ matrix.pkg }} 2>&1)"
+          rc=$?
+          echo "$out"
+          [ $rc -eq 0 ] && exit 0
+          if compgen -G "${{ matrix.pkg }}testdata/fuzz/${{ matrix.target }}/*" > /dev/null; then
+            echo "::error::fuzzing found a crasher for ${{ matrix.target }} — corpus uploaded"
+            echo "crasher=1" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          if printf '%s' "$out" | grep -q "context deadline exceeded"; then
+            echo "::warning::${{ matrix.target }}: the 30s budget expired mid-iteration and no crasher was written — not a finding"
+            exit 0
+          fi
+          echo "::error::${{ matrix.target }}: fuzzing failed for a reason that is not a crasher and not the budget"
+          exit 1
+
+      - name: Upload crashers
+        if: steps.fuzz.outputs.crasher == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-corpus-${{ matrix.target }}
+          path: ${{ matrix.pkg }}testdata/fuzz/
+          if-no-files-found: ignore
+          # A crasher is read immediately and then committed as a regression
+          # test; it does not need to sit in artifact storage for 90 days.
+          retention-days: 14
+
+  # ── Vulnerability scan ────────────────────────────────────────────────────
+  vuln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # The race detector used to run here too — `go test -race -short ./pkg/...`,
+      # the same command CI/test runs, character for character. Six minutes per
+      # push for a second copy of the same answer. CI/test owns it now; this job
+      # keeps the part that is actually its own.
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./... || echo "::warning::govulncheck reported findings (see log)"

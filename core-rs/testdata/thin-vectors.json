@@ -1,0 +1,1215 @@
+{
+  "note": "Conformance vectors for the thin-tier command replies (pkg/command). NORMATIVE: a second implementation is correct when it reproduces every reply here after the same substitution, not when it resembles the Go source. `\u003cDIR\u003e` stands for a scratch directory the runner chooses and `\u003cMTIME\u003e` for a wall-clock minute; both are substituted out because no file can pin them. WHAT THIS FILE DOES NOT DEFINE: (1) the seven remaining thin-tier commands — ps, kill, purge, scan, run, retime, reident — which are not here; ps and run shell out, scan opens sockets, kill and purge end the process, and retime and reident answer about a polling beacon a Rust core does not have, so each needs its own treatment. (2) Any ORDERING between commands, except that `cd` and `pwd` are emitted last and in that order, because cd changes the process working directory and would otherwise alter every later reply. (3) Error CLASSIFICATION: err_text is Go's exact wording, which a second implementation should reproduce, but nothing here says which errors are retryable. (4) Platform differences: every vector was emitted on darwin/arm64 and the mode column of `ls` in particular is not portable. Regenerate with: go test ./pkg/command/ -run TestThinVectorsFileIsCurrent -update",
+  "pinned_per_command": {
+    "cd": "that a successful cd replies with Go's exact text",
+    "hash": "the four labels, their alignment, and all three digests of a known five-byte file",
+    "ls": "the header text, the column order, the directory marker and the size placeholder for a directory",
+    "lsjson": "every JSON field name and their order; the modified value is substituted out",
+    "mkdir": "the echo wording, and that a missing argument is a usage error with Go's exact text",
+    "peek": "every JSON field name and their order, the base64 of a known prefix, the read count and the eof flag",
+    "pwd": "that the reply is the bare path, with no label and no trailing newline"
+  },
+  "not_pinned_per_command": {
+    "env": "env is deliberately absent from the vectors: its reply is the host's whole environment. Its contract is pinned by TestEnvRedactsAndJoins instead",
+    "hash": "the Size line's value depends on the scratch file, which this emitter fixes at five bytes",
+    "ls": "the size of a directory is reported as \"-\" and its real size is never shown. The MODE column used to be declared unpinned HERE while being compared byte for byte in every vector; it is pinned now, because this emitter chmods its fixtures instead of leaving them to the umask. SINCE 2026-12-08 the fixture also carries a symlink, a sticky directory, a setuid file, a setgid file and a fifo, so every type letter a unix host can produce without privilege has a row: the two-entry fixture pinned only `d` and `-`, and a port that rendered nothing else reproduced it byte for byte. It remains UNIX-ONLY: on Windows Go renders `-rw-rw-rw-` or `-r--r--r--` from the read-only flag, a different answer that a placeholder would hide rather than reconcile",
+    "lsjson": "modified is a wall-clock minute, substituted out. `permissions` is the same value as ls's mode column, pinned on the same terms",
+    "pwd": "the path itself, which is whatever directory the runner is in"
+  },
+  "vectors": [
+    {
+      "command": "ls",
+      "args": "\u003cDIR\u003e",
+      "reply": "MODE         SIZE  NAME\n-rw-r--r--   5     a.txt\nprw-r--r--   0     fifo\nLrwxr-xr-x   5     link\ngrwxr-xr-x   1     setgid.bin\nurwxr-xr-x   1     setuid.bin\ndtrwxr-xr-x  -     stickydir/\ndrwxr-xr-x   -     sub/\n",
+      "err_text": "",
+      "why": "a fixed three-column header then one line per entry; a directory shows size \"-\" and a trailing slash. THE MODE COLUMN'S TYPE LETTER IS THE POINT OF THE EXTRA ENTRIES: FileMode.String() renders every type bit it has from io/fs's \"dalTLDpSugct?\" table BEFORE the nine permission characters, so a symlink is L, a sticky directory dt, a setuid file u, a setgid file g and a fifo p — and the column is then not always ten characters wide. A port that rendered only `d` and `-` reproduced the old two-entry fixture byte for byte; measured live on mesh A 2026-12-08 it reported /etc/mtab as a regular file and /tmp as a plain world-writable directory, which is a different security finding"
+    },
+    {
+      "command": "lsjson",
+      "args": "\u003cDIR\u003e",
+      "reply": "{\"path\":\"\u003cDIR\u003e\",\"entries\":[{\"name\":\"a.txt\",\"size\":5,\"modified\":\"\u003cMTIME\u003e\",\"isDir\":false,\"permissions\":\"-rw-r--r--\"},{\"name\":\"fifo\",\"size\":0,\"modified\":\"\u003cMTIME\u003e\",\"isDir\":false,\"permissions\":\"prw-r--r--\"},{\"name\":\"link\",\"size\":5,\"modified\":\"\u003cMTIME\u003e\",\"isDir\":false,\"permissions\":\"Lrwxr-xr-x\"},{\"name\":\"setgid.bin\",\"size\":1,\"modified\":\"\u003cMTIME\u003e\",\"isDir\":false,\"permissions\":\"grwxr-xr-x\"},{\"name\":\"setuid.bin\",\"size\":1,\"modified\":\"\u003cMTIME\u003e\",\"isDir\":false,\"permissions\":\"urwxr-xr-x\"},{\"name\":\"stickydir\",\"size\":0,\"modified\":\"\u003cMTIME\u003e\",\"isDir\":true,\"permissions\":\"dtrwxr-xr-x\"},{\"name\":\"sub\",\"size\":0,\"modified\":\"\u003cMTIME\u003e\",\"isDir\":true,\"permissions\":\"drwxr-xr-x\"}]}",
+      "err_text": "",
+      "why": "one JSON object with path and entries; field ORDER is part of the shape because the reply is compared as text"
+    },
+    {
+      "command": "mkdir",
+      "args": "\u003cDIR\u003e/made",
+      "reply": "Created directory: \u003cDIR\u003e/made",
+      "err_text": "",
+      "why": "the created path is echoed back, so a caller can see what was interpreted"
+    },
+    {
+      "command": "mkdir",
+      "args": "",
+      "reply": "",
+      "err_text": "usage: mkdir \u003cpath\u003e",
+      "why": "no argument is a usage error, not a silent success in the current directory"
+    },
+    {
+      "command": "hash",
+      "args": "\u003cDIR\u003e/a.txt",
+      "reply": "Target: \u003cDIR\u003e/a.txt\nSize:   5 bytes\nMD5:    5d41402abc4b2a76b9719d911017c592\nSHA1:   aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d\nSHA256: 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+      "err_text": "",
+      "why": "four labelled lines, column-aligned; the three digests are the whole point of the command"
+    },
+    {
+      "command": "peek",
+      "args": "\u003cDIR\u003e/a.txt 3",
+      "reply": "{\"path\":\"\u003cDIR\u003e/a.txt\",\"size\":5,\"read\":3,\"eof\":false,\"b64\":\"aGVs\"}",
+      "err_text": "",
+      "why": "a bounded base64 prefix with the read count and the eof flag, so a caller knows whether more exists"
+    },
+    {
+      "command": "peek",
+      "args": "\u003cDIR\u003e/a.txt",
+      "reply": "",
+      "err_text": "usage: peek \u003cpath\u003e \u003cmaxbytes\u003e",
+      "why": "peek needs both a path and a byte count; one argument is a usage error"
+    },
+    {
+      "command": "cd",
+      "args": "\u003cDIR\u003e/sub",
+      "reply": "Changed directory to: \u003cDIR\u003e/sub",
+      "err_text": "",
+      "why": "cd is last on purpose: it changes the process working directory, so an earlier case would see a different cwd"
+    },
+    {
+      "command": "pwd",
+      "args": "",
+      "reply": "\u003cDIR\u003e",
+      "err_text": "",
+      "why": "the bare path, no label and no trailing newline; it follows cd so the value is the directory cd moved to"
+    }
+  ],
+  "commands": [
+    "cd",
+    "hash",
+    "ls",
+    "lsjson",
+    "mkdir",
+    "peek",
+    "pwd"
+  ],
+  "mode_strings": [
+    {
+      "st_mode": "0100000",
+      "go_renders": "----------",
+      "why": "regular file, no extra bits"
+    },
+    {
+      "st_mode": "0100644",
+      "go_renders": "-rw-r--r--",
+      "why": "regular file, no extra bits"
+    },
+    {
+      "st_mode": "0100755",
+      "go_renders": "-rwxr-xr-x",
+      "why": "regular file, no extra bits"
+    },
+    {
+      "st_mode": "0100777",
+      "go_renders": "-rwxrwxrwx",
+      "why": "regular file, no extra bits"
+    },
+    {
+      "st_mode": "0104000",
+      "go_renders": "u---------",
+      "why": "regular file, setuid"
+    },
+    {
+      "st_mode": "0104644",
+      "go_renders": "urw-r--r--",
+      "why": "regular file, setuid"
+    },
+    {
+      "st_mode": "0104755",
+      "go_renders": "urwxr-xr-x",
+      "why": "regular file, setuid"
+    },
+    {
+      "st_mode": "0104777",
+      "go_renders": "urwxrwxrwx",
+      "why": "regular file, setuid"
+    },
+    {
+      "st_mode": "0102000",
+      "go_renders": "g---------",
+      "why": "regular file, setgid"
+    },
+    {
+      "st_mode": "0102644",
+      "go_renders": "grw-r--r--",
+      "why": "regular file, setgid"
+    },
+    {
+      "st_mode": "0102755",
+      "go_renders": "grwxr-xr-x",
+      "why": "regular file, setgid"
+    },
+    {
+      "st_mode": "0102777",
+      "go_renders": "grwxrwxrwx",
+      "why": "regular file, setgid"
+    },
+    {
+      "st_mode": "0101000",
+      "go_renders": "t---------",
+      "why": "regular file, sticky"
+    },
+    {
+      "st_mode": "0101644",
+      "go_renders": "trw-r--r--",
+      "why": "regular file, sticky"
+    },
+    {
+      "st_mode": "0101755",
+      "go_renders": "trwxr-xr-x",
+      "why": "regular file, sticky"
+    },
+    {
+      "st_mode": "0101777",
+      "go_renders": "trwxrwxrwx",
+      "why": "regular file, sticky"
+    },
+    {
+      "st_mode": "0106000",
+      "go_renders": "ug---------",
+      "why": "regular file, setuid+setgid"
+    },
+    {
+      "st_mode": "0106644",
+      "go_renders": "ugrw-r--r--",
+      "why": "regular file, setuid+setgid"
+    },
+    {
+      "st_mode": "0106755",
+      "go_renders": "ugrwxr-xr-x",
+      "why": "regular file, setuid+setgid"
+    },
+    {
+      "st_mode": "0106777",
+      "go_renders": "ugrwxrwxrwx",
+      "why": "regular file, setuid+setgid"
+    },
+    {
+      "st_mode": "0105000",
+      "go_renders": "ut---------",
+      "why": "regular file, setuid+sticky"
+    },
+    {
+      "st_mode": "0105644",
+      "go_renders": "utrw-r--r--",
+      "why": "regular file, setuid+sticky"
+    },
+    {
+      "st_mode": "0105755",
+      "go_renders": "utrwxr-xr-x",
+      "why": "regular file, setuid+sticky"
+    },
+    {
+      "st_mode": "0105777",
+      "go_renders": "utrwxrwxrwx",
+      "why": "regular file, setuid+sticky"
+    },
+    {
+      "st_mode": "0103000",
+      "go_renders": "gt---------",
+      "why": "regular file, setgid+sticky"
+    },
+    {
+      "st_mode": "0103644",
+      "go_renders": "gtrw-r--r--",
+      "why": "regular file, setgid+sticky"
+    },
+    {
+      "st_mode": "0103755",
+      "go_renders": "gtrwxr-xr-x",
+      "why": "regular file, setgid+sticky"
+    },
+    {
+      "st_mode": "0103777",
+      "go_renders": "gtrwxrwxrwx",
+      "why": "regular file, setgid+sticky"
+    },
+    {
+      "st_mode": "0107000",
+      "go_renders": "ugt---------",
+      "why": "regular file, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0107644",
+      "go_renders": "ugtrw-r--r--",
+      "why": "regular file, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0107755",
+      "go_renders": "ugtrwxr-xr-x",
+      "why": "regular file, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0107777",
+      "go_renders": "ugtrwxrwxrwx",
+      "why": "regular file, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "040000",
+      "go_renders": "d---------",
+      "why": "directory, no extra bits"
+    },
+    {
+      "st_mode": "040644",
+      "go_renders": "drw-r--r--",
+      "why": "directory, no extra bits"
+    },
+    {
+      "st_mode": "040755",
+      "go_renders": "drwxr-xr-x",
+      "why": "directory, no extra bits"
+    },
+    {
+      "st_mode": "040777",
+      "go_renders": "drwxrwxrwx",
+      "why": "directory, no extra bits"
+    },
+    {
+      "st_mode": "044000",
+      "go_renders": "du---------",
+      "why": "directory, setuid"
+    },
+    {
+      "st_mode": "044644",
+      "go_renders": "durw-r--r--",
+      "why": "directory, setuid"
+    },
+    {
+      "st_mode": "044755",
+      "go_renders": "durwxr-xr-x",
+      "why": "directory, setuid"
+    },
+    {
+      "st_mode": "044777",
+      "go_renders": "durwxrwxrwx",
+      "why": "directory, setuid"
+    },
+    {
+      "st_mode": "042000",
+      "go_renders": "dg---------",
+      "why": "directory, setgid"
+    },
+    {
+      "st_mode": "042644",
+      "go_renders": "dgrw-r--r--",
+      "why": "directory, setgid"
+    },
+    {
+      "st_mode": "042755",
+      "go_renders": "dgrwxr-xr-x",
+      "why": "directory, setgid"
+    },
+    {
+      "st_mode": "042777",
+      "go_renders": "dgrwxrwxrwx",
+      "why": "directory, setgid"
+    },
+    {
+      "st_mode": "041000",
+      "go_renders": "dt---------",
+      "why": "directory, sticky"
+    },
+    {
+      "st_mode": "041644",
+      "go_renders": "dtrw-r--r--",
+      "why": "directory, sticky"
+    },
+    {
+      "st_mode": "041755",
+      "go_renders": "dtrwxr-xr-x",
+      "why": "directory, sticky"
+    },
+    {
+      "st_mode": "041777",
+      "go_renders": "dtrwxrwxrwx",
+      "why": "directory, sticky"
+    },
+    {
+      "st_mode": "046000",
+      "go_renders": "dug---------",
+      "why": "directory, setuid+setgid"
+    },
+    {
+      "st_mode": "046644",
+      "go_renders": "dugrw-r--r--",
+      "why": "directory, setuid+setgid"
+    },
+    {
+      "st_mode": "046755",
+      "go_renders": "dugrwxr-xr-x",
+      "why": "directory, setuid+setgid"
+    },
+    {
+      "st_mode": "046777",
+      "go_renders": "dugrwxrwxrwx",
+      "why": "directory, setuid+setgid"
+    },
+    {
+      "st_mode": "045000",
+      "go_renders": "dut---------",
+      "why": "directory, setuid+sticky"
+    },
+    {
+      "st_mode": "045644",
+      "go_renders": "dutrw-r--r--",
+      "why": "directory, setuid+sticky"
+    },
+    {
+      "st_mode": "045755",
+      "go_renders": "dutrwxr-xr-x",
+      "why": "directory, setuid+sticky"
+    },
+    {
+      "st_mode": "045777",
+      "go_renders": "dutrwxrwxrwx",
+      "why": "directory, setuid+sticky"
+    },
+    {
+      "st_mode": "043000",
+      "go_renders": "dgt---------",
+      "why": "directory, setgid+sticky"
+    },
+    {
+      "st_mode": "043644",
+      "go_renders": "dgtrw-r--r--",
+      "why": "directory, setgid+sticky"
+    },
+    {
+      "st_mode": "043755",
+      "go_renders": "dgtrwxr-xr-x",
+      "why": "directory, setgid+sticky"
+    },
+    {
+      "st_mode": "043777",
+      "go_renders": "dgtrwxrwxrwx",
+      "why": "directory, setgid+sticky"
+    },
+    {
+      "st_mode": "047000",
+      "go_renders": "dugt---------",
+      "why": "directory, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "047644",
+      "go_renders": "dugtrw-r--r--",
+      "why": "directory, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "047755",
+      "go_renders": "dugtrwxr-xr-x",
+      "why": "directory, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "047777",
+      "go_renders": "dugtrwxrwxrwx",
+      "why": "directory, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0120000",
+      "go_renders": "L---------",
+      "why": "symlink, no extra bits"
+    },
+    {
+      "st_mode": "0120644",
+      "go_renders": "Lrw-r--r--",
+      "why": "symlink, no extra bits"
+    },
+    {
+      "st_mode": "0120755",
+      "go_renders": "Lrwxr-xr-x",
+      "why": "symlink, no extra bits"
+    },
+    {
+      "st_mode": "0120777",
+      "go_renders": "Lrwxrwxrwx",
+      "why": "symlink, no extra bits"
+    },
+    {
+      "st_mode": "0124000",
+      "go_renders": "Lu---------",
+      "why": "symlink, setuid"
+    },
+    {
+      "st_mode": "0124644",
+      "go_renders": "Lurw-r--r--",
+      "why": "symlink, setuid"
+    },
+    {
+      "st_mode": "0124755",
+      "go_renders": "Lurwxr-xr-x",
+      "why": "symlink, setuid"
+    },
+    {
+      "st_mode": "0124777",
+      "go_renders": "Lurwxrwxrwx",
+      "why": "symlink, setuid"
+    },
+    {
+      "st_mode": "0122000",
+      "go_renders": "Lg---------",
+      "why": "symlink, setgid"
+    },
+    {
+      "st_mode": "0122644",
+      "go_renders": "Lgrw-r--r--",
+      "why": "symlink, setgid"
+    },
+    {
+      "st_mode": "0122755",
+      "go_renders": "Lgrwxr-xr-x",
+      "why": "symlink, setgid"
+    },
+    {
+      "st_mode": "0122777",
+      "go_renders": "Lgrwxrwxrwx",
+      "why": "symlink, setgid"
+    },
+    {
+      "st_mode": "0121000",
+      "go_renders": "Lt---------",
+      "why": "symlink, sticky"
+    },
+    {
+      "st_mode": "0121644",
+      "go_renders": "Ltrw-r--r--",
+      "why": "symlink, sticky"
+    },
+    {
+      "st_mode": "0121755",
+      "go_renders": "Ltrwxr-xr-x",
+      "why": "symlink, sticky"
+    },
+    {
+      "st_mode": "0121777",
+      "go_renders": "Ltrwxrwxrwx",
+      "why": "symlink, sticky"
+    },
+    {
+      "st_mode": "0126000",
+      "go_renders": "Lug---------",
+      "why": "symlink, setuid+setgid"
+    },
+    {
+      "st_mode": "0126644",
+      "go_renders": "Lugrw-r--r--",
+      "why": "symlink, setuid+setgid"
+    },
+    {
+      "st_mode": "0126755",
+      "go_renders": "Lugrwxr-xr-x",
+      "why": "symlink, setuid+setgid"
+    },
+    {
+      "st_mode": "0126777",
+      "go_renders": "Lugrwxrwxrwx",
+      "why": "symlink, setuid+setgid"
+    },
+    {
+      "st_mode": "0125000",
+      "go_renders": "Lut---------",
+      "why": "symlink, setuid+sticky"
+    },
+    {
+      "st_mode": "0125644",
+      "go_renders": "Lutrw-r--r--",
+      "why": "symlink, setuid+sticky"
+    },
+    {
+      "st_mode": "0125755",
+      "go_renders": "Lutrwxr-xr-x",
+      "why": "symlink, setuid+sticky"
+    },
+    {
+      "st_mode": "0125777",
+      "go_renders": "Lutrwxrwxrwx",
+      "why": "symlink, setuid+sticky"
+    },
+    {
+      "st_mode": "0123000",
+      "go_renders": "Lgt---------",
+      "why": "symlink, setgid+sticky"
+    },
+    {
+      "st_mode": "0123644",
+      "go_renders": "Lgtrw-r--r--",
+      "why": "symlink, setgid+sticky"
+    },
+    {
+      "st_mode": "0123755",
+      "go_renders": "Lgtrwxr-xr-x",
+      "why": "symlink, setgid+sticky"
+    },
+    {
+      "st_mode": "0123777",
+      "go_renders": "Lgtrwxrwxrwx",
+      "why": "symlink, setgid+sticky"
+    },
+    {
+      "st_mode": "0127000",
+      "go_renders": "Lugt---------",
+      "why": "symlink, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0127644",
+      "go_renders": "Lugtrw-r--r--",
+      "why": "symlink, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0127755",
+      "go_renders": "Lugtrwxr-xr-x",
+      "why": "symlink, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0127777",
+      "go_renders": "Lugtrwxrwxrwx",
+      "why": "symlink, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "010000",
+      "go_renders": "p---------",
+      "why": "fifo, no extra bits"
+    },
+    {
+      "st_mode": "010644",
+      "go_renders": "prw-r--r--",
+      "why": "fifo, no extra bits"
+    },
+    {
+      "st_mode": "010755",
+      "go_renders": "prwxr-xr-x",
+      "why": "fifo, no extra bits"
+    },
+    {
+      "st_mode": "010777",
+      "go_renders": "prwxrwxrwx",
+      "why": "fifo, no extra bits"
+    },
+    {
+      "st_mode": "014000",
+      "go_renders": "pu---------",
+      "why": "fifo, setuid"
+    },
+    {
+      "st_mode": "014644",
+      "go_renders": "purw-r--r--",
+      "why": "fifo, setuid"
+    },
+    {
+      "st_mode": "014755",
+      "go_renders": "purwxr-xr-x",
+      "why": "fifo, setuid"
+    },
+    {
+      "st_mode": "014777",
+      "go_renders": "purwxrwxrwx",
+      "why": "fifo, setuid"
+    },
+    {
+      "st_mode": "012000",
+      "go_renders": "pg---------",
+      "why": "fifo, setgid"
+    },
+    {
+      "st_mode": "012644",
+      "go_renders": "pgrw-r--r--",
+      "why": "fifo, setgid"
+    },
+    {
+      "st_mode": "012755",
+      "go_renders": "pgrwxr-xr-x",
+      "why": "fifo, setgid"
+    },
+    {
+      "st_mode": "012777",
+      "go_renders": "pgrwxrwxrwx",
+      "why": "fifo, setgid"
+    },
+    {
+      "st_mode": "011000",
+      "go_renders": "pt---------",
+      "why": "fifo, sticky"
+    },
+    {
+      "st_mode": "011644",
+      "go_renders": "ptrw-r--r--",
+      "why": "fifo, sticky"
+    },
+    {
+      "st_mode": "011755",
+      "go_renders": "ptrwxr-xr-x",
+      "why": "fifo, sticky"
+    },
+    {
+      "st_mode": "011777",
+      "go_renders": "ptrwxrwxrwx",
+      "why": "fifo, sticky"
+    },
+    {
+      "st_mode": "016000",
+      "go_renders": "pug---------",
+      "why": "fifo, setuid+setgid"
+    },
+    {
+      "st_mode": "016644",
+      "go_renders": "pugrw-r--r--",
+      "why": "fifo, setuid+setgid"
+    },
+    {
+      "st_mode": "016755",
+      "go_renders": "pugrwxr-xr-x",
+      "why": "fifo, setuid+setgid"
+    },
+    {
+      "st_mode": "016777",
+      "go_renders": "pugrwxrwxrwx",
+      "why": "fifo, setuid+setgid"
+    },
+    {
+      "st_mode": "015000",
+      "go_renders": "put---------",
+      "why": "fifo, setuid+sticky"
+    },
+    {
+      "st_mode": "015644",
+      "go_renders": "putrw-r--r--",
+      "why": "fifo, setuid+sticky"
+    },
+    {
+      "st_mode": "015755",
+      "go_renders": "putrwxr-xr-x",
+      "why": "fifo, setuid+sticky"
+    },
+    {
+      "st_mode": "015777",
+      "go_renders": "putrwxrwxrwx",
+      "why": "fifo, setuid+sticky"
+    },
+    {
+      "st_mode": "013000",
+      "go_renders": "pgt---------",
+      "why": "fifo, setgid+sticky"
+    },
+    {
+      "st_mode": "013644",
+      "go_renders": "pgtrw-r--r--",
+      "why": "fifo, setgid+sticky"
+    },
+    {
+      "st_mode": "013755",
+      "go_renders": "pgtrwxr-xr-x",
+      "why": "fifo, setgid+sticky"
+    },
+    {
+      "st_mode": "013777",
+      "go_renders": "pgtrwxrwxrwx",
+      "why": "fifo, setgid+sticky"
+    },
+    {
+      "st_mode": "017000",
+      "go_renders": "pugt---------",
+      "why": "fifo, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "017644",
+      "go_renders": "pugtrw-r--r--",
+      "why": "fifo, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "017755",
+      "go_renders": "pugtrwxr-xr-x",
+      "why": "fifo, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "017777",
+      "go_renders": "pugtrwxrwxrwx",
+      "why": "fifo, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0140000",
+      "go_renders": "S---------",
+      "why": "socket, no extra bits"
+    },
+    {
+      "st_mode": "0140644",
+      "go_renders": "Srw-r--r--",
+      "why": "socket, no extra bits"
+    },
+    {
+      "st_mode": "0140755",
+      "go_renders": "Srwxr-xr-x",
+      "why": "socket, no extra bits"
+    },
+    {
+      "st_mode": "0140777",
+      "go_renders": "Srwxrwxrwx",
+      "why": "socket, no extra bits"
+    },
+    {
+      "st_mode": "0144000",
+      "go_renders": "Su---------",
+      "why": "socket, setuid"
+    },
+    {
+      "st_mode": "0144644",
+      "go_renders": "Surw-r--r--",
+      "why": "socket, setuid"
+    },
+    {
+      "st_mode": "0144755",
+      "go_renders": "Surwxr-xr-x",
+      "why": "socket, setuid"
+    },
+    {
+      "st_mode": "0144777",
+      "go_renders": "Surwxrwxrwx",
+      "why": "socket, setuid"
+    },
+    {
+      "st_mode": "0142000",
+      "go_renders": "Sg---------",
+      "why": "socket, setgid"
+    },
+    {
+      "st_mode": "0142644",
+      "go_renders": "Sgrw-r--r--",
+      "why": "socket, setgid"
+    },
+    {
+      "st_mode": "0142755",
+      "go_renders": "Sgrwxr-xr-x",
+      "why": "socket, setgid"
+    },
+    {
+      "st_mode": "0142777",
+      "go_renders": "Sgrwxrwxrwx",
+      "why": "socket, setgid"
+    },
+    {
+      "st_mode": "0141000",
+      "go_renders": "St---------",
+      "why": "socket, sticky"
+    },
+    {
+      "st_mode": "0141644",
+      "go_renders": "Strw-r--r--",
+      "why": "socket, sticky"
+    },
+    {
+      "st_mode": "0141755",
+      "go_renders": "Strwxr-xr-x",
+      "why": "socket, sticky"
+    },
+    {
+      "st_mode": "0141777",
+      "go_renders": "Strwxrwxrwx",
+      "why": "socket, sticky"
+    },
+    {
+      "st_mode": "0146000",
+      "go_renders": "Sug---------",
+      "why": "socket, setuid+setgid"
+    },
+    {
+      "st_mode": "0146644",
+      "go_renders": "Sugrw-r--r--",
+      "why": "socket, setuid+setgid"
+    },
+    {
+      "st_mode": "0146755",
+      "go_renders": "Sugrwxr-xr-x",
+      "why": "socket, setuid+setgid"
+    },
+    {
+      "st_mode": "0146777",
+      "go_renders": "Sugrwxrwxrwx",
+      "why": "socket, setuid+setgid"
+    },
+    {
+      "st_mode": "0145000",
+      "go_renders": "Sut---------",
+      "why": "socket, setuid+sticky"
+    },
+    {
+      "st_mode": "0145644",
+      "go_renders": "Sutrw-r--r--",
+      "why": "socket, setuid+sticky"
+    },
+    {
+      "st_mode": "0145755",
+      "go_renders": "Sutrwxr-xr-x",
+      "why": "socket, setuid+sticky"
+    },
+    {
+      "st_mode": "0145777",
+      "go_renders": "Sutrwxrwxrwx",
+      "why": "socket, setuid+sticky"
+    },
+    {
+      "st_mode": "0143000",
+      "go_renders": "Sgt---------",
+      "why": "socket, setgid+sticky"
+    },
+    {
+      "st_mode": "0143644",
+      "go_renders": "Sgtrw-r--r--",
+      "why": "socket, setgid+sticky"
+    },
+    {
+      "st_mode": "0143755",
+      "go_renders": "Sgtrwxr-xr-x",
+      "why": "socket, setgid+sticky"
+    },
+    {
+      "st_mode": "0143777",
+      "go_renders": "Sgtrwxrwxrwx",
+      "why": "socket, setgid+sticky"
+    },
+    {
+      "st_mode": "0147000",
+      "go_renders": "Sugt---------",
+      "why": "socket, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0147644",
+      "go_renders": "Sugtrw-r--r--",
+      "why": "socket, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0147755",
+      "go_renders": "Sugtrwxr-xr-x",
+      "why": "socket, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "0147777",
+      "go_renders": "Sugtrwxrwxrwx",
+      "why": "socket, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "060000",
+      "go_renders": "D---------",
+      "why": "block device, no extra bits"
+    },
+    {
+      "st_mode": "060644",
+      "go_renders": "Drw-r--r--",
+      "why": "block device, no extra bits"
+    },
+    {
+      "st_mode": "060755",
+      "go_renders": "Drwxr-xr-x",
+      "why": "block device, no extra bits"
+    },
+    {
+      "st_mode": "060777",
+      "go_renders": "Drwxrwxrwx",
+      "why": "block device, no extra bits"
+    },
+    {
+      "st_mode": "064000",
+      "go_renders": "Du---------",
+      "why": "block device, setuid"
+    },
+    {
+      "st_mode": "064644",
+      "go_renders": "Durw-r--r--",
+      "why": "block device, setuid"
+    },
+    {
+      "st_mode": "064755",
+      "go_renders": "Durwxr-xr-x",
+      "why": "block device, setuid"
+    },
+    {
+      "st_mode": "064777",
+      "go_renders": "Durwxrwxrwx",
+      "why": "block device, setuid"
+    },
+    {
+      "st_mode": "062000",
+      "go_renders": "Dg---------",
+      "why": "block device, setgid"
+    },
+    {
+      "st_mode": "062644",
+      "go_renders": "Dgrw-r--r--",
+      "why": "block device, setgid"
+    },
+    {
+      "st_mode": "062755",
+      "go_renders": "Dgrwxr-xr-x",
+      "why": "block device, setgid"
+    },
+    {
+      "st_mode": "062777",
+      "go_renders": "Dgrwxrwxrwx",
+      "why": "block device, setgid"
+    },
+    {
+      "st_mode": "061000",
+      "go_renders": "Dt---------",
+      "why": "block device, sticky"
+    },
+    {
+      "st_mode": "061644",
+      "go_renders": "Dtrw-r--r--",
+      "why": "block device, sticky"
+    },
+    {
+      "st_mode": "061755",
+      "go_renders": "Dtrwxr-xr-x",
+      "why": "block device, sticky"
+    },
+    {
+      "st_mode": "061777",
+      "go_renders": "Dtrwxrwxrwx",
+      "why": "block device, sticky"
+    },
+    {
+      "st_mode": "066000",
+      "go_renders": "Dug---------",
+      "why": "block device, setuid+setgid"
+    },
+    {
+      "st_mode": "066644",
+      "go_renders": "Dugrw-r--r--",
+      "why": "block device, setuid+setgid"
+    },
+    {
+      "st_mode": "066755",
+      "go_renders": "Dugrwxr-xr-x",
+      "why": "block device, setuid+setgid"
+    },
+    {
+      "st_mode": "066777",
+      "go_renders": "Dugrwxrwxrwx",
+      "why": "block device, setuid+setgid"
+    },
+    {
+      "st_mode": "065000",
+      "go_renders": "Dut---------",
+      "why": "block device, setuid+sticky"
+    },
+    {
+      "st_mode": "065644",
+      "go_renders": "Dutrw-r--r--",
+      "why": "block device, setuid+sticky"
+    },
+    {
+      "st_mode": "065755",
+      "go_renders": "Dutrwxr-xr-x",
+      "why": "block device, setuid+sticky"
+    },
+    {
+      "st_mode": "065777",
+      "go_renders": "Dutrwxrwxrwx",
+      "why": "block device, setuid+sticky"
+    },
+    {
+      "st_mode": "063000",
+      "go_renders": "Dgt---------",
+      "why": "block device, setgid+sticky"
+    },
+    {
+      "st_mode": "063644",
+      "go_renders": "Dgtrw-r--r--",
+      "why": "block device, setgid+sticky"
+    },
+    {
+      "st_mode": "063755",
+      "go_renders": "Dgtrwxr-xr-x",
+      "why": "block device, setgid+sticky"
+    },
+    {
+      "st_mode": "063777",
+      "go_renders": "Dgtrwxrwxrwx",
+      "why": "block device, setgid+sticky"
+    },
+    {
+      "st_mode": "067000",
+      "go_renders": "Dugt---------",
+      "why": "block device, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "067644",
+      "go_renders": "Dugtrw-r--r--",
+      "why": "block device, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "067755",
+      "go_renders": "Dugtrwxr-xr-x",
+      "why": "block device, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "067777",
+      "go_renders": "Dugtrwxrwxrwx",
+      "why": "block device, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "020000",
+      "go_renders": "Dc---------",
+      "why": "character device, no extra bits"
+    },
+    {
+      "st_mode": "020644",
+      "go_renders": "Dcrw-r--r--",
+      "why": "character device, no extra bits"
+    },
+    {
+      "st_mode": "020755",
+      "go_renders": "Dcrwxr-xr-x",
+      "why": "character device, no extra bits"
+    },
+    {
+      "st_mode": "020777",
+      "go_renders": "Dcrwxrwxrwx",
+      "why": "character device, no extra bits"
+    },
+    {
+      "st_mode": "024000",
+      "go_renders": "Duc---------",
+      "why": "character device, setuid"
+    },
+    {
+      "st_mode": "024644",
+      "go_renders": "Ducrw-r--r--",
+      "why": "character device, setuid"
+    },
+    {
+      "st_mode": "024755",
+      "go_renders": "Ducrwxr-xr-x",
+      "why": "character device, setuid"
+    },
+    {
+      "st_mode": "024777",
+      "go_renders": "Ducrwxrwxrwx",
+      "why": "character device, setuid"
+    },
+    {
+      "st_mode": "022000",
+      "go_renders": "Dgc---------",
+      "why": "character device, setgid"
+    },
+    {
+      "st_mode": "022644",
+      "go_renders": "Dgcrw-r--r--",
+      "why": "character device, setgid"
+    },
+    {
+      "st_mode": "022755",
+      "go_renders": "Dgcrwxr-xr-x",
+      "why": "character device, setgid"
+    },
+    {
+      "st_mode": "022777",
+      "go_renders": "Dgcrwxrwxrwx",
+      "why": "character device, setgid"
+    },
+    {
+      "st_mode": "021000",
+      "go_renders": "Dct---------",
+      "why": "character device, sticky"
+    },
+    {
+      "st_mode": "021644",
+      "go_renders": "Dctrw-r--r--",
+      "why": "character device, sticky"
+    },
+    {
+      "st_mode": "021755",
+      "go_renders": "Dctrwxr-xr-x",
+      "why": "character device, sticky"
+    },
+    {
+      "st_mode": "021777",
+      "go_renders": "Dctrwxrwxrwx",
+      "why": "character device, sticky"
+    },
+    {
+      "st_mode": "026000",
+      "go_renders": "Dugc---------",
+      "why": "character device, setuid+setgid"
+    },
+    {
+      "st_mode": "026644",
+      "go_renders": "Dugcrw-r--r--",
+      "why": "character device, setuid+setgid"
+    },
+    {
+      "st_mode": "026755",
+      "go_renders": "Dugcrwxr-xr-x",
+      "why": "character device, setuid+setgid"
+    },
+    {
+      "st_mode": "026777",
+      "go_renders": "Dugcrwxrwxrwx",
+      "why": "character device, setuid+setgid"
+    },
+    {
+      "st_mode": "025000",
+      "go_renders": "Duct---------",
+      "why": "character device, setuid+sticky"
+    },
+    {
+      "st_mode": "025644",
+      "go_renders": "Ductrw-r--r--",
+      "why": "character device, setuid+sticky"
+    },
+    {
+      "st_mode": "025755",
+      "go_renders": "Ductrwxr-xr-x",
+      "why": "character device, setuid+sticky"
+    },
+    {
+      "st_mode": "025777",
+      "go_renders": "Ductrwxrwxrwx",
+      "why": "character device, setuid+sticky"
+    },
+    {
+      "st_mode": "023000",
+      "go_renders": "Dgct---------",
+      "why": "character device, setgid+sticky"
+    },
+    {
+      "st_mode": "023644",
+      "go_renders": "Dgctrw-r--r--",
+      "why": "character device, setgid+sticky"
+    },
+    {
+      "st_mode": "023755",
+      "go_renders": "Dgctrwxr-xr-x",
+      "why": "character device, setgid+sticky"
+    },
+    {
+      "st_mode": "023777",
+      "go_renders": "Dgctrwxrwxrwx",
+      "why": "character device, setgid+sticky"
+    },
+    {
+      "st_mode": "027000",
+      "go_renders": "Dugct---------",
+      "why": "character device, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "027644",
+      "go_renders": "Dugctrw-r--r--",
+      "why": "character device, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "027755",
+      "go_renders": "Dugctrwxr-xr-x",
+      "why": "character device, setuid+setgid+sticky"
+    },
+    {
+      "st_mode": "027777",
+      "go_renders": "Dugctrwxrwxrwx",
+      "why": "character device, setuid+setgid+sticky"
+    }
+  ]
+}

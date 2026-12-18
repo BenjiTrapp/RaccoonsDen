@@ -1,0 +1,59 @@
+title: Burn-Tripwire (Canary) Honeytoken Decoy File Access
+id: 9d4a7c21-5f38-4b6e-a1c9-3e8d2f7b0a15
+status: experimental
+description: |
+  Detects access to a burn-tripwire honeytoken — a decoy artifact (V4) dropped by a
+  Raccoon's Den agent (pkg/canary honeyfile.go). The agent places believable-looking
+  bait (e.g. a fake credentials/config/key file) that no legitimate workflow ever
+  touches; the agent watches it and ALARMS on access, treating any reader as an
+  analyst/DFIR sweep or a rival on the box.
+
+  From the DEFENDER's perspective this is the inverse and equally useful: an
+  enterprise honeytoken/bait file being read is a high-fidelity intrusion signal.
+  This rule is the generic detection for decoy-file access — deploy an audit watch on
+  the specific decoy paths (recovered from the sample or seeded by the blue team) and
+  alert on any read/open. Because a canary honeyfile is designed to look like a
+  secret store, the same rule doubles as detection for the operator's OWN decoys when
+  a defender recovers their paths.
+
+  Windows: Object Access auditing (EventID 4663) with a SACL on the decoy file.
+  Linux: auditd file watch (`-w <path> -p r -k honeytoken`).
+references:
+  - pkg/canary/honeyfile.go
+  - pkg/canary/honeyfile_linux.go
+  - pkg/canary/honeyfile_other.go
+  - https://attack.mitre.org/techniques/T1480/001/
+author: raccoons-den (paired detection)
+date: 2026/09/30
+logsource:
+  product: windows
+  service: security
+detection:
+  object_read:
+    EventID: 4663
+    AccessMask|contains:
+      - '0x1'      # ReadData / ListDirectory
+      - '0x80'     # ReadAttributes
+  # Pin the decoy path(s) recovered from the sample or seeded by the blue team.
+  decoy_paths:
+    ObjectName|contains:
+      - '\credentials'
+      - '\id_rsa'
+      - '\.aws\credentials'
+      - '\config\secrets'
+      - '\backup\vault'
+  condition: object_read and decoy_paths
+fields:
+  - ObjectName
+  - ProcessName
+  - SubjectUserName
+  - AccessMask
+falsepositives:
+  - Only fires on paths with a deliberately-set SACL/watch. Any hit on a true decoy
+    path is high fidelity; scope the decoy_paths list to your seeded/recovered bait to
+    eliminate noise from same-named legitimate files elsewhere.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1480.001
+  - attack.t1622

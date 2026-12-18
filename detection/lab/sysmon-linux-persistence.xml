@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  sysmon-linux-persistence.xml — Task 15's half of the measurement rig: a
+  Sysmon-for-Linux config that watches EXACTLY the paths and processes the
+  two shipped Linux persistence rules select on —
+
+    detection/sigma/linux_systemd_unit_persistence.yml
+    detection/sigma/linux_shell_profile_persistence.yml
+
+  — and nothing more. Why that constraint matters (see
+  scripts/test/measure-persist-opsec-linux.sh's own header, and Task 15's
+  dispatch): both rules select on SYSMON field names (TargetFilename,
+  Image, CommandLine), not auditd's (syscall, path, exe). Loading a config
+  that watched different paths, or watched the right paths under the wrong
+  field names, would measure a rule this repo does not ship. Every literal
+  string below is copied VERBATIM from the two rule files' own `detection:`
+  blocks — not re-typed, not re-derived — so a change to either rule's
+  selection and a change to this file are the same edit in two places, and
+  the "self check" mode's condition 2 is exactly the test that notices
+  when they drift apart.
+
+  Scope, deliberately NARROW: this config enables only the two Sysmon
+  event types the two rules actually select on (ProcessCreate, EventID 1;
+  FileCreate, EventID 11) and only the field values named below — not
+  "watch everything" (collect-all-style configs exist; this is not one).
+  A broader config would still let the two rules fire, but it would no
+  longer be a committed, legible answer to "does this measurement test
+  the rules as shipped" — the whole point of writing this file down.
+
+  NO exclusion for the shell-profile rule's `expected_writers` (vim, nano,
+  an IDE, ...) is encoded here, on purpose: Sysmon's own config decides
+  what gets LOGGED, not what the rule later DECIDES fired. Applying the
+  writer exclusion at the capture layer would make it impossible for the
+  measurement to ever show "our own rule's exclusion is working as
+  written" — the evaluation step in the rig applies that AND NOT clause
+  over what Sysmon captured, exactly as linux_shell_profile_persistence.yml
+  itself does.
+
+  Schema per Sysmon's own documentation (Sysmon-for-Linux shares the same
+  config grammar, SysmonCommon), verified against the live page, not a
+  snippet — and the page is SELF-INCONSISTENT on exactly the question
+  that matters here, which is reported plainly rather than resolved by
+  picking the reading that happens to agree with this file. Microsoft
+  Learn's Sysmon page states, in one place: "Rules that specify a
+  condition for the same field name behave as OR conditions, and ones
+  that specify different field name behave as AND conditions" — which
+  would make Image+CommandLine under one ProcessCreate AND together by
+  default, no override needed. The SAME page also states, two paragraphs
+  earlier: "Within a rule, filter conditions have OR behavior" — which
+  would make them OR by default instead. Those two sentences disagree
+  with each other on a single-rule, different-field case, and this file
+  does not referee that disagreement: the ProcessCreate element below
+  wraps Image+CommandLine in an explicit `<Rule groupRelation="and">`,
+  which is correct under EITHER reading, since an explicit "and" cannot
+  be weakened to "or" by a default that would otherwise apply in its
+  absence.
+
+  Two things this file does NOT claim, because the cited page does not
+  support them: it does NOT claim Microsoft's own worked example (the
+  `timeout.exe` + command-line-`100` config, same page, which sets
+  `groupRelation="and"` on a `<RuleGroup>`) agrees with or corroborates
+  this file's choice — that example demonstrates the SAME override
+  mechanism, nothing more, and citing it as agreement would be reporting
+  the page's own self-inconsistency as if it were confirmation. And it
+  does NOT claim the `<Rule groupRelation="and">` wrapped INSIDE a
+  `<ProcessCreate>` element (rather than Microsoft's own example, which
+  puts `groupRelation` on the outer `<RuleGroup>`) is confirmed for
+  Sysmon-for-Linux's own parser specifically — it is a valid form per the
+  general schema from version 4.22 onward, and it is the shape
+  TrustedSec's own Sysmon Community Guide
+  (github.com/trustedsec/SysmonCommunityGuide, its file-create.md
+  chapter specifically) uses for nested rule groups — a DIFFERENT,
+  specific project from Olaf Hartong's sysmon-modular, named precisely
+  rather than conflated with it, because this passage's whole point is
+  not to cite a source for more than it actually says — but it is still
+  unverified against SysmonForLinux's own C++ parser, and
+  `schemaversion="4.70"` below is unchanged from round 1. If that
+  parser rejects the nested form, the failure is loud and immediate: the
+  push step (`push_sysmon_config`, `sysmon -c`/`-i`) fails outright rather
+  than silently loading a narrower or different config — Task 16's to
+  meet, not this file's to pre-solve from a developer workstation with no
+  Sysmon-for-Linux binary to test against.
+-->
+<Sysmon schemaversion="4.70">
+  <EventFiltering>
+    <RuleGroup name="linux-persistence-measurement" groupRelation="or">
+
+      <!--
+        Arm 1 of BOTH rules: a persistence artefact FILE being written.
+        EventID 11 (FileCreate). Every TargetFilename condition below is
+        copied verbatim from one of the two rule files' own `detection:`
+        block — see each file's own TargetFilename|contains / |endswith
+        list for the authoritative source.
+      -->
+      <FileCreate onmatch="include">
+        <!-- linux_systemd_unit_persistence.yml, systemd_unit_drop. -->
+        <TargetFilename condition="contains">/etc/systemd/system/</TargetFilename>
+        <TargetFilename condition="contains">/.config/systemd/user/</TargetFilename>
+        <TargetFilename condition="end with">.service</TargetFilename>
+
+        <!-- linux_shell_profile_persistence.yml, shell_profile_write. -->
+        <TargetFilename condition="end with">/.bashrc</TargetFilename>
+        <TargetFilename condition="end with">/.zshrc</TargetFilename>
+        <TargetFilename condition="end with">/.bash_profile</TargetFilename>
+        <TargetFilename condition="end with">/.bash_login</TargetFilename>
+        <TargetFilename condition="end with">/.profile</TargetFilename>
+        <TargetFilename condition="end with">/.zshenv</TargetFilename>
+        <TargetFilename condition="end with">/.zprofile</TargetFilename>
+        <TargetFilename condition="end with">/etc/bash.bashrc</TargetFilename>
+        <TargetFilename condition="end with">/etc/profile</TargetFilename>
+      </FileCreate>
+
+      <!--
+        Arm 2 of the systemd-unit rule ONLY: systemctl ACTIVATING the unit
+        (the "enable, now" verb pair below, never a bare "daemon reload" —
+        see the rule's own prose for why). EventID 1 (ProcessCreate).
+        Wrapped in an explicit `<Rule groupRelation="and">` so Image AND
+        CommandLine are required together regardless of which of
+        Microsoft's own two, mutually-disagreeing statements about the
+        default (see this file's own top comment) would otherwise apply
+        — matching the rule's own systemd-unit systemctl_enable selector
+        exactly: Image ends with '/systemctl' AND CommandLine contains
+        the literal verb pair below.
+
+        The shell-profile rule has no arm 2 of its own (its own prose
+        explains why: apply() writes via a direct os.WriteFile from the
+        agent's own process, with no separate "activation" step to select
+        on) — so this is the ONLY ProcessCreate rule this config needs.
+      -->
+      <ProcessCreate onmatch="include">
+        <Rule groupRelation="and">
+          <Image condition="end with">/systemctl</Image>
+          <CommandLine condition="contains">enable --now</CommandLine>
+        </Rule>
+      </ProcessCreate>
+
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

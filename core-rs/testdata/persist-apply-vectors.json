@@ -1,0 +1,964 @@
+{
+  "note": "Conformance vectors for the shared `persist apply` layer (pkg/command/persist_apply.go): argument parsing, the two injection refusals, the renderers, and the two locator inverses that decide whether a `revert` may touch a path at all. Every function here is PURE — no filesystem beyond reading $HOME, no shell, no systemctl — so every row is checkable on every platform. NORMATIVE: an implementation is correct when it parses every `kv_flags` line the same way, refuses every `verb_errors` line with the same text, gives every `unit_field_refusals` and `profile_line_refusals` character the same verdict, and renders every path, marker, unit body, profile line, bookkeeping case and previous value byte for byte. THE TWO REFUSAL SETS DIFFER ON PURPOSE, and this is the single most important thing in the file. unitFieldRefused is `\"\\$%` because ExecStart= wraps the payload in DOUBLE quotes, inside which systemd still performs quoted-string escaping, environment substitution and specifier expansion. shellProfileLineRefused is `'` ALONE because the profile line wraps the payload in SINGLE quotes, inside which a POSIX shell interprets nothing except the quote itself. A port that reused the unit set for the profile would refuse characters that cannot do anything there; a port that reused the PROFILE set for the unit would UNDER-refuse and allow a real injection — `$` alone is enough. Both sets are pinned character by character with the reason each is in or out. THE PAYLOAD IS QUOTED UNCONDITIONALLY in both renderers, independently of validation, and that is a second line of defence rather than spacing support: systemd treats `-`, `@`, `+`, `!` and `:` as ExecStart= PREFIX characters when they are the FIRST byte of the field, and the shared validator does not constrain a leading one in a path. `payload-with-a-leading-dash` is that row. THE TWO LOCATOR INVERSES DIFFER IN STRICTNESS, also on purpose: scopeAndNameFromUnitPath compares the locator's DIRECTORY against two exact absolute directories, and shellProfileFromPath compares the WHOLE PATH byte for byte. A unit name is one component inside a known directory; a profile has no sub-structure, so `$HOME/.bashrc2` and `$HOME/.bashrc/evil` must be refused as readily as another user's home. Both exist so a forged `persist revert` cannot make the tool delete something it did not create. appendShellProfileLine INSERTS ITS SEPARATOR UNCONDITIONALLY, even into an empty file, leaving a cosmetic leading blank line — because a conditional rule cannot be inverted from the result alone, and stripShellProfileLine must invert it knowing nothing about the original's shape. THE MARKER IS A BARE 16-HEX TOKEN at end-of-string, recoverable by SHAPE alone, and UPPERCASE HEX IS NOT RECOVERED — the pattern is [0-9a-f] only, so an upper-case marker would be appended and never found again. A human description that happens to END in 16 hex characters reads back as marked; measured rather than hidden. Artefact.Previous for this family carries a HASH, never the file's prior content, and keeps `existed` DISTINCT from it because sha256(\"\") is identical for absent and present-but-empty while revert's two outcomes for those differ. ONLY THE `=` FLAG FORM IS ACCEPTED, because a bare `--name value` would be ambiguous once a value may itself start with `--`, which a path or a description legitimately may. A repeated key silently takes the LAST value. WHAT THIS FILE DOES NOT DEFINE: any family's actual apply/revert/verify, which are platform code; the registry's contents, which are empty on a platform that registers nothing — `no such executor` is then the honest answer; and the wire encodings, which are pkg/persistwire's. Regenerate with: go test ./pkg/command/ -run TestApplyVectorsFileIsCurrent -update-apply",
+  "constants": {
+    "flag_form": "--name=value only",
+    "marker_hex_lowercase_only": true,
+    "marker_separator_class": [
+      "\t",
+      "\n",
+      "\f",
+      "\r",
+      " "
+    ],
+    "marker_separator_is_ascii_only": true,
+    "marker_shape": "a bare 16-character lowercase hex token at end-of-string",
+    "payload_quoted_unconditionally": true,
+    "profile_line_refused": "'",
+    "profile_payload_quote": "'",
+    "profile_previous_parts": 3,
+    "profile_previous_separator": "NUL",
+    "profile_refuses_control_chars": true,
+    "profiles": [
+      "bashrc",
+      "zshrc"
+    ],
+    "repeated_key_wins": "last",
+    "unit_default_description": "background helper service",
+    "unit_field_refused": "\"\\$%",
+    "unit_payload_quote": "\"",
+    "unit_refuses_control_chars": true,
+    "unit_scopes": [
+      "user",
+      "system"
+    ],
+    "unit_suffix": ".service",
+    "unit_system_dir": "/etc/systemd/system",
+    "unit_user_dir_under_home": ".config/systemd/user"
+  },
+  "kv_flags": [
+    {
+      "name": "empty",
+      "raw": "",
+      "flags": {},
+      "error": "",
+      "why": "no flags is an empty map, not an error"
+    },
+    {
+      "name": "one",
+      "raw": "--exec=systemd-unit",
+      "flags": {
+        "exec": "systemd-unit"
+      },
+      "error": "",
+      "why": "…"
+    },
+    {
+      "name": "several",
+      "raw": "--exec=x --scope=user --name=y",
+      "flags": {
+        "exec": "x",
+        "name": "y",
+        "scope": "user"
+      },
+      "error": "",
+      "why": "…"
+    },
+    {
+      "name": "quoted-value-with-spaces",
+      "raw": "--description=\"background helper service\"",
+      "flags": {
+        "description": "background helper service"
+      },
+      "error": "",
+      "why": "THE TOKENIZER HONOURS QUOTES, which strings.Fields would not — a description is prose and a payload may be a path with a space in it"
+    },
+    {
+      "name": "value-starting-with-dashes",
+      "raw": "--payload=--not-a-flag",
+      "flags": {
+        "payload": "--not-a-flag"
+      },
+      "error": "",
+      "why": "AND THIS IS WHY ONLY THE `=` FORM IS ACCEPTED: a bare `--name value` would be ambiguous once a value may itself start with `--`, which a path or a description legitimately may"
+    },
+    {
+      "name": "empty-value",
+      "raw": "--description=",
+      "flags": {
+        "description": ""
+      },
+      "error": "",
+      "why": "an empty value is a value; the key is present and empty"
+    },
+    {
+      "name": "value-with-equals",
+      "raw": "--payload=/x?a=b",
+      "flags": {
+        "payload": "/x?a=b"
+      },
+      "error": "",
+      "why": "only the FIRST `=` separates, so a value may contain more"
+    },
+    {
+      "name": "repeated-key",
+      "raw": "--name=a --name=b",
+      "flags": {
+        "name": "b"
+      },
+      "error": "",
+      "why": "THE LAST WINS, silently. Recorded rather than made an error, because that is the map assignment's behaviour and a port using a multimap would differ"
+    },
+    {
+      "name": "not-a-flag",
+      "raw": "bare",
+      "flags": null,
+      "error": "unexpected argument \"bare\" (want --flag=value)",
+      "why": "a positional argument is refused rather than ignored"
+    },
+    {
+      "name": "flag-without-value",
+      "raw": "--exec",
+      "flags": null,
+      "error": "flag \"--exec\" needs a value (want --flag=value)",
+      "why": "and so is a flag with no `=`"
+    },
+    {
+      "name": "single-dash",
+      "raw": "-exec=x",
+      "flags": null,
+      "error": "unexpected argument \"-exec=x\" (want --flag=value)",
+      "why": "ONE DASH IS NOT TWO here, unlike sanitizeArgs' sensitive-flag list which accepts both. Recorded because the inconsistency is real"
+    }
+  ],
+  "require_exec_artefact": [
+    {
+      "flags": {
+        "artefact": "d",
+        "exec": "x"
+      },
+      "key": "x",
+      "artefact": "d",
+      "error": "",
+      "why": "both present"
+    },
+    {
+      "flags": {
+        "artefact": "d"
+      },
+      "key": "",
+      "artefact": "",
+      "error": "--exec=\u003ckey\u003e is required",
+      "why": "THE EXEC KEY IS CHECKED FIRST, so a line missing both is told about the exec"
+    },
+    {
+      "flags": {
+        "exec": "x"
+      },
+      "key": "",
+      "artefact": "",
+      "error": "--artefact=\u003cdescriptor\u003e is required",
+      "why": "and the descriptor second"
+    },
+    {
+      "flags": {},
+      "key": "",
+      "artefact": "",
+      "error": "--exec=\u003ckey\u003e is required",
+      "why": "…"
+    },
+    {
+      "flags": {
+        "artefact": "d",
+        "exec": ""
+      },
+      "key": "",
+      "artefact": "",
+      "error": "--exec=\u003ckey\u003e is required",
+      "why": "AN EMPTY VALUE IS AS GOOD AS ABSENT: `--exec=` is refused, not accepted as a family named \"\""
+    }
+  ],
+  "verb_errors": [
+    {
+      "verb": "apply",
+      "raw": "",
+      "error": "persist apply: --exec=\u003ckey\u003e is required",
+      "why": "the verb prefixes its own name onto the shared parse error"
+    },
+    {
+      "verb": "apply",
+      "raw": "--exec=nope",
+      "error": "persist apply: no such executor \"nope\"",
+      "why": "AN UNREGISTERED FAMILY IS NAMED, not collapsed into a generic failure: on a platform without it, that IS the honest answer"
+    },
+    {
+      "verb": "apply",
+      "raw": "bare",
+      "error": "persist apply: unexpected argument \"bare\" (want --flag=value)",
+      "why": "…"
+    },
+    {
+      "verb": "revert",
+      "raw": "--exec=nope --artefact=x",
+      "error": "persist revert: no such executor \"nope\"",
+      "why": "revert looks the family up BEFORE decoding the descriptor, so an unknown family is reported as such rather than as a bad descriptor"
+    },
+    {
+      "verb": "revert",
+      "raw": "--artefact=x",
+      "error": "persist revert: --exec=\u003ckey\u003e is required",
+      "why": "…"
+    },
+    {
+      "verb": "revert",
+      "raw": "--exec=x",
+      "error": "persist revert: --artefact=\u003cdescriptor\u003e is required",
+      "why": "…"
+    },
+    {
+      "verb": "verify",
+      "raw": "--exec=nope --artefact=x",
+      "error": "persist verify: no such executor \"nope\"",
+      "why": "…"
+    },
+    {
+      "verb": "verify",
+      "raw": "--exec=x",
+      "error": "persist verify: --artefact=\u003cdescriptor\u003e is required",
+      "why": "…"
+    },
+    {
+      "verb": "probe-locator",
+      "raw": "--exec=nope",
+      "error": "persist probe-locator: no such executor \"nope\"",
+      "why": "…"
+    },
+    {
+      "verb": "probe-locator",
+      "raw": "",
+      "error": "persist probe-locator: --exec=\u003ckey\u003e is required",
+      "why": "…"
+    },
+    {
+      "verb": "scan",
+      "raw": "--exec=nope",
+      "error": "persist scan: no such executor \"nope\"",
+      "why": "…"
+    },
+    {
+      "verb": "scan",
+      "raw": "",
+      "error": "persist scan: --exec=\u003ckey\u003e is required",
+      "why": "…"
+    },
+    {
+      "verb": "scan",
+      "raw": "--exec=x --name=y",
+      "error": "persist scan: takes no params beyond --exec, got map[name:y]",
+      "why": "SCAN TAKES NOTHING ELSE, and the rejected params are echoed back so the operator sees what was refused. Go prints a map, whose keys are SORTED"
+    }
+  ],
+  "unit_field_refusals": [
+    {
+      "char": "\"",
+      "refused": true,
+      "error": "payload: character '\"' is refused rather than escaped",
+      "why": "it CLOSES the double quotes ExecStart= wraps the payload in, so whatever follows is read as further arguments"
+    },
+    {
+      "char": "\\",
+      "refused": true,
+      "error": "payload: character '\\\\' is refused rather than escaped",
+      "why": "it starts a systemd quoted-string escape sequence, so a literal backslash is not literal once inside those quotes"
+    },
+    {
+      "char": "$",
+      "refused": true,
+      "error": "payload: character '$' is refused rather than escaped",
+      "why": "THE ONE A PORT REUSING THE PROFILE SET WOULD MISS: it triggers ExecStart='s own environment-variable substitution"
+    },
+    {
+      "char": "%",
+      "refused": true,
+      "error": "payload: character '%' is refused rather than escaped",
+      "why": "specifier expansion, and NOT only in ExecStart= — Description= honours %-specifiers too"
+    },
+    {
+      "char": "\n",
+      "refused": true,
+      "error": "payload: character '\\n' is refused rather than escaped",
+      "why": "it injects a second unit-file directive"
+    },
+    {
+      "char": "\r",
+      "refused": true,
+      "error": "payload: character '\\r' is refused rather than escaped",
+      "why": "a control character, and the other half of a CRLF"
+    },
+    {
+      "char": "\t",
+      "refused": true,
+      "error": "payload: character '\\t' is refused rather than escaped",
+      "why": "also a control character"
+    },
+    {
+      "char": "\u0000",
+      "refused": true,
+      "error": "payload: character '\\x00' is refused rather than escaped",
+      "why": "…"
+    },
+    {
+      "char": "\u2028",
+      "refused": true,
+      "error": "payload: character '\\u2028' is refused rather than escaped",
+      "why": "the Unicode LINE separator: not a Go control character, so it is listed explicitly"
+    },
+    {
+      "char": "\u2029",
+      "refused": true,
+      "error": "payload: character '\\u2029' is refused rather than escaped",
+      "why": "and the paragraph separator"
+    },
+    {
+      "char": "'",
+      "refused": false,
+      "error": "",
+      "why": "ALLOWED HERE AND REFUSED IN THE PROFILE LINE — the asymmetry, stated. Inside systemd's DOUBLE quotes a single quote is an ordinary character"
+    },
+    {
+      "char": " ",
+      "refused": false,
+      "error": "",
+      "why": "a path may contain a space; the unconditional quoting is what keeps it one word"
+    },
+    {
+      "char": "-",
+      "refused": false,
+      "error": "",
+      "why": "NOT refused, and this is why the quoting is unconditional: systemd reads a LEADING `-` as \"ignore this unit's exit status\", and the quote is what makes it a literal path byte instead"
+    },
+    {
+      "char": "@",
+      "refused": false,
+      "error": "",
+      "why": "another ExecStart= prefix character, allowed for the same reason"
+    },
+    {
+      "char": "+",
+      "refused": false,
+      "error": "",
+      "why": "\"run with full privileges\", likewise"
+    },
+    {
+      "char": "!",
+      "refused": false,
+      "error": "",
+      "why": "likewise"
+    },
+    {
+      "char": ":",
+      "refused": false,
+      "error": "",
+      "why": "likewise"
+    },
+    {
+      "char": ";",
+      "refused": false,
+      "error": "",
+      "why": "not a systemd metacharacter in this position"
+    },
+    {
+      "char": "\u0026",
+      "refused": false,
+      "error": "",
+      "why": "nor this"
+    },
+    {
+      "char": "Ü",
+      "refused": false,
+      "error": "",
+      "why": "non-ASCII is ordinary text"
+    }
+  ],
+  "profile_line_refusals": [
+    {
+      "char": "'",
+      "refused": true,
+      "error": "payload: character '\\'' is refused rather than escaped",
+      "why": "THE ONLY CHARACTER THE SINGLE QUOTING DOES NOT NEUTRALISE: it closes the quoting early, so whatever follows runs as live shell syntax rather than being read as part of the path"
+    },
+    {
+      "char": "\n",
+      "refused": true,
+      "error": "payload: character '\\n' is refused rather than escaped",
+      "why": "NOT because it escapes the quotes — an embedded newline stays inside them in POSIX shell syntax — but because it turns ONE managed line into two on disk, which breaks this family's own bookkeeping: contains and strip both assume the inserted text is exactly one line, and idempotency and byte-exact undo both depend on it"
+    },
+    {
+      "char": "\r",
+      "refused": true,
+      "error": "payload: character '\\r' is refused rather than escaped",
+      "why": "a control character, for the same bookkeeping reason"
+    },
+    {
+      "char": "\u0000",
+      "refused": true,
+      "error": "payload: character '\\x00' is refused rather than escaped",
+      "why": "and this one doubly: it is also the separator shellProfilePrevious uses, which is safe ONLY because this refusal keeps it out of the line"
+    },
+    {
+      "char": "\u2028",
+      "refused": true,
+      "error": "payload: character '\\u2028' is refused rather than escaped",
+      "why": "the Unicode line separator"
+    },
+    {
+      "char": "\u2029",
+      "refused": true,
+      "error": "payload: character '\\u2029' is refused rather than escaped",
+      "why": "and the paragraph separator"
+    },
+    {
+      "char": "$",
+      "refused": false,
+      "error": "",
+      "why": "THE ASYMMETRY THAT MATTERS: refused in a unit field, ALLOWED here. Inside single quotes a POSIX shell does not expand it, so refusing it would reject a payload that cannot do anything"
+    },
+    {
+      "char": "`",
+      "refused": false,
+      "error": "",
+      "why": "command substitution does not happen inside single quotes"
+    },
+    {
+      "char": "\\",
+      "refused": false,
+      "error": "",
+      "why": "nor does backslash escaping"
+    },
+    {
+      "char": "\"",
+      "refused": false,
+      "error": "",
+      "why": "a double quote is ordinary inside single quotes"
+    },
+    {
+      "char": ";",
+      "refused": false,
+      "error": "",
+      "why": "…"
+    },
+    {
+      "char": "\u0026",
+      "refused": false,
+      "error": "",
+      "why": "…"
+    },
+    {
+      "char": "|",
+      "refused": false,
+      "error": "",
+      "why": "…"
+    },
+    {
+      "char": "(",
+      "refused": false,
+      "error": "",
+      "why": "…"
+    },
+    {
+      "char": " ",
+      "refused": false,
+      "error": "",
+      "why": "a path may contain a space, which the quoting keeps as one word"
+    },
+    {
+      "char": "%",
+      "refused": false,
+      "error": "",
+      "why": "ALLOWED here and refused in a unit field: there are no systemd specifiers in a shell"
+    }
+  ],
+  "unit_paths": [
+    {
+      "scope": "system",
+      "name": "x",
+      "home": "",
+      "path": "/etc/systemd/system/x.service",
+      "error": "",
+      "why": "the system scope is an absolute constant and needs no $HOME"
+    },
+    {
+      "scope": "user",
+      "name": "x",
+      "home": "/home/op",
+      "path": "/home/op/.config/systemd/user/x.service",
+      "error": "",
+      "why": "the user scope is under $HOME"
+    },
+    {
+      "scope": "user",
+      "name": "x",
+      "home": "",
+      "path": "",
+      "error": "systemd-unit scope=user needs $HOME set, and refuses to guess",
+      "why": "REFUSING IS THE ONLY HONEST OPTION: expanding against an empty HOME would silently turn a user-scoped unit into a root-scoped one, which is the bug persist.go's older linuxUnitPath had when it fell back to /root"
+    },
+    {
+      "scope": "user",
+      "name": "",
+      "home": "/home/op",
+      "path": "",
+      "error": "systemd-unit needs a name",
+      "why": "THE NAME IS CHECKED BEFORE THE SCOPE, so a line missing both is told about the name"
+    },
+    {
+      "scope": "nowhere",
+      "name": "x",
+      "home": "/home/op",
+      "path": "",
+      "error": "systemd-unit scope must be \"user\" or \"system\", got \"nowhere\"",
+      "why": "…"
+    },
+    {
+      "scope": "system",
+      "name": "a/b",
+      "home": "",
+      "path": "",
+      "error": "systemd-unit name \"a/b\" is not a safe unit name",
+      "why": "A PATH SEPARATOR WOULD LET THE NAME ESCAPE THE DIRECTORY. The console's own validation refuses it too, but this is the last place that can stop a DIRECTLY INVOKED apply that bypassed it"
+    },
+    {
+      "scope": "system",
+      "name": "a\\b",
+      "home": "",
+      "path": "",
+      "error": "systemd-unit name \"a\\\\b\" is not a safe unit name",
+      "why": "the Windows separator too, because a name travels as text"
+    },
+    {
+      "scope": "system",
+      "name": "..",
+      "home": "",
+      "path": "",
+      "error": "systemd-unit name \"..\" is not a safe unit name",
+      "why": "and the parent directory"
+    },
+    {
+      "scope": "system",
+      "name": ".",
+      "home": "",
+      "path": "",
+      "error": "systemd-unit name \".\" is not a safe unit name",
+      "why": "…"
+    },
+    {
+      "scope": "system",
+      "name": "..x",
+      "home": "",
+      "path": "/etc/systemd/system/..x.service",
+      "error": "",
+      "why": "NOT refused: two leading dots are not `..`, and `..x.service` is an ordinary file name"
+    }
+  ],
+  "markers": [
+    {
+      "description": "background helper service",
+      "marker": "0123456789abcdef",
+      "tagged": "background helper service 0123456789abcdef",
+      "extracted_back": "0123456789abcdef",
+      "why": "THE MARKER IS A BARE TOKEN appended after a space. An earlier `[marker:xxxx]` form was itself a fixed cross-engagement string — one grep that finds this tool's artefacts anywhere, independent of the hex inside it"
+    },
+    {
+      "description": "",
+      "marker": "0123456789abcdef",
+      "tagged": "background helper service 0123456789abcdef",
+      "extracted_back": "0123456789abcdef",
+      "why": "an empty description gets the plausible default first, so Description= always has something ordinary to say"
+    },
+    {
+      "description": "",
+      "marker": "",
+      "tagged": "background helper service",
+      "extracted_back": "",
+      "why": "and with no marker it is the default alone, with no trailing space"
+    },
+    {
+      "description": "a sentence",
+      "marker": "",
+      "tagged": "a sentence",
+      "extracted_back": "",
+      "why": "a description with no marker is returned unchanged"
+    },
+    {
+      "description": "ends in 0123456789abcdef",
+      "marker": "",
+      "tagged": "ends in 0123456789abcdef",
+      "extracted_back": "0123456789abcdef",
+      "why": "AND IT READS BACK: a description that already ends in a 16-hex token is indistinguishable from a marked one. Measured rather than hidden — it is why extraction is by SHAPE and a human description must not end in one"
+    },
+    {
+      "description": "0123456789abcdef in the middle here",
+      "marker": "",
+      "tagged": "0123456789abcdef in the middle here",
+      "extracted_back": "",
+      "why": "but a token in the MIDDLE is not extracted, because the pattern is anchored to end-of-string"
+    },
+    {
+      "description": "x\t",
+      "marker": "0123456789abcdef",
+      "tagged": "x\t 0123456789abcdef",
+      "extracted_back": "0123456789abcdef",
+      "why": "A TAB SEPARATES, which matters because the next rows show what does NOT"
+    },
+    {
+      "description": "x\u000b0123456789abcdef",
+      "marker": "",
+      "tagged": "x\u000b0123456789abcdef",
+      "extracted_back": "",
+      "why": "MEASURED, AND THE REASON THIS IS HAND-ROLLED RATHER THAN A REGEX IN A PORT: Go's `\\s` is the ASCII set [\\t\\n\\f\\r ] and EXCLUDES the vertical tab (0x0B). Rust's regex crate uses Unicode whitespace, which includes it — so a regex port would extract a marker here where Go extracts nothing"
+    },
+    {
+      "description": "x 0123456789abcdef",
+      "marker": "",
+      "tagged": "x 0123456789abcdef",
+      "extracted_back": "",
+      "why": "and a non-breaking space is not a separator either, for the same reason"
+    },
+    {
+      "description": "x　0123456789abcdef",
+      "marker": "",
+      "tagged": "x　0123456789abcdef",
+      "extracted_back": "",
+      "why": "nor an ideographic space"
+    },
+    {
+      "description": "x0123456789abcdef",
+      "marker": "",
+      "tagged": "x0123456789abcdef",
+      "extracted_back": "",
+      "why": "NO SEPARATOR AT ALL is not a marker: the character before the token must be whitespace or the start of the string, so an ordinary word ending in 16 hex characters is not misread"
+    },
+    {
+      "description": "x 0123456789abcdef0",
+      "marker": "",
+      "tagged": "x 0123456789abcdef0",
+      "extracted_back": "",
+      "why": "SEVENTEEN hex characters is not sixteen — and the pattern does not match the last sixteen of them, because the character before those is a hex digit rather than whitespace"
+    },
+    {
+      "description": "x 0123456789abcde",
+      "marker": "",
+      "tagged": "x 0123456789abcde",
+      "extracted_back": "",
+      "why": "and fifteen is not sixteen"
+    },
+    {
+      "description": "x",
+      "marker": "0123456789ABCDEF",
+      "tagged": "x 0123456789ABCDEF",
+      "extracted_back": "",
+      "why": "UPPERCASE HEX IS NOT EXTRACTED: the pattern is [0-9a-f] only, so an upper-case marker would be appended and then never found again"
+    }
+  ],
+  "unit_bodies": [
+    {
+      "name": "with-everything",
+      "payload": "/opt/x/agent",
+      "description": "background helper service",
+      "marker": "0123456789abcdef",
+      "text": "[Unit]\nDescription=background helper service 0123456789abcdef\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=\"/opt/x/agent\"\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n",
+      "description_read_back": "background helper service 0123456789abcdef",
+      "why": "the ordinary unit"
+    },
+    {
+      "name": "no-description",
+      "payload": "/opt/x/agent",
+      "description": "",
+      "marker": "0123456789abcdef",
+      "text": "[Unit]\nDescription=background helper service 0123456789abcdef\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=\"/opt/x/agent\"\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n",
+      "description_read_back": "background helper service 0123456789abcdef",
+      "why": "the default description, with the marker appended"
+    },
+    {
+      "name": "no-marker",
+      "payload": "/opt/x/agent",
+      "description": "a sentence",
+      "marker": "",
+      "text": "[Unit]\nDescription=a sentence\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=\"/opt/x/agent\"\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n",
+      "description_read_back": "a sentence",
+      "why": "no token appended"
+    },
+    {
+      "name": "payload-with-a-space",
+      "payload": "/home/user/My Documents/agent",
+      "description": "x",
+      "marker": "",
+      "text": "[Unit]\nDescription=x\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=\"/home/user/My Documents/agent\"\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n",
+      "description_read_back": "x",
+      "why": "THE QUOTING KEEPS IT ONE WORD; without it systemd would read two arguments"
+    },
+    {
+      "name": "payload-with-a-leading-dash",
+      "payload": "-/opt/x",
+      "description": "x",
+      "marker": "",
+      "text": "[Unit]\nDescription=x\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=\"-/opt/x\"\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n",
+      "description_read_back": "x",
+      "why": "THE WHOLE REASON THE QUOTING IS UNCONDITIONAL. systemd reads a leading `-` as \"ignore this unit's exit status\" when it is the FIRST byte of the field, and the shared validator does not constrain one in a path. The quote makes the byte systemd reads after `ExecStart=` always our own `\"`"
+    }
+  ],
+  "unit_path_inverses": [
+    {
+      "locator": "/etc/systemd/system/x.service",
+      "home": "",
+      "scope": "system",
+      "name": "x",
+      "error": "",
+      "why": "the system directory, exactly"
+    },
+    {
+      "locator": "/home/op/.config/systemd/user/x.service",
+      "home": "/home/op",
+      "scope": "user",
+      "name": "x",
+      "error": "",
+      "why": "and the user one"
+    },
+    {
+      "locator": "/etc/systemd/system/sub/x.service",
+      "home": "",
+      "scope": "",
+      "name": "",
+      "error": "/etc/systemd/system/sub/x.service: not a systemd-unit location this family would have created",
+      "why": "NESTED BELOW A KNOWN DIRECTORY IS REFUSED: the comparison is the locator's DIRECTORY against two exact strings, never a prefix"
+    },
+    {
+      "locator": "/etc/systemd/system2/x.service",
+      "home": "",
+      "scope": "",
+      "name": "",
+      "error": "/etc/systemd/system2/x.service: not a systemd-unit location this family would have created",
+      "why": "and so is a directory that merely shares the leading characters"
+    },
+    {
+      "locator": "/etc/systemd/system/x.txt",
+      "home": "",
+      "scope": "",
+      "name": "",
+      "error": "/etc/systemd/system/x.txt: not a .service unit path",
+      "why": "THE SUFFIX IS CHECKED BEFORE THE DIRECTORY, and has its own message — so a file in the right directory with the wrong extension is told about the extension, which is the thing the operator can fix"
+    },
+    {
+      "locator": "/etc/systemd/system/.service",
+      "home": "",
+      "scope": "",
+      "name": "",
+      "error": "/etc/systemd/system/.service: not a .service unit path",
+      "why": "a bare suffix leaves an empty name, which is the same refusal"
+    },
+    {
+      "locator": "/home/op/.config/systemd/user/x.service",
+      "home": "",
+      "scope": "",
+      "name": "",
+      "error": "/home/op/.config/systemd/user/x.service: not a systemd-unit location this family would have created",
+      "why": "AN ASYMMETRY WITH shellProfileFromPath, measured: with no $HOME this one SKIPS the user-directory comparison and reports the generic refusal, while shellProfileFromPath refuses with \"needs $HOME set\". Both refuse, so neither can delete the wrong thing — but only one tells the operator WHY, and a legitimate user-scoped locator is refused here when $HOME happens to be unset"
+    },
+    {
+      "locator": "/tmp/x.service",
+      "home": "",
+      "scope": "",
+      "name": "",
+      "error": "/tmp/x.service: not a systemd-unit location this family would have created",
+      "why": "THE POINT OF THE WHOLE FUNCTION: revert must never delete something this family did not create, and a forged locator from a directly-invoked `persist revert` is exactly the input it guards against"
+    }
+  ],
+  "profile_paths": [
+    {
+      "profile": "bashrc",
+      "home": "/home/op",
+      "path": "/home/op/.bashrc",
+      "error": "",
+      "why": "…"
+    },
+    {
+      "profile": "zshrc",
+      "home": "/home/op",
+      "path": "/home/op/.zshrc",
+      "error": "",
+      "why": "…"
+    },
+    {
+      "profile": "bashrc",
+      "home": "",
+      "path": "",
+      "error": "shell-profile needs $HOME set, and refuses to guess",
+      "why": "the same refusal as the unit's user scope, for the same reason"
+    },
+    {
+      "profile": "profile-d",
+      "home": "/home/op",
+      "path": "",
+      "error": "shell-profile profile must be \"bashrc\" or \"zshrc\", got \"profile-d\"",
+      "why": "REFUSED BY NAME: /etc/profile.d/x.sh is a brand-new file in a root-owned directory — a DISCRETE artefact, not the slot this family produces. The catalogue dropped it for that reason and the refusal stays here anyway, because `persist apply` is directly invocable"
+    },
+    {
+      "profile": "",
+      "home": "/home/op",
+      "path": "",
+      "error": "shell-profile profile must be \"bashrc\" or \"zshrc\", got \"\"",
+      "why": "…"
+    }
+  ],
+  "profile_path_inverses": [
+    {
+      "locator": "/home/op/.bashrc",
+      "home": "/home/op",
+      "profile": "bashrc",
+      "error": "",
+      "why": "exactly the path apply writes"
+    },
+    {
+      "locator": "/home/op/.zshrc",
+      "home": "/home/op",
+      "profile": "zshrc",
+      "error": "",
+      "why": "…"
+    },
+    {
+      "locator": "/home/op/.bashrc2",
+      "home": "/home/op",
+      "profile": "",
+      "error": "/home/op/.bashrc2: not a shell-profile location this family would have created",
+      "why": "A WHOLE-PATH COMPARISON, not a prefix: a profile has no sub-structure to nest anything under, so \"exactly\" here means the entire path byte for byte"
+    },
+    {
+      "locator": "/home/op/.bashrc/evil",
+      "home": "/home/op",
+      "profile": "",
+      "error": "/home/op/.bashrc/evil: not a shell-profile location this family would have created",
+      "why": "and nothing may be nested below it either"
+    },
+    {
+      "locator": "/home/other/.bashrc",
+      "home": "/home/op",
+      "profile": "",
+      "error": "/home/other/.bashrc: not a shell-profile location this family would have created",
+      "why": "someone else's home is refused as readily"
+    },
+    {
+      "locator": "/home/op/.bashrc",
+      "home": "",
+      "profile": "",
+      "error": "shell-profile needs $HOME set, and refuses to guess",
+      "why": "with no HOME there is nothing to compare against, so it refuses rather than matching a guess"
+    }
+  ],
+  "profile_lines": [
+    {
+      "name": "with-marker",
+      "payload": "/opt/x/agent",
+      "marker": "0123456789abcdef",
+      "line": "'/opt/x/agent' \u0026 # 0123456789abcdef",
+      "marker_read_back": "0123456789abcdef",
+      "why": "THE SHAPE: single-quoted payload, a trailing `\u0026` so a login shell is not left blocked waiting for it to exit, and the marker as a bare `#` comment holding ONLY the token"
+    },
+    {
+      "name": "no-marker",
+      "payload": "/opt/x/agent",
+      "marker": "",
+      "line": "'/opt/x/agent' \u0026",
+      "marker_read_back": "",
+      "why": "with no marker the line ends at the `\u0026`"
+    },
+    {
+      "name": "payload-with-a-space",
+      "payload": "/home/user/My Documents/agent",
+      "marker": "",
+      "line": "'/home/user/My Documents/agent' \u0026",
+      "marker_read_back": "",
+      "why": "the single quoting keeps it one shell word"
+    },
+    {
+      "name": "payload-with-a-dollar",
+      "payload": "/opt/$HOME/x",
+      "marker": "",
+      "line": "'/opt/$HOME/x' \u0026",
+      "marker_read_back": "",
+      "why": "ALLOWED AND INERT: inside single quotes a POSIX shell does not expand it, which is why the profile's refusal set does not list it"
+    },
+    {
+      "name": "marker-uppercase",
+      "payload": "/x",
+      "marker": "0123456789ABCDEF",
+      "line": "'/x' \u0026 # 0123456789ABCDEF",
+      "marker_read_back": "",
+      "why": "appended but NOT read back, because the pattern is [0-9a-f] only — the same asymmetry the unit marker has"
+    }
+  ],
+  "profile_bookkeeping": [
+    {
+      "name": "into-an-existing-file",
+      "original": "export PATH=/usr/bin\n",
+      "line": "'/opt/x/agent' \u0026 # 0123456789abcdef",
+      "appended": "export PATH=/usr/bin\n\n'/opt/x/agent' \u0026 # 0123456789abcdef\n",
+      "contains_after_append": true,
+      "stripped_back": "export PATH=/usr/bin\n",
+      "strip_ok": true,
+      "why": "the ordinary case: one separating newline, the line, one trailing newline"
+    },
+    {
+      "name": "into-an-empty-file",
+      "original": "",
+      "line": "'/opt/x/agent' \u0026 # 0123456789abcdef",
+      "appended": "\n'/opt/x/agent' \u0026 # 0123456789abcdef\n",
+      "contains_after_append": true,
+      "stripped_back": "",
+      "strip_ok": true,
+      "why": "THE SEPARATOR IS UNCONDITIONAL, so this leaves a LEADING BLANK LINE. Cosmetically odd and harmless — bash ignores blank lines — and it is the point: a conditional rule cannot be inverted from the result alone, and strip must invert it knowing nothing about the original"
+    },
+    {
+      "name": "into-a-file-with-no-trailing-newline",
+      "original": "export PATH=/usr/bin",
+      "line": "'/opt/x/agent' \u0026 # 0123456789abcdef",
+      "appended": "export PATH=/usr/bin\n'/opt/x/agent' \u0026 # 0123456789abcdef\n",
+      "contains_after_append": true,
+      "stripped_back": "export PATH=/usr/bin",
+      "strip_ok": true,
+      "why": "the separator supplies the missing newline, and strip gives back exactly what was there"
+    }
+  ],
+  "profile_previous": [
+    {
+      "name": "existed-with-content",
+      "existed": true,
+      "hash": "fbfbda3ba43e8f6b61ddfa3e27be0552490b5b82002a6ae3483389b0453ad50d",
+      "line": "'/opt/x/agent' \u0026 # 0123456789abcdef",
+      "encoded": "1\u0000fbfbda3ba43e8f6b61ddfa3e27be0552490b5b82002a6ae3483389b0453ad50d\u0000'/opt/x/agent' \u0026 # 0123456789abcdef",
+      "why": "A HASH, NEVER THE CONTENT. Storing somebody's whole .bashrc is both a privacy problem and stale by the time revert runs, since they may have edited it; a hash lets revert VERIFY nothing else changed without ever holding a copy"
+    },
+    {
+      "name": "did-not-exist",
+      "existed": false,
+      "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "line": "'/opt/x/agent' \u0026 # 0123456789abcdef",
+      "encoded": "0\u0000e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\u0000'/opt/x/agent' \u0026 # 0123456789abcdef",
+      "why": "THE DISTINCTION A HASH CANNOT CARRY: sha256(\"\") is identical whether the file was absent or present-but-empty, and revert's two outcomes for those differ — delete it, or write back an empty one. So `existed` is kept separate"
+    }
+  ],
+  "occupied_reasons": [
+    {
+      "occupied": false,
+      "locator": "/etc/systemd/system/x.service",
+      "reason": "unit dir writable",
+      "text": "unit dir writable",
+      "why": "when nothing is in the way the reason is returned unchanged"
+    },
+    {
+      "occupied": true,
+      "locator": "/etc/systemd/system/x.service",
+      "reason": "unit dir writable",
+      "text": "unit dir writable; occupied by /etc/systemd/system/x.service",
+      "why": "and when something IS, the locator is named — because overwriting something already on the host and then deleting it during cleanup is the worst outcome this tool can produce, so the operator has to see WHAT is in the way"
+    }
+  ]
+}

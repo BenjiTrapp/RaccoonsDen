@@ -1,0 +1,6 @@
+# Build output — artifacts are built on the build host, never committed.
+dist/
+build/
+*.so
+*.dylib
+*.o

@@ -1,0 +1,124 @@
+title: Cross-Process Injection via Remote Memory Write (Threadless / PoolParty BOF)
+id: 6b1f0a3c-2d47-4e9a-9c58-7a1e4d0b9f21
+status: experimental
+description: |
+  Detects the shared observable of the catalogued injection BOFs
+  threadless-inject (github.com/iilegacyyii/ThreadlessInject-BOF, MIT) and
+  poolparty (github.com/0xEr3bus/PoolPartyBof, no license) — both catalogued
+  under Process Injection, NEITHER vendored. A source process opens a handle to
+  an unrelated target process with memory-WRITE/OPERATION (and sometimes
+  create-thread) access, then writes shellcode into it.
+
+  The load-bearing IOC that survives both techniques is the cross-process
+  OpenProcess grant that includes PROCESS_VM_WRITE (Sysmon EID 10 ProcessAccess),
+  because the actual WriteProcessMemory has no default Windows event.
+
+  HONEST SCOPE / what this deliberately does NOT catch:
+    * PoolParty's whole point is to AVOID CreateRemoteThread / QueueUserAPC — it
+      inserts work into the target's Windows thread pool via a worker-factory /
+      TP_* object handle. That handle manipulation is NOT logged by stock Sysmon,
+      so there is NO EID 8 (CreateRemoteThread) to key on. This rule anchors on
+      the VM_WRITE grant only; a variant that reuses an inherited/duplicated
+      handle would not open a new one and would evade this rule.
+    * threadless-inject patches an EXPORT PROLOGUE in the target and lets an
+      EXISTING thread carry execution when the export is next called — so again
+      there is no remote thread. The prologue patch is an in-memory code change
+      Sysmon cannot see; only the VM_WRITE handle is observable.
+    * Legitimate debuggers, EDR, and crash handlers open processes for write —
+      baseline SourceImage and prioritise unsigned / user-writable-path callers.
+  PREREQUISITES (honest): Sysmon ProcessAccess (EID 10) with a broad TargetImage
+  scope; GrantedAccess masks vary by build, tune to your fleet.
+references:
+  - https://github.com/iilegacyyii/ThreadlessInject-BOF
+  - https://github.com/0xEr3bus/PoolPartyBof
+  - pkg/bof/armory/catalog.go
+  - https://attack.mitre.org/techniques/T1055/
+  - https://attack.mitre.org/techniques/T1055/012/   # Process Hollowing / remote write idiom
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: process_access      # Sysmon Event ID 10
+detection:
+  vm_write:
+    GrantedAccess|contains:
+      - '0x20'      # PROCESS_VM_WRITE
+      - '0x28'      # VM_WRITE|VM_OPERATION
+      - '0x2a'      # VM_WRITE|VM_OPERATION|CREATE_THREAD
+      - '0x1f3fff'  # PROCESS_ALL_ACCESS (older)
+      - '0x1fffff'  # PROCESS_ALL_ACCESS
+  self_access:
+    SourceImage: '%TargetImage%'
+  known_good:
+    SourceImage|endswith:
+      - '\MsMpEng.exe'
+      - '\SenseIR.exe'
+      - '\csrss.exe'
+      - '\wininit.exe'
+  condition: vm_write and not self_access and not known_good
+fields:
+  - SourceImage
+  - TargetImage
+  - GrantedAccess
+  - CallTrace
+  - User
+falsepositives:
+  - Debuggers, EDR/AV, and crash-reporting write to other processes. Baseline
+    expected SourceImages; alert on unsigned or user-writable-path callers and on
+    CallTrace frames terminating in unbacked (non-image) memory.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.privilege_escalation
+  - attack.t1055
+  - attack.t1055.012
+---
+title: Suspicious Thread-Pool / Worker-Factory Handle (PoolParty blind-spot note)
+id: 1c9d47e6-8b02-4a53-b6f1-2e0d5c4a7b38
+status: experimental
+description: |
+  Companion guidance for the PoolParty technique (github.com/0xEr3bus/PoolPartyBof)
+  which the primary rule above CANNOT fully see. PoolParty abuses one of five
+  thread-pool primitives (TP_IO / TP_ALPC / TP_JOB / TP_DIRECT / TP_TIMER) in a
+  REMOTE process by duplicating a handle to the target's worker factory / IO
+  completion / ALPC port and inserting work — no remote thread, no APC.
+
+  There is NO stock Sysmon event for the worker-factory handle duplication or the
+  thread-pool insertion. This document is intentionally a DETECTION-GAP MARKER,
+  not a firing rule: the real detection requires an EDR that emits handle-duplicate
+  telemetry (DuplicateHandle where the target is a \KernelObjects worker factory /
+  TpWorkerFactory) or ETW ThreadPool provider coverage. Map the fields below to
+  your sensor; they will NOT fire against stock Sysmon.
+  Do NOT read the absence of an alert here as "no injection" — correlate with the
+  VM_WRITE grant in the primary rule and with unbacked-memory execution.
+references:
+  - https://github.com/0xEr3bus/PoolPartyBof
+  - https://www.safebreach.com/blog/process-injection-using-windows-thread-pools/
+  - pkg/bof/armory/catalog.go
+  - https://attack.mitre.org/techniques/T1055/
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: process_access
+detection:
+  # Illustrative EDR-telemetry shape — see description; map to your sensor.
+  worker_factory_handle:
+    GrantedAccess|contains:
+      - '0x1fffff'
+    TargetObject|contains:
+      - 'TpWorkerFactory'
+      - 'IoCompletion'
+  condition: worker_factory_handle
+fields:
+  - SourceImage
+  - TargetImage
+  - TargetObject
+  - GrantedAccess
+falsepositives:
+  - Field names are illustrative of EDR handle telemetry, not stock Sysmon —
+    expect this to require sensor-specific mapping and heavy baselining.
+level: low
+tags:
+  - attack.defense_evasion
+  - attack.t1055

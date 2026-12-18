@@ -1,0 +1,100 @@
+title: C2 Beaconing Over a Trusted SaaS API (Living-off-Trusted-Sites)
+id: 7c9e4f13-2a86-4b0d-9e57-1f3a6c8b04d2
+status: experimental
+description: |
+  Detects the Living-off-Trusted-Sites (LoTS) C2 channel of the implant
+  (pkg/lots) and its HTTPS-polling fallback (pkg/polling): instead of talking to
+  operator-owned infrastructure, the implant reads and writes small command /
+  result blobs through a legitimate SaaS API — Dropbox, Google Sheets, Slack,
+  Microsoft Graph (OneDrive), Notion, or AWS S3 — so egress sees only traffic to
+  a high-reputation cloud service.
+
+  Unlike the one-shot large payload pull covered by `staged_stub_fetch.yml`, this
+  is a *low-and-slow, bidirectional* pattern: many small requests (a few hundred
+  bytes to a few KB each way) to the SaaS API host on a jittered cadence
+  (pkg/polling default 5-30s base interval, stretched by a human-timing model),
+  a GET/POST/PUT mix (~70/25/5 for empty polls, ~80/20 POST/PUT when carrying a
+  result), and a NaCl-secretbox-encrypted base64 body wrapped in the SaaS API's
+  own JSON schema.
+
+  The discriminator that separates it from a real browser or SDK is the request
+  fingerprint emitted by pkg/polling/mimicry.go: a *complete* modern-Chrome
+  header set (User-Agent Chrome/133, the full `sec-ch-ua` / `Sec-Fetch-*`
+  cluster) that nonetheless **omits `Accept-Encoding`** — a header a genuine
+  Chrome and virtually every official SaaS SDK always send. "Looks like Chrome
+  but never negotiates compression" is the tell.
+
+  This is a network-pattern / proxy-log rule. It fires on the destination + the
+  header anomaly; the *cadence* (regular beaconing to a SaaS host) is the
+  confirming signal and must come from a beaconing analytic (RITA / Zeek), not a
+  single stateless match. See the honest caveats below.
+references:
+  - pkg/lots/transport.go
+  - pkg/lots/dropbox.go
+  - pkg/lots/sheets.go
+  - pkg/lots/slack.go
+  - pkg/lots/msgraph.go
+  - pkg/lots/notion.go
+  - pkg/lots/s3.go
+  - pkg/polling/polling.go
+  - pkg/polling/mimicry.go
+  - detection/sigma/staged_stub_fetch.yml
+  - https://attack.mitre.org/techniques/T1102/002/   # bidirectional web-service C2
+  - https://attack.mitre.org/techniques/T1071/001/    # web protocols
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  category: proxy
+detection:
+  # The trusted-SaaS API hosts the LoTS backends talk to (pkg/lots/*.go default
+  # endpoints). Operators can point a backend at other SaaS hosts; treat this
+  # list as the shipped defaults, not an exhaustive allow/deny set.
+  saas_api_host:
+    cs-host:
+      - 'api.dropboxapi.com'
+      - 'content.dropboxapi.com'
+      - 'sheets.googleapis.com'
+      - 'slack.com'
+      - 'graph.microsoft.com'
+      - 'api.notion.com'
+    cs-host|contains:
+      - '.amazonaws.com'          # S3: s3.<region>.amazonaws.com
+  chrome_ua:
+    cs-user-agent|contains: 'Chrome/'
+  # pkg/polling/mimicry.go applyBrowserHeaders() deliberately does NOT set
+  # Accept-Encoding, while sending the full sec-ch-ua / Sec-Fetch-* set. Real
+  # Chrome and official SaaS SDKs always negotiate compression. Requires a proxy
+  # that logs request headers; if yours cannot, drop this clause and lean on the
+  # beaconing analytic (see falsepositives).
+  no_accept_encoding:
+    cs-accept-encoding: null
+  sec_ch_ua_present:
+    cs-headers|contains: 'sec-ch-ua'
+  condition: saas_api_host and chrome_ua and (no_accept_encoding or sec_ch_ua_present)
+fields:
+  - src_ip
+  - cs-host
+  - c-uri
+  - cs-method
+  - cs-user-agent
+  - cs-accept-encoding
+  - cs-bytes
+  - sc-bytes
+falsepositives:
+  - Legitimate use of these SaaS APIs by browsers, official desktop/mobile
+    clients, and SDKs is extremely common — the host list alone is NOT a
+    detection. The rule is only meaningful with (a) the header anomaly (Chrome
+    UA + full sec-ch-ua but no Accept-Encoding) AND (b) a beaconing analytic
+    showing regular, jittered, low-volume bidirectional requests from one host to
+    one SaaS endpoint. Pure stateless Sigma cannot express the cadence — express
+    it as a RITA/Zeek beaconing score or a proxy-side periodicity job.
+  - Some header-normalizing proxies strip or rewrite Accept-Encoding/sec-ch-ua,
+    which will both hide this signal and create noise. Validate what your proxy
+    actually logs before trusting the header clause.
+  - A multi-MB download from Sheets/Notion/Graph specifically is better matched by
+    `staged_stub_fetch.yml`; this rule targets the small-and-recurring shape.
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1102.002
+  - attack.t1071.001

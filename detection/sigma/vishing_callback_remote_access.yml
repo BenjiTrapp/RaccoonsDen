@@ -1,0 +1,243 @@
+title: Vishing Callback — Victim-Installed Remote Access Tool
+id: 3f8b1d64-5a27-4e91-8c03-7b4de2f0a915
+status: experimental
+description: |
+  Detects the HOST half of an IT-callback vishing intrusion (T1566.004
+  Spearphishing Voice + T1219 Remote Access Tools + T1656 Impersonation): a caller
+  posing as internal IT persuades the user that suspicious activity was seen on
+  their device and talks them through installing a remote-access tool so that
+  "the security check" can be run.
+
+  THE PRETEXT ITSELF IS NOT HOST-OBSERVABLE, AND THAT IS THE POINT OF THIS RULE.
+  The deception happens on a telephone. There is no mail to quarantine, no
+  attachment to detonate, no link in a proxy log, and no exploit — every
+  manipulation in the playbook (alarm the user, absolve them, widen the threat,
+  ask for the session) leaves nothing on the endpoint. The FIRST and ONLY
+  host-visible moment is the remote-access tool, which the user installs
+  themselves, with consent, while being talked to. That is why the
+  behavioural indicators for the call belong in awareness training
+  (pkg/pretext's `tells` for `it-callback-remote-access`) and only the
+  installation can be a Sigma rule. Do not read a quiet rule as "no vishing".
+
+  WHAT MAKES THIS DIFFERENT FROM NORMAL SUPPORT. A managed remote-support tool
+  arrives from the management platform: an MSI pushed by the agent, a service
+  installed by SYSTEM, a binary under Program Files. The vishing variant arrives
+  as a one-off download the USER ran: a portable executable in Downloads, Temp or
+  the profile root, parented by a browser or by Explorer, for a product the estate
+  does not standardise on. Both halves matter, which is why the selection requires
+  a user-writable path as well as a known tool name.
+
+  TWO ADDITIONAL CORROBORATORS, both deliberately NOT in the detection logic
+  because neither is reliably logged as a field:
+    * THE DWELL INSTRUCTION. The playbook closes with "leave the machine on for
+      about a day until it tells you the security updates finished". A host that
+      stops rebooting right after an unmanaged remote-access install is a strong
+      corroborator — but uptime is not a process-creation field. Hunt it in
+      inventory/EDR telemetry instead.
+    * THE SECOND OPERATOR. The caller keeps talking while somebody else works the
+      keyboard, so the session is immediately followed by interactive discovery
+      (see the companion rule below).
+
+  PREREQUISITES / HONEST LIMITS:
+    * Needs process-creation logging WITH parent image and full command line
+      (Sysmon EID 1, or Security 4688 with "Include command line", which is off
+      by default).
+    * The tool list is a SNAPSHOT. RMM and remote-access products are added
+      constantly and the one used next week may not be here; an estate serious
+      about this should invert the logic and alert on remote-access tooling that
+      is NOT on its own allowlist. That is the stronger control and this rule
+      cannot express it portably.
+    * A renamed binary defeats the name match entirely. Pair with signer/publisher
+      telemetry where available — the products are code-signed, and the PUBLISHER
+      survives a rename.
+    * It cannot distinguish a social-engineered install from a user who genuinely
+      wanted remote help from a friend. Both are policy violations; only one is an
+      intrusion, and the phone call is what tells them apart.
+    * `msra.exe` and `quickassist.exe` ship WITH Windows, so for those two there
+      is no install to catch at all — they are covered by the companion rule's
+      focus on what happens during the session.
+  SCHEMA CAVEAT: models Sysmon EventID 1. Map ParentImage/Image/CommandLine to
+  your estate's fields.
+references:
+  - pkg/pretext/library.go
+  - https://attack.mitre.org/techniques/T1566/004/
+  - https://attack.mitre.org/techniques/T1219/
+  - https://attack.mitre.org/techniques/T1656/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  remote_access_tool:
+    Image|endswith:
+      - '\AnyDesk.exe'
+      - '\TeamViewer.exe'
+      - '\TeamViewerQS.exe'
+      - '\ScreenConnect.ClientService.exe'
+      - '\ScreenConnect.WindowsClient.exe'
+      - '\AteraAgent.exe'
+      - '\SplashtopSOS.exe'
+      - '\SRService.exe'
+      - '\ZA_Access.exe'
+      - '\ZohoMeeting.exe'
+      - '\rustdesk.exe'
+      - '\UltraViewer_Desktop.exe'
+      - '\LMIGuardianSvc.exe'
+      - '\g2ax_customer_downloader.exe'
+      - '\SupremoHelper.exe'
+      - '\dwagent.exe'
+      - '\client32.exe'
+      - '\rutserv.exe'
+      - '\rfusclient.exe'
+      - '\meshagent.exe'
+      - '\tacticalrmm.exe'
+      - '\Syncro.exe'
+      - '\PCMonitorSrv.exe'
+      - '\remoting_host.exe'
+      - '\AA_v3.exe'
+      - '\ROMServer.exe'
+      - '\Action1_agent.exe'
+      - '\parsecd.exe'
+  user_writable_path:
+    Image|contains:
+      - '\Users\'
+      - '\AppData\Local\Temp\'
+      - '\Downloads\'
+      - '\ProgramData\'
+  user_launched:
+    ParentImage|endswith:
+      - '\explorer.exe'
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\firefox.exe'
+      - '\brave.exe'
+      - '\outlook.exe'
+      - '\OUTLOOK.EXE'
+      - '\WINWORD.EXE'
+      - '\Teams.exe'
+      - '\ms-teams.exe'
+  condition: remote_access_tool and user_writable_path and user_launched
+fields:
+  - ParentImage
+  - Image
+  - CommandLine
+  - User
+  - ProcessId
+falsepositives:
+  - An estate that genuinely standardises on one of these products but deploys it
+    per-user rather than per-machine. Exclude that ONE product by path and keep the
+    rest of the list — the value of this rule is the products you do not use.
+  - A user getting legitimate remote help from a vendor or a colleague. Still a
+    policy question, and worth the alert.
+  - Portable builds run from a USB stick by field engineers.
+level: high
+tags:
+  - attack.initial-access
+  - attack.t1566.004
+  - attack.command-and-control
+  - attack.t1219
+  - attack.defense-evasion
+  - attack.t1656
+---
+title: Vishing Callback — Hands-on-Keyboard Inside a Remote-Access Session
+id: c71a4e2d-9b58-40f3-a6c1-5d82eb31740f
+status: experimental
+description: |
+  The behavioural companion to the rule above, and the half that separates a
+  social-engineered session from a genuine support call.
+
+  The recovered playbook is run by TWO operators: the caller, whose only job is to
+  keep the user talking, calm and away from their own screen ("leave the mouse
+  alone so the check does not get interrupted"), and a second operator who is
+  actually on the keyboard, coordinating through a side channel. So the session is
+  not followed by a support action — it is followed by DISCOVERY: a shell, a
+  credential store, the domain, the shares.
+
+  That shape is the detection. A real remote-support session ends in an install, a
+  setting or a log upload; this one begins with `whoami`, `net`, `nltest`,
+  `reg query` or a browser-credential path, within minutes of the tool starting,
+  with the remote-access tool as the parent of the whole tree.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Needs process-creation logging with the parent image, and the parentage has
+      to survive: some products spawn through a service, so the shell's parent is
+      the service rather than the client binary. Tune the parent list to what your
+      own telemetry actually shows.
+    * A patient operator who waits, or who works entirely through the GUI (opening
+      a password manager, reading mail, copying files in Explorer) produces NO
+      process tree at all. This rule misses that path by design.
+    * The commands below are also exactly what a competent helpdesk engineer runs,
+      so the discriminator is the session, not the command. Correlate with the
+      install rule and with whether a ticket exists — which no logsource here can
+      answer, and which is why the awareness-training tell ("a genuine helpdesk
+      points you at the ticket queue, not at a person's mobile") carries the
+      weight.
+    * `msra.exe` and `quickassist.exe` are built into Windows, so they appear here
+      and NOT in the install rule — for those two this is the only host-side
+      signal there is.
+  SCHEMA CAVEAT: models Sysmon EventID 1.
+references:
+  - pkg/pretext/library.go
+  - https://attack.mitre.org/techniques/T1219/
+  - https://attack.mitre.org/techniques/T1656/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  remote_session_parent:
+    ParentImage|endswith:
+      - '\AnyDesk.exe'
+      - '\TeamViewer.exe'
+      - '\TeamViewerQS.exe'
+      - '\ScreenConnect.ClientService.exe'
+      - '\ScreenConnect.WindowsClient.exe'
+      - '\rustdesk.exe'
+      - '\UltraViewer_Desktop.exe'
+      - '\client32.exe'
+      - '\rutserv.exe'
+      - '\meshagent.exe'
+      - '\dwagent.exe'
+      - '\msra.exe'
+      - '\quickassist.exe'
+      - '\remoting_host.exe'
+  discovery_child:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\whoami.exe'
+      - '\net.exe'
+      - '\net1.exe'
+      - '\nltest.exe'
+      - '\systeminfo.exe'
+      - '\reg.exe'
+      - '\tasklist.exe'
+      - '\quser.exe'
+      - '\nslookup.exe'
+      - '\rundll32.exe'
+      - '\certutil.exe'
+      - '\mshta.exe'
+  condition: remote_session_parent and discovery_child
+fields:
+  - ParentImage
+  - Image
+  - CommandLine
+  - User
+  - ProcessId
+falsepositives:
+  - Genuine remote support. An engineer who connects and opens a shell looks
+    identical, which is why the ticket — not the telemetry — is the discriminator.
+  - RMM platforms that run scheduled scripts through the same client binary. Those
+    are predictable and should be baselined out by command line.
+level: medium
+tags:
+  - attack.command-and-control
+  - attack.t1219
+  - attack.discovery
+  - attack.t1082
+  - attack.t1033
+  - attack.defense-evasion
+  - attack.t1656

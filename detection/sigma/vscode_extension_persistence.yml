@@ -1,0 +1,805 @@
+title: VS Code Extension Persistence — Index-File Slot + Extension Manifest Write (+ Index Deletion Residual)
+id: f0799323-c5db-46e6-8c1a-ee5c5476b454
+status: experimental
+description: |
+  Detects vscode-extension persistence as installed by Raccoon's Den (the
+  vscode-extension-linux/windows/darwin techniques, pkg/persist/technique.go;
+  executed by pkg/command/persist_apply_vscodeext.go's vscodeExtFamily, one
+  OS-independent implementation behind all three catalogue rows per D8 of
+  the design document): a directory shaped like a real VS Code extension —
+  package.json plus a tiny CommonJS activation body — is written under a
+  known extensions root, and an entry naming that directory is added to
+  the SAME root's extensions.json index. Both halves come from one apply
+  call; neither is independently meaningful.
+
+  Measured (docs/superpowers/evidence/2026-11-12-vscode-activation-spike.md,
+  Task 1 of plan 1, VS Code 1.133.0) — and this is WHY arm 1 below is the
+  highest-fidelity selector in this family, not an incidental detail:
+  VS Code's own scanUserExtensions() reads the PROFILE RESOURCE
+  (extensions.json), never the directory listing, to build the set handed
+  to the extension host. A directory dropped with no index entry is
+  INERT — `extensions.json` containing a literal `[]` did not load or
+  activate on that host. So any install that actually loads must touch
+  extensions.json; a bare directory drop, by itself, proves nothing about
+  whether this technique will ever run.
+
+  The same evidence file (C2) also measured that deleting extensions.json
+  outright makes VS Code rebuild it from a directory scan on next launch
+  (doInitializeDefaultProfileExtensions -> scanAllUserExtensions), adopting
+  any bare drop sitting there — at the cost of every extension on the host
+  losing `source: "gallery"` and several other metadata fields (visible in
+  the Extensions UI). D3 of the design document measured this and
+  REJECTED it as this family's own install path for exactly that
+  destructiveness, but the shortcut remains real for OTHER tooling, which
+  is why it gets its own arm below (arm 3) even though this family never
+  takes it.
+
+  Load-bearing IOCs, paired:
+
+  1) FILE: a write to extensions.json under a known extensions root, by a
+     process that is NOT the editor. The arm C1 bought, and the family's
+     highest-fidelity selector precisely because the bare drop above is
+     inert: any install that actually loads must touch this file.
+     Legitimate writes to this index come from the editor itself
+     (installing, updating, uninstalling, or pinning an extension) — a
+     write from a shell, a downloaded script, or any other non-editor
+     process is the anomaly. "NOT the editor" is exactly what the
+     detection block implements and all it implements: there is no
+     package-manager (npm/node/yarn/pnpm) exclusion anywhere in it, by
+     decision — see `falsepositives` for why, and for what that leaves.
+
+  2) FILE: a package.json created under a known extensions root, by a
+     process that is NOT the editor (same closed editor-image exclusion
+     as arm 1, same absence of any package-manager exclusion).
+     package.json is written by every tree this family's apply produces
+     (Options.Tree(), pkg/vscodeext/manifest.go) — there is no shape apply
+     can emit that omits it — so this arm catches the drop itself,
+     including the INDEX-LESS (inert) drop arm 1 alone cannot see, and
+     the preparation step of any tool that then takes arm 3's shortcut.
+     What this arm selects on is the FILE NAME "package.json", never a
+     directory-creation event in its own right — see HONEST SCOPE for
+     that difference and why it is not closable with the modifiers used
+     here.
+
+  3) FILE: deletion of extensions.json under a known extensions root, by a
+     process that is NOT the editor (same exclusion again). This
+     family NEVER does this (D3); detecting it is cheap and catches OTHER
+     tooling that takes the C2 shortcut instead — the same spirit as the
+     paired macOS launchd rule's arm 3 ("RD no longer does this — but
+     detecting it is cheap and catches other tooling").
+
+  Arm 1's selector (a write to extensions.json) and arm 3's selector
+  (a deletion of the SAME file, at the SAME path) are textually
+  IDENTICAL as a TargetFilename match — what tells them apart is which
+  EVENT CATEGORY the surrounding log stream reports (Sysmon FileCreate/
+  FileModify, Event ID 11, for arm 1; Sysmon FileDelete, Event ID 23/26,
+  for arm 3), not a second field this rule's own condition expression can
+  check. This rule therefore follows the same convention the paired
+  windows_dll_proxy_persistence.yml and macos_launchagent_persistence.yml
+  rules already use when one rule file mixes arms that belong to
+  different event categories: each arm's own intended category is named
+  in prose and in a comment above the arm's own selector, rather than
+  pretended away by one top-level key. What this file DOES declare is
+  `category: file_event`, which is exactly true of arms 1 and 2 (a
+  create/modify) and is the minimum a Sigma consumer needs: the spec
+  requires at least one of category/product/service, and this repo's own
+  rule validator (kitgen/detect.go:180-181) treats a `logsource:` that
+  yields no keys at all as a hard ERROR, not a warning. Arm 3's selector
+  is FIELD-IDENTICAL to arm 1's, so the deletion arm is deployed by
+  re-declaring this same file with `category: file_delete` — a copy made
+  by hand, which is this split's real deployment cost and is named here
+  rather than left to be discovered. This rule declares no `product:`
+  either — D8 of the design document is explicit that this family's own
+  mechanism is OS-independent, one implementation behind all three
+  catalogue rows, so the SAME three arms apply unchanged on Linux, Windows
+  and macOS; narrowing to one product would be false of two of the three
+  rows this rule pairs against. (The two paired rules are the mirror
+  image: they declare `product:` only and name each arm's category
+  per-arm. This rule, for a family with no single product, declares the
+  category only and names the per-arm difference the same way.)
+
+  TECHNIQUE COVERAGE (pkg/persist.Catalogue, family "vscode-extension").
+  Convention — read by pkg/persist/detection_pairing_test.go, not just by a
+  human: a line below starting with a LITERAL HYPHEN "-" bullet, naming one
+  catalogue technique ID, immediately followed by the word COVERED or
+  NOT COVERED, is a machine-checked claim; that test fails if any catalogue
+  technique in this family is missing such a line, or if a line here names a
+  technique outside this family. Every OTHER bullet in this file (the "*"
+  bullets above and in HONEST SCOPE below) is ordinary prose and is not
+  parsed.
+    - vscode-extension-linux COVERED by arm 1 (a write to
+      $HOME/.vscode/extensions/extensions.json, or the Linux-anchored form
+      of any of the other ten known roots, by a non-editor writer), arm 2
+      (package.json created under that same root) and arm 3 (deletion of
+      that same extensions.json by a non-editor writer, which needs this
+      file re-declared with `category: file_delete` to fire at all — see
+      HONEST SCOPE) — the identical mechanism this family's apply runs on
+      every platform, per D8.
+    - vscode-extension-windows COVERED by the identical arms 1-3 (arm 3
+      only once this file is re-declared with `category: file_delete`;
+      see HONEST SCOPE), against
+      the `%USERPROFILE%`-anchored Windows-path form of the same ten
+      roots, with the editor's own Windows images excluded by the
+      backslash-and-".exe" entries in expected_writers_named
+      ('\Code.exe' and its siblings — the same separator-and-extension
+      shape windows_dll_proxy_persistence.yml:190-193 uses for the same
+      job). Those five Windows names come from each vendor's documented
+      install layout, not from a measurement on a Windows host: see
+      HONEST SCOPE for what that leaves open.
+    - vscode-extension-darwin COVERED by the identical arms 1-3 (arm 3
+      only once this file is re-declared with `category: file_delete`;
+      see HONEST SCOPE), against
+      the home-anchored macOS-path form of the same eleven roots, with the
+      editor's MEASURED macOS bundle executable (on VS Code 1.133.0,
+      "/Applications/Visual Studio Code.app/Contents/MacOS/Code" —
+      evidence addendum A7) excluded by expected_writers_named's '/Code'
+      entry, and the extension-host/renderer helper processes named
+      "Code Helper*" excluded by the FIRST of
+      expected_writers_mac_helper's two |contains values. VSCodium's
+      macOS images are measured too as of 2026-11-20 (evidence addendum
+      A8, read from the shipped
+      VSCodium-darwin-arm64-1.143.17232.zip's own central directory):
+      the bundle executable "VSCodium.app/Contents/MacOS/VSCodium",
+      excluded by the '/VSCodium' entry that round added because
+      '/codium' matches only the CLI launcher beside it, and
+      "VSCodium Helper*", excluded by the SECOND |contains value, which
+      the first does not match at all. Cursor's and Windsurf's macOS
+      images are still measured on no host. WHICH of these images
+      performs the write when the running editor installs an extension
+      through its own UI was NOT established for either measured
+      product; HONEST SCOPE states that gap rather than implying the
+      macOS exclusion is complete.
+
+  HONEST SCOPE / what this does NOT catch:
+    * `--extensions-dir`: a fixed path list cannot see an operator-chosen
+      extensions directory, by construction. This is the same gap D2 of
+      the design document refuses to install into, stated from the
+      defender's side. Phase 1's own detection of this flag (B6 of the
+      design document) reads `argv.json` and handles its JSONC shape for
+      the one case that is feasible to detect — the CONFIGURED override,
+      written once to a file this family's own locate step also reads;
+      a one-off `--extensions-dir=...` command-line flag passed for a
+      single launch and never written to argv.json is a declared blind
+      spot this rule inherits, since a file-event rule has no path list
+      that could ever enumerate an arbitrary operator-chosen directory.
+    * ARM 3 CANNOT FIRE FROM THIS FILE AS SHIPPED, so a deployer who
+      installs only this one file has arms 1 and 2 and no deletion
+      coverage at all: the deletion arm is field-identical to arm 1 but
+      belongs to `category: file_delete` (Sysmon Event ID 23/26), while
+      this file declares `category: file_event` for arms 1 and 2, and
+      Sigma has no way to carry two categories in one rule — so arm 3 is
+      deployed by re-declaring this same file, by hand, with that
+      category and no change whatever to the condition expression. This
+      is stated as a HONEST SCOPE bullet, not only in the prose above and
+      the `logsource:` comment below, because `pkg/persist`'s generated
+      RuleSummary lifts the first sentence of each bullet here into
+      `Gaps[]` and ships it to the persistence card through
+      `controller/persist_json.go` — and the three generated `Covered`
+      strings for this family all say "arms 1-3", so a defender reading
+      the summary alone used to get deletion coverage with no indication
+      that a second file is required to have it. The cost was already
+      named in two places that the generator does not read, which is the
+      same thing as not naming it to the person who needs it.
+    * Remote / WSL / `code-server`: when the editor runs against a remote
+      or WSL backend, or behind code-server, the file events this rule
+      keys on occur on the REMOTE host, where this rule's own sensor may
+      not be deployed at all.
+    * Cursor's remote-server root (`~/.cursor-server/extensions`) WAS a
+      named rest-gap here and is now the ELEVENTH entry in
+      `vscode_extensions_root` below, added 2026-11-23 together with the
+      matching `cursor-server` key in `vscodeExtRoot`
+      (pkg/command/persist_apply_vscodeext.go), so the console-side `scan`
+      sweeps it too. The refusal it replaced rested on one stated reason:
+      nobody had measured Cursor's remote index behaviour, and D1 refuses
+      to ship a path on an unmeasured assumption. That premise fell.
+      Cursor's own product.json DECLARES `serverDataFolderName` as
+      ".cursor-server", so the path is not inferred from a dotfile name,
+      and a real `./bin/cursor-server --install-extension` on the
+      vscode-reh-linux-arm64 artefact named by Cursor's own download API
+      returned 0 and put both extensions.json and the extension directory
+      under `~/.cursor-server/extensions` (evidence addendum A9, second
+      half). It writes that index DIRECTLY, with no `.vsctmp` operation
+      anywhere in its trace, which is the OPPOSITE of what VSCodium's
+      desktop CLI does and part of why `index_touch` lists both shapes.
+      WHAT THE NEW ROOT DOES NOT BUY, which is the whole cost of adding
+      it: no writer exclusion can exist for this root. The measured writer
+      is `node` (argv `node out/server-main.js --install-extension ...`),
+      and an `Image|endswith: '/node'` entry would free every Node process
+      on the host — a far worse bypass than the false positives it buys,
+      by the same reasoning hole (d3) applies to system-Electron builds,
+      and the same situation the already-carried `.vscode-server` and
+      `code-server` roots have been in all along. So arms 1-3 fire on
+      every legitimate Cursor-remote extension operation, and a deployer
+      with Cursor Remote in scope has to baseline that `node` path
+      locally. This remains a DIFFERENT gap from the
+      Remote/WSL/code-server bullet above: there the artefact lands on a
+      host this sensor may not cover, here the sensor sees the write and
+      cannot tell the editor's own server from anything else running node.
+    * Workspace Trust (constraint C1a of the design document) is a SECOND,
+      independent activation gate: on VS Code 1.133.0, activation that
+      would otherwise fire is silently withheld in a folder that has
+      never been trusted — no error, no log line saying why. Every
+      file-level artefact arms 1-3 can see is present and correct while
+      the mechanism simply does not fire, which a defender reading this
+      rule's own hit, and an operator reading a `verify` verdict of
+      `present`, should both know. The case actually measured is a
+      NEVER-trusted folder (activation withheld) and no folder argument at
+      all (activation normal); the case a real victim is most likely to
+      present — reopening a folder trusted on an earlier launch — was NOT
+      independently tested, and the expectation that it avoids the gate is
+      an UNTESTED EXTRAPOLATION from how VS Code documents trust decisions
+      as persisting per folder, not a result. This rule inherits that
+      limit exactly as the design document states it, rather than rounding
+      it off into a flat "Workspace Trust can suppress activation."
+    * The engagement marker — an HMAC of the engagement key, appended to
+      package.json's own "description" field via the SAME withMarkerTag,
+      extractMarker and markerTagRe helpers persist_apply.go already uses
+      for the shell-profile and systemd-unit families — is not a selector
+      here and must not become one: keying detection on it would hand a
+      defender one grep correlating every engagement that left marking
+      on, which is finding I5's own argument against a fixed,
+      cross-engagement correlation surface. It is a corroborating
+      residual to check for AFTER arm 1 or arm 2 already flagged a
+      package.json, never a primary selector, and it is absent entirely
+      for an install made via a raw `persist apply` with no marker param.
+    * An ABSENT `description` is the residual this rule names, NOT a
+      default sentence. D4 of the design document corrects an earlier
+      draft that claimed a fixed default-description grep the way
+      systemdUnitDefaultDescription gives the systemd-unit family: that
+      claim is false of THIS family specifically. manifestJSON's
+      "description" field is `json:"description,omitempty"`, and apply
+      passes the operator's raw value straight through with no
+      substitution, so an unset description is simply ABSENT from
+      package.json — there is no literal string to grep for. Measured
+      against D4's own baseline (free prose present in every real
+      extension sampled on the reference host), a manifest with NO
+      description at all is the UNUSUAL shape — unusual, not invalid:
+      "description" is genuinely optional in a VS Code manifest and a
+      real extension can and does ship without one, which is what
+      persist_apply_vscodeext.go:735-736's own comment says and why this
+      family invents no default sentence. The absence is therefore a
+      hunting lead with a measured base rate of zero on one host, never
+      proof by itself, and that absence — not any sentence — is what a
+      defender should look for; neither arm here keys on package.json's
+      content at all, so this is a hand-hunt residual, not something
+      arms 1-3 themselves detect. Corpus corroboration, stated as what
+      it is and now citable: on the reference host all 29 real installed
+      extensions carry a package.json, and all 29 carry a non-empty
+      free-prose description — counted directly over
+      ~/.vscode/extensions and recorded as addendum A6 of
+      docs/superpowers/evidence/2026-11-12-vscode-activation-spike.md,
+      because the earlier draft asserted this 29/29 count with no
+      measurement behind it (evidence:49-53 counts 29 index ENTRIES;
+      design:695 records "free prose in every real extension sampled"
+      with no count). It supports both that arm 2's selector has a file
+      to match in a real extensions tree and that an absent description
+      is the unusual shape. That is a corpus COUNT on ONE host, not a
+      measured false-positive rate; no false-positive rate is asserted
+      anywhere in this rule, because none was computed.
+    * A pure file-event rule cannot see file CONTENT, only that a write
+      happened: arm 1 cannot distinguish this family's own surgical,
+      one-entry append to extensions.json from the editor's own ordinary
+      rewrite of the SAME file on every install, update, uninstall or pin
+      — baseline by writer-process identity (the two exclusion selectors
+      `expected_writers_named` and `expected_writers_mac_helper` below),
+      not by guessing at content.
+    * A DIRECTORY-CREATION event is not selected by arm 2 — only the
+      package.json inside the directory is. Sysmon's own FileCreate
+      (Event ID 11) does report a created directory, with TargetFilename
+      set to the directory path itself; that path matches
+      `vscode_extensions_root` below but matches NEITHER `index_touch`
+      nor `package_write`, so the condition never fires on it. It is not
+      closable with the modifiers used here: "a direct child of one of
+      the eleven roots, with nothing after it" is not expressible as a
+      contains/endswith pair, and widening arm 2 to "any file under a
+      known root" would trade the arm's precision for every cache file,
+      lockfile and log any non-editor tool writes anywhere in the
+      extensions tree. Against THIS family it costs nothing — apply
+      always writes package.json into the directory it creates, and
+      there is no shape it can emit that omits it — but a DIFFERENT tool
+      that created a bare directory and put no package.json in it would
+      be missed by arm 2, and caught only if it went on to write
+      extensions.json (arm 1) or delete it (arm 3).
+    * Arms 1-3 fire on the editor's own LEGITIMATE installs if the writer
+      exclusion misses a flavour, and it does miss some. The two
+      exclusion selectors below (`expected_writers_named` and
+      `expected_writers_mac_helper` — that is the pair; there is no
+      single selector called `expected_writers` in this file) are closed
+      by design: nine POSIX-shaped, extensionless launcher/CLI/bundle
+      names ('/Code', '/Code - Insiders', '/code', '/code-insiders',
+      '/codium', '/VSCodium', '/cursor', '/windsurf', '/code-server'),
+      five Windows-shaped ones ('\Code.exe', '\Code - Insiders.exe',
+      '\Cursor.exe', '\Windsurf.exe', '\VSCodium.exe'), and TWO
+      |contains values for macOS's helper processes ('Code Helper' and
+      'VSCodium Helper'). Holes in that
+      list, named rather than assumed away — and this enumeration is
+      itself NOT exhaustive, which is a correction: it used to open
+      "Three specific holes in that list", and a closed count of holes
+      in a closed list is a stronger claim than anything here earns.
+      (a) only '/Code' was measured as the image that actually PERFORMED
+      a write on a real host (A7), and only '/Code' and '/VSCodium' are
+      measured names at all — '/VSCodium' from a shipped artefact's own
+      file listing (A8), not from a running write; the five Windows
+      names come from each vendor's documented install layout and the
+      remaining fork names from their documented binary names, so a
+      vendor that renames its image, or an install that places it under
+      a path shape not covered, is a false positive. A measured FILE
+      name is also not a measured PROCESS image, and (d) below is the
+      worked example: Arch's `code` package does ship a `usr/bin/code`
+      file that the '/code' entry would match as a path, while the
+      process that actually runs is a shared Electron binary matching no
+      entry here;
+      (b) `code-server` on Windows has
+      no editor image of its own — it runs as `node.exe` via a `.cmd`
+      shim, and excluding `node.exe` outright would be far too broad to
+      accept, so that one combination is deliberately NOT excluded;
+      (c) of the three forks' macOS bundle executables, VSCodium's is
+      now MEASURED and the other two are not: VSCodium 1.143.17232's
+      darwin arm64 artefact ships
+      `VSCodium.app/Contents/MacOS/VSCodium` and four `VSCodium Helper*`
+      executables, read from the release zip's own central directory
+      (evidence addendum A8) and excluded by the '/VSCodium' entry and
+      the helper selector's second |contains value. Cursor's and
+      Windsurf's are still verified on no host and remain documented
+      names only. The sentence this replaces said no fork's macOS bundle
+      executable had been verified anywhere, which stopped being true on
+      2026-11-20. What has NOT changed is this hole's second half: an
+      editor whose process image is the UNBRANDED or SHARED `Electron`
+      binary matches no entry here at all and cannot be given one, since
+      excluding `Electron` by name would exclude every Electron
+      application on the host. That half now has a measured instance
+      behind it rather than a hypothesis, and (d) is where it is stated;
+      (d) MEASURED 2026-11-20, and the measurement SPLIT this hole
+      rather than closing it: `.vscode-oss/extensions/` is watched by
+      `vscode_extensions_root` above, and the TWO products that share
+      that root — `code-oss` and `vscodium`, each its own key in the
+      family's root table (pkg/command/persist_apply_vscodeext.go) —
+      behave DIFFERENTLY under a name-based exclusion, which is why no
+      single entry was ever going to cover both. (d1) VSCodium is now
+      excluded BY A MEASURED NAME: its macOS bundle executable is
+      `VSCodium.app/Contents/MacOS/VSCodium` and its helpers are
+      `VSCodium Helper`, `VSCodium Helper (GPU)`, `VSCodium Helper
+      (Plugin)` and `VSCodium Helper (Renderer)`, read from the shipped
+      VSCodium-darwin-arm64-1.143.17232.zip's own central directory
+      (evidence addendum A8), so '/VSCodium' and the helper selector's
+      second |contains value were added — the pre-existing '/codium'
+      entry covered only the CLI launcher, for the separator reason the
+      selector's own comment gives. VSCodium HAS a branded image to name
+      because it bundles its own Electron: `Electron
+      Framework.framework` sits inside that same app bundle, and neither
+      AUR `vscodium` nor `vscodium-bin` depends on an electron package.
+      (d2) `code-oss` cannot be excluded by ANY name, and this is where
+      the earlier draft of this hole was WRONG rather than merely
+      incomplete. That draft framed the question as a basename awaiting
+      measurement — "'/code' matches, '/code-oss' does not, and nobody
+      has measured which this build uses" — and named adding '/code-oss'
+      as one of two live options. The measurement rules that fix OUT:
+      Arch Linux's `code` 1.138.0-2 (extra, "The Open Source build of
+      Visual Studio Code") ships BOTH `usr/bin/code` and
+      `usr/bin/code-oss`, its `usr/lib/code/` holds `code.mjs`,
+      `product.json` and `node_modules.asar` with NO native binary in
+      it, and the package `depends` on `electron42`. Those wrappers
+      therefore exec a SHARED SYSTEM Electron, so the image a write
+      under `~/.vscode-oss/extensions/` reports on that build is the
+      Electron runtime's (`/usr/lib/electron42/electron`-shaped) and is
+      neither wrapper basename. Adding '/code-oss' would have excluded
+      NOTHING there while handing any dropper that names itself
+      `code-oss` a free bypass of all three arms, so it is NOT added —
+      on the strength of a measurement, not for want of one. (The
+      runtime path itself is an inference from the dependency plus the
+      absent native binary, not a sampled process image; what is
+      measured is that NEITHER basename can be the image.) This is the
+      same image-name limit (c) above already states for a fork running
+      under the unbranded Electron name, now with a measured instance
+      behind it; read (c) rather than this sentence twice. (d3) What
+      remains open here is PERMANENT, not pending: no `Image|endswith`
+      value can exclude an editor that runs as the system Electron
+      binary without excluding every Electron application on the host,
+      which is a far worse bypass than the false positives it buys. No
+      further measurement changes that, so this half should not be read
+      as a to-do. (d4) The residue that WAS "genuinely unmeasured" here,
+      narrowed on 2026-11-22 without the process-level measurement it
+      asked for: a DIFFERENT packaging of the OSS build that bundles its
+      own Electron the way VSCodium does could still ship a branded
+      `code-oss` basename. Four packagings were checked from their own
+      build recipes and metadata, and none of them produces one — Arch
+      `code` 1.138.0 depends on `electron42`, Void `vscode` 1.100.3
+      depends on `electron${_electronver}` (srcpkgs/vscode/template), so
+      both run as the system Electron that (d3) covers permanently;
+      Alpine's aports carries no such package in main, community or
+      testing; Gentoo ships `app-editors/vscode` (the proprietary build)
+      and `app-editors/vscodium`. The bundled case in the wild IS
+      VSCodium, whose images are measured in evidence addendum A8 and
+      excluded by `/VSCodium` and `/codium`. So the honest statement is
+      no longer "nobody has measured one" but "every packaging anyone
+      here could find is either system-Electron, and so unexcludable by
+      name, or VSCodium, and so already excluded" — see A8.3. What this
+      does NOT establish is that no such build exists: four distributions
+      is not an enumeration, and a vendor could bundle and brand one
+      tomorrow. No entry is added on that possibility, the same
+      discipline D1 applies to unmeasured roots.
+      What it costs, restated on 2026-11-23 because the sentence that
+      stood here was measurably wrong. It said "arms 1-3 still fire on
+      EVERY legitimate extension operation that user performs". They did
+      not, and the reason was not generosity but a blind spot: the editor
+      never creates extensions.json at all. It creates
+      extensions.json.vsctmp and renames it over the top (A9), so the
+      selector as it then stood missed the editor's own index write
+      entirely, and arm 3 missed a legitimate uninstall because the editor
+      deletes nothing — it rewrites. An overstated false-positive cost is
+      still a false statement in a section whose whole purpose is to state
+      the cost. Since the .vsctmp forms were added to index_touch to close
+      the matching evasion, the sentence is true again and now for the
+      reason it always claimed: against a system-Electron OSS build arms
+      1-3 do fire on every legitimate extension operation, because no
+      Image exclusion can name that process. A deployer running it should
+      baseline that image locally and exclude the Electron runtime path by
+      hand as a local decision, which is not something this corpus can
+      ship for them. For VSCodium the cost is now paid only off macOS: A8
+      covers the darwin arm64 artefact, while VSCodium's Linux and
+      Windows images remain the documented-name entries '/codium' and
+      '\VSCodium.exe' that (a) already qualifies.
+    * WHICH process writes extensions.json on macOS is only partly
+      established, and the part that is not is the part a defender most
+      needs. MEASURED (evidence addendum A7, VS Code 1.133.0): the
+      `code --install-extension` path re-execs the bundle executable
+      itself, "/Applications/Visual Studio Code.app/Contents/MacOS/Code",
+      and that process — image basename `Code` — is the one that wrote
+      the index in a scratch extensions root. NOT measured: which image
+      performs the write when the RUNNING editor installs, updates,
+      uninstalls or pins through its own UI. Both candidates (the main
+      `Code` process and the `Code Helper` utility/shared process that
+      hosts extension management) are covered by the two exclusion
+      selectors as written, so the exclusion is expected to hold — but
+      that is an inference from the measured bundle layout, not a
+      measurement of the write itself, and if the write turns out to
+      come from some third image this rule does not name, arms 1-3 fire
+      on every legitimate macOS install. The same distinction applies
+      unchanged to the VSCodium images added on 2026-11-20: A8 measured
+      that artefact's BUNDLE LAYOUT, never a write, so '/VSCodium' and
+      'VSCodium Helper' are exclusions chosen from shipped file names —
+      exactly as strong and exactly as weak as that sounds, and weaker
+      than A7's own CLI-path result, which they leave untouched.
+      NARROWED on 2026-11-23 for VSCodium's LINUX image, which was the
+      weakest of those name-only picks and is now a measurement (A9): a
+      real `--install-extension` on VSCodium 1.143.17232 under `strace -f`
+      put the index write in PID 5138, whose execve is './bin/../codium'
+      with './bin/../resources/app/out/cli.js' as its first argument —
+      the top-level Electron binary, image basename `codium`, which
+      '/codium' already excludes. No Helper, no (Renderer), no (GPU) and
+      no (Plugin) process touched the index; the four writing thread ids
+      were libuv threadpool threads of that one process. So A7's
+      inference holds on a second editor and a second platform, by the
+      same CLI path. What is STILL not measured is the same half A7
+      names: the write the RUNNING editor performs through its own UI.
+      That needs an interactive session rather than a CLI invocation, and
+      no round so far has had one.
+    * THE ATOMIC WRITE, and the four things the 2026-11-23 widening did
+      NOT settle. MEASURED (A9, VSCodium 1.143.17232 under `strace -f`):
+      that editor's CLI never creates extensions.json — a claim this bullet
+      first made about editors in general, which the same addendum's second
+      half falsified within the hour (see (4)). Both
+      `--install-extension` and `--uninstall-extension` open
+      'extensions.json.vsctmp' O_WRONLY|O_CREAT|O_TRUNC and renameat() it
+      over the index — zero direct O_CREAT on extensions.json, zero
+      direct unlink of it. index_touch therefore now carries both .vsctmp
+      forms, because an attacker who copies that idiom would otherwise
+      pass arm 1 at no cost at all. What remains open:
+      (1) WHETHER THE RENAME IS VISIBLE AS A file_event. This rule
+      declares `category: file_event`, and the measurement above is of
+      Linux syscalls, not of a Sysmon record. Whether Event ID 11 reports
+      the rename's TARGET — so that arm 1 could also match the plain
+      '/extensions.json' form on a legitimate write — was not measured
+      here and is not asserted either way; no Windows host was available.
+      If it does not, the .vsctmp forms are the only way arm 1 sees an
+      atomic write at all, which is the case the widening is built for.
+      (2) THE DELETE SIDE, which the widening necessarily touched. The
+      condition is one expression and the arms are told apart by the
+      event's category, which this rule does not encode, so a selector
+      added for arm 1 is also live for arm 3. If a backend decomposes a
+      rename into delete(source) + create(target), arm 3 will see
+      'extensions.json.vsctmp' disappear on EVERY legitimate index
+      update. On Windows and macOS the Image exclusions drop that; on a
+      system-Electron Linux build, where (d3) says no Image exclusion can
+      exist, it is a new false positive per legitimate operation. Stated
+      as the measured-plausible cost of a deliberate trade, not as a
+      measurement: no backend was observed decomposing a rename here.
+      (3) THE UI PATH. A9 traced the CLI. Whether the running editor's
+      own install/uninstall/update buttons use the same atomic write is
+      not measured, and it is the same interactive gap A7 leaves open for
+      VS Code. The code path is shared JavaScript, which is a reason to
+      expect it and not evidence that it holds.
+      (4) THE IDIOM IS PATH-DEPENDENT, which is the correction this bullet
+      needed within an hour of being written. A9's second half traced
+      Cursor's remote-extension-host server (vscode-reh-linux-arm64, from
+      Cursor's own rehUrl) performing a real `--install-extension`, and it
+      writes `~/.cursor-server/extensions/extensions.json` DIRECTLY with
+      O_WRONLY|O_CREAT|O_TRUNC — zero `.vsctmp` operations in the entire
+      trace, even though the string is present in its server bundle for
+      other files. So "the editor writes atomically" is true of one
+      editor's desktop CLI and false of another's server, and a rule that
+      watched only one shape would miss the other. Both forms stay listed
+      for that reason. It is also the reason the .vsctmp forms cannot be
+      read as a complete characterisation of legitimate traffic: the
+      direct shape is legitimate traffic too, on at least one shipped
+      product.
+    * The ELEVEN known extensions roots this rule's own selectors watch
+      (vscode_extensions_root below) are exactly D5 of the design
+      document's closed root table plus the measured eleventh — the same eleven roots
+      vscodeExtRoot (pkg/command/persist_apply_vscodeext.go) recognises.
+      A VS Code-family fork, or a future fork, whose extensions directory
+      is not one of these ten is invisible to every arm here, by
+      construction: this rule can only watch roots the catalogue itself
+      knows the shape of, the same closed-enum limitation D2 of the
+      design document accepts for `locate` and `scan`.
+    * The extension-host CHILD PROCESS is deliberately NOT an arm. A
+      `node` or `Code Helper (Plugin)` process spawned under an
+      extensions directory is what every legitimate language server also
+      looks like, and there is no enumerable allowlist that could
+      separate "this extension's own activation" from "any other
+      extension doing exactly the same thing" — the identical refusal,
+      and the identical reason, as the paired shell-profile rule's own
+      rejected "payload launching as a child of the shell" arm. Correlate
+      manually; do not expect a fourth arm here.
+    * The Initial-Access half of this capability is covered by NONE of the
+      three arms above, by construction, not by omission: on that path
+      the installer IS the editor (the `vscode://` handler, or
+      `code --install-extension`), so arms 1-3 — every one of which scopes
+      to a writer that is NOT the editor — exclude it by the very
+      selector that makes them useful against this family. That half has
+      its own paired rule, `detection/yara/vscode_extension_builder.yar`,
+      keyed on the builder's byte-identical activation-script template
+      instead (a static signature, not a behavioural one) — see that
+      file, and `detection/README.md`'s own "VS Code extension builder: a
+      YARA rule, no Sigma rule, and the reason" section, for the full
+      argument. Plan 1's whole-branch review found this split unstated
+      once already; it is named here so a reader of this file alone does
+      not have to rediscover it a second time.
+references:
+  - pkg/command/persist_apply_vscodeext.go
+  - pkg/command/persist_apply.go
+  - pkg/vscodeext/manifest.go
+  - pkg/persist/technique.go
+  - detection/yara/vscode_extension_builder.yar
+  - docs/superpowers/evidence/2026-11-12-vscode-activation-spike.md
+  - https://attack.mitre.org/techniques/T1176/002/   # Browser/Software Extensions — IDE Extensions
+author: raccoons-den (paired detection)
+date: 2026/11/16
+logsource:
+  # `category: file_event` is true of arms 1 and 2 — a create/modify
+  # (Sysmon Event ID 11, or the equivalent on the other two platforms) —
+  # and it is the one key this file declares. An empty `logsource:` is
+  # not an option: kitgen/detect.go:180-181 fails it as "missing
+  # required field: logsource", and spec-conformant Sigma tooling needs
+  # at least one of category/product/service to load a rule at all.
+  #
+  # Arm 3 is a DELETE of the same path by the same field-identical
+  # selector, which belongs to `category: file_delete` (Sysmon Event ID
+  # 23/26). Deploy it by re-declaring THIS FILE with that category; the
+  # condition expression needs no change. That hand copy is the cost of
+  # keeping the three arms in one file, and the prose above says so.
+  #
+  # Deliberately NO `product:` — D8 of the design document is explicit
+  # that this family's mechanism is OS-independent (one implementation
+  # behind all three catalogue rows), so narrowing to one product would
+  # be false of two of the three rows this rule pairs against. The
+  # paired windows_dll_proxy_persistence.yml:181-182 and
+  # macos_launchagent_persistence.yml:51-52 are the mirror image:
+  # `product:` only, with each arm's category named per-arm in a
+  # comment.
+  category: file_event
+detection:
+  # Shared across all three arms: TargetFilename sits under one of the
+  # ten known extensions roots (D5 of the design document), in either
+  # path-separator form, since this family's own vscodeExtRoot
+  # (pkg/command/persist_apply_vscodeext.go) anchors every root to the
+  # home directory os.UserHomeDir resolves — $HOME on unix,
+  # %USERPROFILE% on Windows — so the Windows events this rule has to
+  # see are under the real user profile, not under a HOME variable
+  # Windows does not set. (That was NOT true of the first
+  # implementation, which read os.Getenv("HOME") directly and so never
+  # resolved a root on Windows at all; the fragments below were already
+  # correct for the %USERPROFILE% shape and needed no change when the
+  # resolver was fixed.) Each root fragment carries its own trailing
+  # separator so ".vscode/" can never accidentally match
+  # ".vscode-insiders/" or any other sibling root by a bare prefix.
+  vscode_extensions_root:
+    TargetFilename|contains:
+      - '/.vscode/extensions/'
+      - '\.vscode\extensions\'
+      - '/.vscode-insiders/extensions/'
+      - '\.vscode-insiders\extensions\'
+      - '/.vscode-oss/extensions/'
+      - '\.vscode-oss\extensions\'
+      - '/.vscodium/extensions/'
+      - '\.vscodium\extensions\'
+      - '/.cursor/extensions/'
+      - '\.cursor\extensions\'
+      - '/.windsurf/extensions/'
+      - '\.windsurf\extensions\'
+      - '/.codeium/windsurf/extensions/'
+      - '\.codeium\windsurf\extensions\'
+      - '/.local/share/code-server/extensions/'
+      - '\.local\share\code-server\extensions\'
+      - '/.vscode-server/extensions/'
+      - '\.vscode-server\extensions\'
+      - '/.vscode-remote/extensions/'
+      - '\.vscode-remote\extensions\'
+      - '/.cursor-server/extensions/'
+      - '\.cursor-server\extensions\'
+  # Arms 1 and 3 — a touch of extensions.json itself. Field-identical;
+  # what tells a write (arm 1) from a delete (arm 3) apart is the log
+  # event's own category, not this selector — see the prose above.
+  #
+  # THE .vsctmp FORMS ARE NOT DEFENSIVE PADDING, and they are ALSO NOT the
+  # only shape a legitimate write takes — that overgeneralisation stood here
+  # for one commit and A9's second half falsified it. Two editors, measured,
+  # with OPPOSITE results: VSCodium's desktop CLI writes atomically, Cursor's
+  # remote server writes extensions.json directly with no .vsctmp anywhere in
+  # its trace. So BOTH shapes are live, which is why both are listed and
+  # neither is padding: an attacker who copies the atomic idiom walks past the
+  # plain forms, and one who writes directly walks past the .vsctmp forms.
+  # MEASURED
+  # (evidence addendum A9: VSCodium 1.143.17232, linux-arm64, under
+  # `strace -f`): both `--install-extension` and `--uninstall-extension`
+  # open 'extensions.json.vsctmp' with O_WRONLY|O_CREAT|O_TRUNC and then
+  # renameat() it over extensions.json. Direct O_CREAT on extensions.json:
+  # ZERO. Direct unlink of extensions.json: ZERO, even on uninstall.
+  # This family's own apply writes directly (os.WriteFile, and os.Remove
+  # when the index empties — pkg/command/persist_apply_vscodeext.go), so
+  # the plain forms are what catch the tool this rule is paired with and
+  # the .vsctmp forms are what catch anyone imitating the editor instead.
+  #
+  # WIDENING HERE NECESSARILY WIDENS BOTH ARMS, and that is a structural
+  # limit rather than a choice: the condition is one expression
+  # (`... and (index_touch or package_write) and not ...`), the arms are
+  # told apart by the event's category which this rule does not encode, so
+  # a split selector would be ORed back together and buy nothing. What it
+  # costs on the delete side is stated as unmeasured in HONEST SCOPE.
+  index_touch:
+    TargetFilename|endswith:
+      - '/extensions.json'
+      - '\extensions.json'
+      - '/extensions.json.vsctmp'
+      - '\extensions.json.vsctmp'
+  # Arm 2 — package.json, written by every tree this family's apply
+  # produces (there is no shape apply emits that omits it).
+  package_write:
+    TargetFilename|endswith:
+      - '/package.json'
+      - '\package.json'
+  # Writer-identity exclusion, the shell-profile rule's own
+  # `expected_writers` shape applied to this family's editor processes
+  # instead of its editors-as-dotfile-writers. Split into two named
+  # selectors rather than two field keys inside one map: Sigma ANDs
+  # multiple field keys within a single selector together, and an
+  # Image value cannot simultaneously endswith one of the names below
+  # AND contain "Code Helper" — a single combined map would never
+  # match anything, silently defeating the whole exclusion. 'Code
+  # Helper*' from the brief is expressed as |contains, since no
+  # |endswith modifier can match the trailing wildcard across "Code
+  # Helper (Plugin)", "Code Helper (Renderer)" and "Code Helper (GPU)"
+  # alike — and, as of 2026-11-20, that selector carries a SECOND
+  # |contains value for 'VSCodium Helper*', which the first value does
+  # not match at all (measured: zero occurrences of "Code Helper" in
+  # VSCodium's shipped darwin listing). See the selector's own comment.
+  #
+  # BOTH path shapes are listed deliberately. An earlier version of this
+  # selector carried only the POSIX-shaped, extensionless names, which
+  # no Windows editor image can ever match — a Windows image is
+  # `...\Microsoft VS Code\Code.exe`, which fails `endswith '/Code'` on
+  # the separator AND on the extension — while the root selector above
+  # DOES carry backslash fragments, so Windows events matched the root
+  # and nothing excluded the editor. That is a rule that fires on every
+  # legitimate install, update, uninstall and pin on Windows, and it
+  # also silently broke the claim in HONEST SCOPE below that the
+  # Initial-Access path (`vscode://` handler, `code --install-extension`)
+  # is excluded by construction, since on Windows that path runs
+  # Code.exe. The Windows entries use the separator-and-extension shape
+  # this repo already uses for the same job in
+  # windows_dll_proxy_persistence.yml:190-193 ('\msiexec.exe').
+  expected_writers_named:
+    Image|endswith:
+      # POSIX-shaped, extensionless: Linux launcher/CLI binaries and the
+      # macOS bundle executable. '/Code' is MEASURED, not assumed — on
+      # VS Code 1.133.0 the bundle executable is
+      # `/Applications/Visual Studio Code.app/Contents/MacOS/Code`, and
+      # `code --install-extension` re-execs that same binary (evidence
+      # addendum A7), so it is NOT the unbranded `.../MacOS/Electron`
+      # name an Electron dev build would have.
+      - '/Code'
+      - '/Code - Insiders'
+      - '/code'
+      - '/code-insiders'
+      - '/codium'
+      # VSCodium's CLI launcher is `/codium`, the entry above; its GUI
+      # process is NOT, and that is a separator mismatch rather than a
+      # case one. MEASURED 2026-11-20 from the shipped
+      # VSCodium-darwin-arm64-1.143.17232.zip's own central directory —
+      # a Range request against the archive's tail, not a 198 MB
+      # download (evidence addendum A8): the bundle executable is
+      # `VSCodium.app/Contents/MacOS/VSCodium`, whose final characters
+      # are `SCodium`, so `endswith '/codium'` cannot match it however
+      # case is folded. The `/codium` entry therefore only ever covered
+      # `Contents/Resources/app/bin/codium` (and `codium-tunnel`), the
+      # CLI, never the editor process that performs the write.
+      - '/VSCodium'
+      - '/cursor'
+      - '/windsurf'
+      - '/code-server'
+      # Windows-shaped: backslash separator plus `.exe`. Names taken from
+      # each vendor's own documented install layout, NOT measured here
+      # (see HONEST SCOPE): Microsoft VS Code\Code.exe, Microsoft VS Code
+      # Insiders\Code - Insiders.exe, Programs\cursor\Cursor.exe,
+      # Programs\Windsurf\Windsurf.exe, VSCodium.exe.
+      - '\Code.exe'
+      - '\Code - Insiders.exe'
+      - '\Cursor.exe'
+      - '\Windsurf.exe'
+      - '\VSCodium.exe'
+  expected_writers_mac_helper:
+    # TWO |contains values, not one reshaped pattern. 'Code Helper' is
+    # A7's own measured literal and is left character-for-character
+    # unchanged by the 2026-11-20 round: it matches all four of VS Code's
+    # helper images ("Code Helper", "Code Helper (Renderer)", "Code
+    # Helper (Plugin)", "Code Helper (GPU)") and nothing about VS Code's
+    # behaviour moves here. 'VSCodium Helper' is A8's: the literal "Code
+    # Helper" appears ZERO times in VSCodium's shipped darwin arm64
+    # listing, so the first value excluded NONE of that artefact's four
+    # helper executables ("VSCodium Helper", "VSCodium Helper (GPU)",
+    # "VSCodium Helper (Plugin)", "VSCodium Helper (Renderer)"), all of
+    # which it does contain. A list under one modifier is OR'd, so each
+    # value keeps its own scope and neither widens the other — which is
+    # why this is a list and not a wider single pattern: the two products
+    # share no substring narrower than " Helper", and excluding on that
+    # would exclude the helper process of EVERY Electron application on
+    # the host, a blanket bypass of all three arms. Both values are
+    # unanchored `contains` — the only shape that can cover a trailing
+    # "*" across the parenthesised variants — and that costs what it has
+    # always cost: a dropper that puts either literal anywhere in its own
+    # image path is excluded. That cost was already accepted for 'Code
+    # Helper'; it is now carried twice, and it is the reason this selector
+    # grows by measured literals only.
+    Image|contains:
+      - 'Code Helper'
+      - 'VSCodium Helper'
+  condition: vscode_extensions_root and (index_touch or package_write) and not (expected_writers_named or expected_writers_mac_helper)
+falsepositives:
+  - The editor's own legitimate extension install/update/uninstall/pin —
+    excluded above by `expected_writers_named` (POSIX- and Windows-shaped
+    editor images) and `expected_writers_mac_helper` ("Code Helper*" and,
+    since 2026-11-20, "VSCodium Helper*"); a
+    VS Code-family editor whose image path does not match any entry
+    there (see HONEST SCOPE for the named holes, which include
+    `code-server` on Windows, running as `node.exe` and NOT excluded, and
+    an OSS build writing into `.vscode-oss` that runs as a SHARED system
+    Electron — measured on Arch's `code` 1.138.0-2, which depends on
+    `electron42` and ships no native binary of its own, and which no
+    image name can exclude without excluding every Electron application
+    on the host; VSCodium, the other product sharing that root, IS
+    excluded as of that same measurement — and that enumeration is
+    explicitly not closed) still needs baselining by hand.
+  - A package manager or build tool — npm, node, yarn, pnpm — writing a
+    package.json under one of these eleven roots. NO package-manager
+    exclusion exists in the detection block above, by decision rather
+    than by oversight — the images a package manager runs under
+    (`node`, `npm`, `npx`) are exactly the images a dropper would
+    masquerade as to write this family's own artefact, so excluding
+    them would hand the technique a free bypass for the sake of a false
+    positive that is rare to begin with (a package manager has no
+    reason to run inside an extensions root, and the editor never
+    invokes one there to install an extension). What this leaves is the
+    arm-2 noise named below.
+  - A dotfile-sync tool (chezmoi, GNU Stow, a dotfiles repo's own
+    install script) that happens to materialise a package.json-shaped
+    file under one of these eleven roots for reasons unrelated to VS Code —
+    rare, but not excluded above, since this family's own package_write
+    selector has no way to tell a real extension manifest from any other
+    file sharing that exact name.
+  - Extension marketplace sync/backup tooling (Settings Sync, a profile
+    export/import, a dotfiles-managed extensions list) that reads or
+    rewrites extensions.json outside the editor's own process image.
+level: medium
+tags:
+  - attack.persistence
+  - attack.t1176.002

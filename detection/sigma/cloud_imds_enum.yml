@@ -1,0 +1,81 @@
+title: Cloud Identity Enumeration from Instance Credentials (AWS CloudTrail)
+id: 3d7c9e21-8a45-4f6b-b0c2-6e1d5a9f2c74
+status: experimental
+description: |
+  Detects the AWS arm of the cloud post-exploitation collector (blueprint
+  Sprint 6.3, pkg/cloud): an implant that has landed on an EC2/ECS/EKS workload
+  reads the attached role's temporary credentials from IMDS and immediately uses
+  them to enumerate identity and secrets — STS GetCallerIdentity, Secrets Manager
+  ListSecrets, and (with --dump-secrets) GetSecretValue — all with NO aws-cli on
+  the host (raw SigV4-signed HTTP).
+
+  THE SIGNAL (stateless, what this rule keys on):
+    A single AssumedRole session whose credentials were issued to an EC2 instance
+    profile calling GetCallerIdentity → ListSecrets → GetSecretValue in quick
+    succession. The GetCallerIdentity-then-Secrets pattern is a common "who am I,
+    what can I read" recon burst.
+
+  THE STRONGER SIGNAL (NOT expressible in stateless Sigma — called out honestly):
+    IMDS-issued credentials USED FROM AN IP THAT IS NOT THE INSTANCE'S. That is the
+    real exfiltration tell (an operator replaying stolen role creds off-box) and is
+    a BEHAVIORAL correlation — AWS GuardDuty raises it as
+    `UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.*`. Prefer that
+    finding; this rule is the cheap stateless complement for when GuardDuty is off
+    or you are hunting in raw CloudTrail. See the sourceIPAddress note below.
+
+  CROSS-CLOUD EQUIVALENTS (not in this rule — different logsources):
+    * Azure: Key Vault diagnostic logs — operationName `SecretGet` / `SecretList`
+      by a managed-identity principal it does not normally use. Also AAD sign-in
+      of the managed identity to the Key Vault resource.
+    * Kubernetes: API audit — `selfsubjectrulesreviews` create (the "can-i --list"
+      probe) followed by `get`/`list` on `secrets` by a ServiceAccount, especially
+      from a pod. A SelfSubjectRulesReview is itself a strong recon marker.
+references:
+  - pkg/cloud/aws.go
+  - pkg/cloud/sigv4.go
+  - pkg/command/cloud.go
+  - https://attack.mitre.org/techniques/T1552/005/   # Unsecured Credentials: Cloud Instance Metadata API
+  - https://attack.mitre.org/techniques/T1580/        # Cloud Infrastructure Discovery
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  # Instance-profile-issued session (the creds came from IMDS, not a human/user).
+  instance_creds:
+    userIdentity.type: 'AssumedRole'
+    userIdentity.arn|contains: ':assumed-role/'
+  identity_probe:
+    eventName: 'GetCallerIdentity'
+    eventSource: 'sts.amazonaws.com'
+  secret_access:
+    eventSource: 'secretsmanager.amazonaws.com'
+    eventName:
+      - 'ListSecrets'
+      - 'GetSecretValue'
+      - 'BatchGetSecretValue'
+  # Either the identity self-check OR secret enumeration, from an instance-role
+  # session. Correlate the two in your SIEM (same userIdentity.arn within minutes)
+  # to cut noise — stateless Sigma cannot join them itself.
+  condition: instance_creds and (identity_probe or secret_access)
+fields:
+  - eventName
+  - eventSource
+  - userIdentity.arn
+  - userIdentity.sessionContext.sessionIssuer.arn
+  - sourceIPAddress
+  - userAgent
+falsepositives:
+  - Legitimate apps on the instance that read Secrets Manager via the instance
+    role — this is common and expected. The discriminators are (a) sourceIPAddress
+    NOT matching the instance's own IP/VPC egress (creds used off-box), (b) a
+    GetCallerIdentity immediately preceding first-ever secret access, and (c) a
+    userAgent that is not an AWS SDK/CLI string. Baseline the instance's normal
+    Secrets Manager usage; alert on the deviation.
+level: low
+tags:
+  - attack.credential_access
+  - attack.t1552.005
+  - attack.discovery
+  - attack.t1580

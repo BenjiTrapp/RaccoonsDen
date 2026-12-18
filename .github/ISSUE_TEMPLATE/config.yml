@@ -1,0 +1,15 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 Security vulnerability (in the framework)
+    url: https://github.com/BenjiTrapp/RaccoonsDen/security/advisories/new
+    about: >-
+      Do NOT open a public issue for a security bug in Raccoon's Den. Report it
+      privately via a GitHub security advisory. See SECURITY.md.
+  - name: 🚫 Someone is misusing the tool
+    url: https://github.com/BenjiTrapp/RaccoonsDen/blob/main/SECURITY.md#scope
+    about: >-
+      This project has no abuse/takedown channel. Contact the affected platform,
+      a CERT, or law enforcement — not this tracker.
+  - name: 💬 Questions & discussion
+    url: https://github.com/BenjiTrapp/RaccoonsDen/discussions
+    about: For usage questions, design discussion, and ideas that aren't yet a concrete bug or feature request.

@@ -1,0 +1,21 @@
+<!-- Meta: subject=Sicherheitswarnung: verdächtige Anmeldung erkannt -->
+<!-- Meta: vars=CompanyName,Location,Time,ReviewLink -->
+<html>
+<body style="font-family: 'Segoe UI', Arial, sans-serif; color: #333; margin:0; background:#f3f2f1;">
+<table width="600" cellpadding="0" cellspacing="0" style="margin: 0 auto; background:#ffffff;">
+  <tr><td style="background: #d13438; padding: 20px; color: white;">
+      <h2 style="margin:0;">⚠ {{.CompanyName}} Kontosicherheit</h2>
+  </td></tr>
+  <tr><td style="padding: 30px;">
+      <p>Wir haben eine ungewöhnliche Anmeldung an Ihrem Konto festgestellt:</p>
+      <p><strong>Ort:</strong> {{.Location}}<br>
+         <strong>Zeitpunkt:</strong> {{.Time}}</p>
+      <p>Falls Sie das nicht waren, sichern Sie Ihr Konto bitte umgehend.</p>
+      <p style="text-align: center; margin: 30px 0;">
+          <a href="{{.ReviewLink}}" style="background: #d13438; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px;">Aktivität überprüfen</a>
+      </p>
+      <p style="color: #666; font-size: 12px;">Diese Warnung wurde automatisch generiert.</p>
+  </td></tr>
+</table>
+</body>
+</html>

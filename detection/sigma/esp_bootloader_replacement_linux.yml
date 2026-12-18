@@ -1,0 +1,92 @@
+title: EFI System Partition Bootloader Replacement (Linux, pre-OS-boot persistence)
+id: 6d1f0a3e-8c74-4b2a-9f51-2e7b0c9a4d18
+status: experimental
+description: |
+  Detects a write/rename over the default UEFI bootloader on the mounted EFI
+  System Partition (ESP) — the on-target half of an ESP bootloader-staging
+  primitive (pkg/command/bootstage*.go, peer command `bootstage deploy`): the
+  current \EFI\<distro>\grubx64.efi (or the removable-media fallback
+  \EFI\BOOT\BOOTX64.EFI) is backed up to a sibling ".original" and atomically
+  replaced with an operator-supplied bootloader image. This is pre-OS-boot
+  persistence (MITRE T1542.003 Bootkit); the delivered image typically chains a
+  kernel rootkit (T1014).
+
+  Signals (server/host-side; the client footprint is a plain file write):
+    (1) A create/write/rename whose target is a *.efi (or BOOTX64.EFI) file under
+        the ESP mount (typically /boot/efi/EFI/...) by a process that is NOT the
+        distro's package manager / bootloader installer (grub-install, dpkg,
+        rpm, bootctl, shim-install, fwupd).
+    (2) The staging tell: a NEW sibling file named "<bootloader>.original" and/or
+        a rename from a "*.rdstage" temp onto a *.efi target (the atomic-swap
+        temp suffix used by writeAtomic()).
+    (3) An ESP file write by a long-running non-installer daemon (an implant),
+        rather than during an apt/dnf transaction window.
+references:
+  - pkg/command/bootstage_swap.go
+  - pkg/command/bootstage_linux.go
+  - https://attack.mitre.org/techniques/T1542/003/
+  - https://attack.mitre.org/techniques/T1014/
+author: raccoons-den (paired detection)
+date: 2026/09/30
+# Requires an auditd watch on the ESP, e.g.:
+#   -w /boot/efi/EFI -p wa -k esp_write
+# (adjust the path to the actual ESP mount from `findmnt -t vfat`).
+logsource:
+  product: linux
+  service: auditd
+detection:
+  esp_write:
+    type:
+      - 'SYSCALL'
+      - 'PATH'
+    key: 'esp_write'
+  # (1) the object is an EFI application under the ESP.
+  efi_object:
+    - name|contains: '/EFI/'
+    - name|endswith:
+        - '.efi'
+        - 'BOOTX64.EFI'
+        - 'grubx64.efi'
+  # (2) the staging tells: the saved original and the atomic-swap temp.
+  staging_tell:
+    - name|endswith: '.original'
+    - name|contains: '.rdstage'
+  # legitimate installers/updaters that DO write the ESP — filtered out.
+  known_installers:
+    exe|endswith:
+      - '/grub-install'
+      - '/grub2-install'
+      - '/bootctl'
+      - '/shim-install'
+      - '/fwupd'
+      - '/fwupdmgr'
+      - '/dpkg'
+      - '/rpm'
+  condition: esp_write and (efi_object or staging_tell) and not known_installers
+fields:
+  - exe
+  - comm
+  - name
+  - pid
+  - ppid
+  - key
+falsepositives:
+  - Manual bootloader repair (grub-install run by an admin from a shell) — correlate
+    with an interactive session and a maintenance window.
+  - Firmware/secure-boot updates via fwupd/bootctl — covered by known_installers,
+    but bespoke installers may need adding to the filter.
+  - Kernel-package upgrades that regenerate the loader — occur inside an apt/dnf
+    transaction; baseline the writing process against the package manager.
+level: high
+tags:
+  - attack.persistence
+  - attack.defense_evasion
+  - attack.t1542.003
+  - attack.t1014
+# HOST HUNT — enumerate ESP bootloaders and flag a staged deployment (a sibling
+# "<loader>.original" backup is the bootstage tell):
+#   esp=$(findmnt -no TARGET -t vfat | head -1); esp=${esp:-/boot/efi}
+#   find "$esp" -type f \( -name '*.efi' -o -name '*.original' -o -name '*.rdstage' \) \
+#     -printf '%T+ %s %p\n' | sort
+#   # any "*.efi.original" (or leftover "*.rdstage") next to a loader => investigate;
+#   # compare the live *.efi hash against the distro's shipped shim/grub package.

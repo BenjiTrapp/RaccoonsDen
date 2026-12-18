@@ -1,0 +1,220 @@
+{
+  "note": "Conformance vectors for runtime binary morphing (pkg/morph): the checks a running implant applies to a replacement image, and the lines it produces. NORMATIVE: an implementation is correct when it reproduces every `magic` verdict, every `sha256`, every `prepare` outcome and error string, and both `lines` texts byte for byte. THIS IS THE COMMAND THAT EXECUTES BYTES, so the ORDER is part of the contract: an EMPTY payload is refused first, then the SIGNATURE, and the executable SHAPE last. `unsigned-script` fails both the signature and the shape check and the answer is the signature's — a port that inspected the file first would report on bytes nobody authenticated. `empty-payload` carries a VALID signature over the empty message and is still refused, so a zero-byte file cannot produce a verdict about nothing. THE SIGNATURE COVERS THE RAW FILE BYTES: Ed25519 directly over the payload, no prefix, no domain separator, no hashing by the caller, base64 with the standard alphabet and padding. A port that signed a digest instead verifies nothing and refuses everything, which looks like a key problem rather than a port bug. AN UNDECODABLE SIGNATURE IS THE SAME ERROR AS A WRONG ONE, deliberately: distinguishing them tells a prober which half failed. THE SHAPE CHECK IS NOT A FORMALITY — it is what keeps a valid signature from being permission to exec arbitrary bytes. Five magic families are accepted; `script`, `tiny`, `three-bytes-of-elf` and `garbage` are the rows that keep a port from accepting anything non-empty. Only the first four bytes are read, so the check is a plausibility filter and not a validator: a truncated ELF passes it and fails at exec. `install_steps` records the rename dance in order, because the order is what makes it work on a file that is currently executing, and the rollback is what keeps a failed install from leaving the host with no implant. WHAT THIS FILE DOES NOT DEFINE: the operator-side signing tool; the number of trusted keys (Go tries every baked key and accepts any match, so a variant signed by a second operator is accepted there and an implementation with one key is stricter); the exec mechanism, which has no portable form — the reference uses unix syscall.Exec and refuses outright on Windows (ErrUnsupported); and what the implant's identity does across a morph. Regenerate with: go test ./pkg/morph/ -run TestMorphVectorsFileIsCurrent -update-morph",
+  "constants": {
+    "aside_file_template": "\u003cexe\u003e.old",
+    "check_order": [
+      "empty",
+      "signature",
+      "executable-shape"
+    ],
+    "err_bad_signature": "binary signature verification failed",
+    "err_empty": "empty binary payload",
+    "err_not_executable": "payload does not look like a native executable",
+    "err_unsupported": "runtime morphing not supported on this platform (needs unix syscall.Exec)",
+    "installed_mode": "0755",
+    "magic_bytes_read": 4,
+    "operator_public_key_b64": "YqYRtHLYmw5fyTwGm59wC0xVLVW8Doe1YAjvF7ayvr4=",
+    "read_error_prefix": "read variant: ",
+    "rejected_error_prefix": "morph rejected: ",
+    "signature_encoding": "base64 standard, padded",
+    "signed_bytes": "the raw payload, with no prefix or hashing by the caller",
+    "staged_file_template": ".\u003cbase\u003e.new",
+    "usage": "usage: morph [verify] \u003cpath\u003e \u003csignature-b64\u003e"
+  },
+  "magic": [
+    {
+      "name": "elf",
+      "hex": "7f454c460201",
+      "is_executable": true,
+      "why": "Linux, and the one this core actually ships as"
+    },
+    {
+      "name": "pe",
+      "hex": "4d5a9000",
+      "is_executable": true,
+      "why": "Windows; only the two-byte MZ is checked, so a DOS stub counts"
+    },
+    {
+      "name": "macho-be-ce",
+      "hex": "feedface",
+      "is_executable": true,
+      "why": "Mach-O, big-endian, 32-bit"
+    },
+    {
+      "name": "macho-be-cf",
+      "hex": "feedfacf",
+      "is_executable": true,
+      "why": "Mach-O, big-endian, 64-bit — the last byte differs and BOTH are accepted"
+    },
+    {
+      "name": "macho-le-ce",
+      "hex": "cefaedfe",
+      "is_executable": true,
+      "why": "Mach-O, little-endian, 32-bit"
+    },
+    {
+      "name": "macho-le-cf",
+      "hex": "cffaedfe",
+      "is_executable": true,
+      "why": "Mach-O, little-endian, 64-bit — what a mac build is"
+    },
+    {
+      "name": "macho-fat",
+      "hex": "cafebabe",
+      "is_executable": true,
+      "why": "a universal binary"
+    },
+    {
+      "name": "script",
+      "hex": "23212f62696e2f73680a6563686f2068656c6c6f0a",
+      "is_executable": false,
+      "why": "A SIGNED SHELL SCRIPT IS STILL REFUSED. The shape check is what keeps a valid signature from being permission to exec arbitrary bytes"
+    },
+    {
+      "name": "tiny",
+      "hex": "7f",
+      "is_executable": false,
+      "why": "shorter than four bytes: no magic can be read, so nothing is accepted"
+    },
+    {
+      "name": "three-bytes-of-elf",
+      "hex": "7f454c",
+      "is_executable": false,
+      "why": "one byte short of ELF. A port that compared only what it had would accept this"
+    },
+    {
+      "name": "garbage",
+      "hex": "00010203",
+      "is_executable": false,
+      "why": "four bytes that are no magic"
+    },
+    {
+      "name": "empty",
+      "hex": "",
+      "is_executable": false,
+      "why": "and nothing at all"
+    }
+  ],
+  "digests": [
+    {
+      "name": "empty",
+      "hex": "",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "why": "the SHA-256 of nothing, which is a well-known constant and catches a port that special-cased an empty input"
+    },
+    {
+      "name": "one-byte",
+      "hex": "00",
+      "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "why": "a single zero byte"
+    },
+    {
+      "name": "elf-stub",
+      "hex": "7f454c46020101009090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090",
+      "sha256": "a75addaab7c3ad56fca10928c09f7a4288d3e348b4458294f91acd178fc38e4d",
+      "why": "the payload the prepare vectors use, so its digest can be cross-checked"
+    }
+  ],
+  "prepare": [
+    {
+      "name": "signed-elf-is-accepted",
+      "payload_hex": "7f454c46020101009090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090",
+      "signature_b64": "1FnED+/CvdCwFdCCwZv1PBf1iFztSHqg9NhOKBLzG8XF+RXqY9N7moI5ovhdzFNMg/3sUVpJ0PEUBbdn05d+BA==",
+      "error": "",
+      "why": "the only accepting case: a valid signature over a plausible executable"
+    },
+    {
+      "name": "empty-payload",
+      "payload_hex": "",
+      "signature_b64": "KrEL9dKIxGAmGinbebG0o24kFtffifQYpVTp2Wgivv1w/0DmC2z3a1XsW4XzMBPALSwlANgTruc0XbbbxrATAw==",
+      "error": "empty binary payload",
+      "why": "REFUSED BEFORE THE SIGNATURE, even though this signature is valid over the empty message. A zero-byte file must not reach the signature check and produce a verdict about nothing"
+    },
+    {
+      "name": "wrong-signature",
+      "payload_hex": "7f454c46020101009090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090",
+      "signature_b64": "xMU8gn46ff/hOSWTY7q2hDWKaw8SWxNqTqCbAu+63UGDH/LiHaCeI/pWUJZfY2kntMoue5Fv3kk/4kBN1xO8DQ==",
+      "error": "binary signature verification failed",
+      "why": "a valid signature over DIFFERENT bytes: the payload is what is signed"
+    },
+    {
+      "name": "signature-not-base64",
+      "payload_hex": "7f454c46020101009090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090",
+      "signature_b64": "not!base64",
+      "error": "binary signature verification failed",
+      "why": "an undecodable signature is the SAME error as a wrong one. A port that distinguished them would tell a prober which half failed"
+    },
+    {
+      "name": "signature-empty",
+      "payload_hex": "7f454c46020101009090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090",
+      "signature_b64": "",
+      "error": "binary signature verification failed",
+      "why": "and so is no signature at all"
+    },
+    {
+      "name": "unsigned-script",
+      "payload_hex": "23212f62696e2f73680a6563686f2068656c6c6f0a",
+      "signature_b64": "",
+      "error": "binary signature verification failed",
+      "why": "THE ORDERING VECTOR. This payload fails BOTH checks, and the answer is the signature's — so a port that looked at the file's shape first would report on bytes nobody authenticated"
+    },
+    {
+      "name": "signed-script",
+      "payload_hex": "23212f62696e2f73680a6563686f2068656c6c6f0a",
+      "signature_b64": "xMU8gn46ff/hOSWTY7q2hDWKaw8SWxNqTqCbAu+63UGDH/LiHaCeI/pWUJZfY2kntMoue5Fv3kk/4kBN1xO8DQ==",
+      "error": "payload does not look like a native executable",
+      "why": "and with the signature valid, the shape check speaks: a signature is not permission to exec anything"
+    },
+    {
+      "name": "signed-three-bytes",
+      "payload_hex": "7f454c",
+      "signature_b64": "sgttwJv00JIkPadLcS4pYGn5rxGEtbDnaK/ujMb/dqnfSzZfuya3Z4kem8AWoe5puktMV2QKcRCF3V+Wu+FFCg==",
+      "error": "payload does not look like a native executable",
+      "why": "signed, non-empty, and too short to carry a magic"
+    }
+  ],
+  "lines": [
+    {
+      "name": "verify-dry-run",
+      "path": "/tmp/variant",
+      "size": 64,
+      "digest": "a75addaab7c3ad56fca10928c09f7a4288d3e348b4458294f91acd178fc38e4d",
+      "text": "verified: /tmp/variant (64 bytes, sha256 a75addaab7c3ad56fca10928c09f7a4288d3e348b4458294f91acd178fc38e4d) — signature OK, executable OK; ready to morph",
+      "why": "the ONE line `morph verify` produces. It carries an em dash and two commas and an operator greps it, so it is compared whole"
+    },
+    {
+      "name": "swap-notice",
+      "path": "",
+      "size": 64,
+      "digest": "a75addaab7c3ad56fca10928c09f7a4288d3e348b4458294f91acd178fc38e4d",
+      "text": "morph: swapping to 64-byte variant (sha256 a75addaab7c3ad56fca10928c09f7a4288d3e348b4458294f91acd178fc38e4d), re-executing in place now",
+      "why": "emitted out of band immediately before the re-exec, because the process image is replaced and the ordinary reply never fires. With no progress sink it goes nowhere and the operator sees the implant reconnect — the reference's behaviour, not a gap in it"
+    }
+  ],
+  "install_steps": [
+    {
+      "step": "1-stage",
+      "what": "write the new bytes to a sibling temp file `.\u003cbase\u003e.new` in the executable's own directory, mode 0755 — the same directory means the same filesystem, so the rename below cannot fail across devices"
+    },
+    {
+      "step": "2-move-aside",
+      "what": "rename the live executable to `\u003cexe\u003e.old`, which unlinks the directory entry while the running text stays mapped by inode — this is what makes the swap possible on a file that is executing"
+    },
+    {
+      "step": "3-install",
+      "what": "rename the staged file into the executable's path"
+    },
+    {
+      "step": "4-cleanup",
+      "what": "best-effort remove `\u003cexe\u003e.old`, and chmod the new image 0755"
+    },
+    {
+      "step": "5-exec",
+      "what": "re-exec the executable path with the ORIGINAL argv and environment, so an argv disguise and the operator's flags survive the morph"
+    },
+    {
+      "step": "rollback",
+      "what": "if step 3 fails, rename `\u003cexe\u003e.old` back into place and remove the staged file, so the implant keeps running the old image rather than none"
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+\section{Attack Narrative}
+
+This narrative is chronological and states the reasoning before the command:
+that is the only way to judge which decisions made the path cheap and which were
+interchangeable. The journal entries captured while the engagement was running
+are attached as section~\ref{sec:journal} and are the raw material for this
+chapter.
+
+\subsection{Threat model}
+
+The engagement emulated an adversary with the capability and intent described
+below. Modelling the adversary before execution is what keeps a red team
+engagement from drifting into an unfocused test of whatever happened to be
+reachable: the model decides which routes are in character and which are not.
+
+For this engagement that meant: no zero-day, no bespoke exploit code, no
+supply-chain compromise. The modelled adversary buys access or phishes it, then
+works with what the environment hands them, and would rather stay quiet for a
+long time than be fast and loud. That is deliberately the cheapest and also the
+most common class of adversary --- and it was enough.
+
+\input{generated/threat}
+
+\subsection{Scenario}
+
+\textbf{Day 1 --- access.} The first phishing wave (eight recipients in
+IT-adjacent roles) produced no click. The second went to twelve recipients in
+financial accounting and used the \emph{internal} mail relay, so the mail passed
+neither SPF nor DMARC checks and was delivered without an external-sender
+banner. Two clicks within nine minutes, one loader execution on
+\texttt{FIBU-W041}. What is notable is not the click rate but that routing
+through an internal relay bypassed the usual warnings --- the users saw an
+internal mail because it was an internal mail.
+
+\textbf{Day 1 --- channel.} The beacon interval was set to 45~seconds with
+30~\% jitter so the pattern would not stand out from the baseline. No alert in
+the SIEM console up to this point. That belongs in the discussion of the
+detection gap rather than in a success report: outbound HTTPS to a CDN-fronted
+endpoint was neither restricted nor inspected (\rdAssessment-004).
+
+\textbf{Day 2 --- credentials, first attempt.} The obvious next step would have
+been to read credentials out of the logon service's memory. The attempt via
+\texttt{comsvcs.dll MiniDump} was blocked immediately and reported to the SOC.
+That is the single best observation of this engagement
+(\rdAssessment-005) --- and the point at which the path changed: from here on
+the directory itself was queried rather than memory.
+
+\textbf{Day 2 --- credentials, second attempt.} Querying for accounts with a
+service principal name is available to any authenticated user and raises no
+alert distinguishable from normal Kerberos traffic. What came back included
+\texttt{svc\_t24\_batch}, with an SPN on \texttt{t24db01}. The encrypted ticket
+was broken offline in 41~minutes; the password was nine characters long
+(\rdAssessment-001). The account is a member of \texttt{T24~Admins}.
+
+\textbf{Day 3 --- lateral movement.} In parallel the \texttt{NETLOGON} share was
+read, which is readable by every domain user. A logon script contained a
+\texttt{net use} with the cleartext password of \texttt{backup\_op}, an account
+with local administrator rights on 63~servers (\rdAssessment-002). That made
+\texttt{t24db01} reachable over SMB --- with no further cracking and no exploit.
+
+\textbf{Day 4 --- Tier~0.} Unconstrained delegation was enabled on
+\texttt{PRINT-01}. A forced authentication against \texttt{DC02} placed a TGT
+for the domain controller account into the cache. From that point the path to
+Domain~Admin was short and was not developed further, because it was no longer
+needed for the engagement objective --- the Tier-0 position is therefore
+recorded in the Attack Flow as \emph{in progress} rather than completed.
+
+\textbf{Day 4 --- objective and boundary.} The SWIFT gateway was reachable from
+the position held and the release process was visible. It was \emph{not}
+touched: triggering a transaction was outside the scope authorised in writing.
+That sentence is here explicitly, because a report which does not name the
+boundary reads like a control that held --- and that would mislead the defending
+side.
+
+\subsection{What did not work}
+
+Three things, because a scenario that lists only successes reads like luck:
+
+\begin{itemize}
+  \item The first phishing wave, to IT-adjacent roles, produced no click.
+        Awareness there is working.
+  \item Memory access against the logon service was blocked and reported
+        (\rdAssessment-005). The path had to change.
+  \item One action carrying an availability risk was put to the white cell and
+        not approved; it was not executed. The path in question therefore
+        remains untested and is not reported as safe.
+\end{itemize}

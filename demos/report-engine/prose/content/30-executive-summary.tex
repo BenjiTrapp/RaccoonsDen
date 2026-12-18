@@ -1,0 +1,79 @@
+\section{Executive Summary}
+
+\textbf{The engagement objective was reached.} Access to the SWIFT release
+process is demonstrated; no transaction was triggered, as agreed. Four working
+days passed between the first clicked mail and a Tier-0 position, without using
+a single software vulnerability --- the path consisted entirely of
+configuration, password quality and account hygiene.
+
+\textbf{The path.} An internal phishing mail yielded a workstation in financial
+accounting. From there a service account with a service principal name was
+visible, whose nine-character password was broken offline in 41~minutes. That
+account was a member of a group with administrative access to the core banking
+system; a cleartext password in a logon script on a share readable by every
+domain user then yielded local administrator rights on 63~servers. Three
+decisions made this path cheap, and all three are older than this engagement:
+
+\begin{itemize}
+  \item a service account with an SPN and a password that can be broken offline
+        (\rdAssessment-001),
+  \item credentials in cleartext in a script on a readable share
+        (\rdAssessment-002),
+  \item a second logon path with no second factor, kept for legacy clients
+        (\rdAssessment-003).
+\end{itemize}
+
+\textbf{Was it seen?} Partly, and in the right place. The attempt to copy
+credentials out of the logon service's memory was blocked by the EDR and
+reported to the SOC within roughly 90~seconds (\rdAssessment-005) --- that is a
+control that works, and it is reported here as one. Everything before it stayed
+invisible: the phishing delivery through the internal relay, the loader
+execution, six days of command-and-control over HTTPS to a CDN-fronted endpoint
+(\rdAssessment-004) and the requesting of the Kerberos tickets. The gap is not
+in the response but in the visibility ahead of the endpoint event.
+
+\textbf{What would have ended the path?} The earliest point at which a control
+that already exists would have done it: a password for
+\texttt{svc\_t24\_batch} that cannot be broken offline. A group managed service
+account would have ended the entire path described here after step~2, with no
+further product and no project. The second-earliest point: MFA on \emph{every}
+logon path, not only on the modern one.
+
+\section{Summary of Recommendations}
+
+\subsection{Immediate actions}
+
+\begin{itemize}
+  \item Move \texttt{svc\_t24\_batch} to a group managed service account; until
+        then, set the password to at least 25~characters
+        (\rdAssessment-001).
+  \item Remove the cleartext password from \texttt{map.cmd}, rotate the
+        \texttt{backup\_op} account and reduce its local administrator rights to
+        the servers that actually need them (\rdAssessment-002).
+  \item Enforce MFA on the VPN portal's L2TP/IPsec path, or switch the path off
+        (\rdAssessment-003).
+\end{itemize}
+
+\subsection{Structural recommendations}
+
+\begin{itemize}
+  \item \textbf{Move visibility ahead of the endpoint.} The one action that was
+        detected was an endpoint action. Outbound HTTPS with no domain allowlist
+        and no inspection was an open channel for six days; an egress policy is
+        more effective here than another endpoint rule (\rdAssessment-004).
+  \item \textbf{Treat service accounts as their own class of account.} Not just
+        this one: an inventory of every account with an SPN, with password age
+        and group membership, makes visible the class of finding that
+        \rdAssessment-001 is only one example of.
+  \item \textbf{Inventory readable shares as attack surface.}
+        \texttt{NETLOGON} and comparable shares are readable by every domain
+        user. A regular scan for credentials in scripts costs little and finds
+        exactly the cases that made this engagement cheap.
+  \item \textbf{Keep the control that worked.} The EDR rule that blocked the
+        LSASS access is the best thing this engagement found. It should be
+        explicitly re-checked on future baseline changes (\rdAssessment-005).
+\end{itemize}
+
+\subsection{Severity distribution}
+
+\input{generated/severity}

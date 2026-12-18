@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "tdc": {
+      "command": "python",
+      "args": ["X:/GitHub/transportable-detonation-chamber/mcp/launch.py"],
+      "env": {}
+    }
+  }
+}

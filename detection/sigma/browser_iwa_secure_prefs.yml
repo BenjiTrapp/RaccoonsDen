@@ -1,0 +1,143 @@
+title: Chrome Secure Preferences Tampering & Isolated-Web-App Dev-Mode Abuse
+id: 4f8c2a19-6b3d-4e57-9a12-7c0e5f9b1d84
+status: experimental
+description: |
+  Detects the file-modification side of the Browser Attacks IWA "real profile"
+  install (pkg/tunnel: secureprefs.go / profile_install.go), a clean-room Go port
+  of the SilentChrome-BOF technique. To make an Isolated Web App (the ligolo-iwa
+  tunnel) install into the user's LIVE Chrome profile and suppress the developer-
+  mode warning, the tool:
+    * writes Chrome's "Secure Preferences" / "Preferences" / "Local State" files
+      from a process that is NOT chrome.exe,
+    * sets extensions.ui.dev_mode_warning_snooze_end_time to the far-future
+      sentinel 99999999998000000,
+    * adds isolated-web-app-dev-mode to Local State enabled_labs_experiments,
+    * recomputes the per-pref HMAC and the protection.super_mac so Chrome accepts
+      the edit instead of resetting it.
+
+  This generalizes to any tool that tampers with Chrome pref files out-of-band
+  (extension sideloading, preference-hijack persistence): the load-bearing IOCs
+  are a non-browser writer of "Secure Preferences" and the snooze sentinel.
+
+  CORRELATION: pair the file-write rule (Sysmon EID 11) with a subsequent
+  chrome.exe launched with --install-isolated-web-app-from-file / a temp
+  --user-data-dir (see the second rule below) — together they distinguish an
+  operator implant from a user toggling chrome://flags by hand.
+
+  HONEST SCOPE / what this does NOT catch:
+    * The super-MAC recompute is invisible on disk beyond the value change; there
+      is no separate event for "MAC was recomputed". Detection relies on WHO
+      wrote the file and the sentinel value, not on MAC validity.
+    * `temp` profile mode writes to a throwaway --user-data-dir under %TEMP%,
+      NOT the real profile — the "Secure Preferences write" selector below will
+      not fire for it; catch that path via the process-launch rule instead.
+    * On Chromium (empty seed) the edit persists even without the correct seed;
+      on Google Chrome the operator must supply the extracted seed (documented
+      rest-gap in secureprefs.go). Either way the file WRITE still occurs, so
+      this rule fires regardless of whether the MAC was ultimately valid.
+  PREREQUISITES (honest):
+    * Sysmon (or EDR) file-create/modify telemetry (EID 11) with the Chrome User
+      Data path in scope. Without file-write telemetry this rule is blind; fall
+      back to the process-launch companion rule.
+references:
+  - pkg/tunnel/secureprefs.go
+  - pkg/tunnel/profile_install.go
+  - https://github.com/ChoiSG/SilentChrome-BOF
+  - https://attack.mitre.org/techniques/T1176/            # Browser Extensions
+  - https://attack.mitre.org/techniques/T1112/            # Modify Registry/Config
+  - https://attack.mitre.org/techniques/T1554/            # Compromise Client Software Binary
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: file_event         # Sysmon Event ID 11
+detection:
+  pref_file_write:
+    TargetFilename|contains:
+      - '\User Data\Default\Secure Preferences'
+      - '\User Data\Default\Preferences'
+      - '\User Data\Local State'
+    TargetFilename|contains:
+      - '\Google\Chrome\'
+      - '\Microsoft\Edge\'
+      - '\Chromium\'
+  the_browser_itself:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\chromium.exe'
+  condition: pref_file_write and not the_browser_itself
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - Enterprise policy tooling / GPO clients and some management agents rewrite
+    Chrome preference files. Baseline the expected writer processes (e.g. the
+    GPO/registry.pol applier) and alert on unexpected images (rundll32, cmd,
+    powershell, unknown binaries) writing Secure Preferences.
+level: high
+tags:
+  - attack.persistence
+  - attack.defense_evasion
+  - attack.t1176
+  - attack.t1112
+  - attack.t1554
+---
+title: Chrome Launched for Isolated-Web-App Install / Dev-Mode (ligolo-iwa tunnel)
+id: 8d1e7b52-3c94-4a08-b6f1-2e5a9c04d7f3
+status: experimental
+description: |
+  Process-launch companion to the Secure-Preferences file rule. The Browser
+  Attacks IWA deploy (pkg/tunnel/chrome.go LaunchChromeWithIWA) starts Chrome
+  with the tell-tale flags used to sideload the ligolo-iwa Isolated Web App:
+    --install-isolated-web-app-from-file=<...>.swbn
+    --enable-features=IsolatedWebApps,IsolatedWebAppDevMode
+  In `temp` profile mode it also points --user-data-dir at a fresh chrome-iwa-*
+  directory under %TEMP%. These flags are essentially never present in a normal
+  user-initiated Chrome start.
+
+  This catches BOTH profile modes: `temp` (throwaway --user-data-dir, which the
+  file-write rule misses) and `real` (live profile). Correlate a hit here with
+  the file-write rule for a high-confidence real-profile-implant verdict.
+
+  HONEST SCOPE:
+    * A user genuinely developing an IWA via chrome://flags will also produce
+      IsolatedWebAppDevMode — treat --install-isolated-web-app-from-file
+      (automated sideload of a bundle file) as the higher-signal token.
+    * Requires process-creation logging WITH command line (Sysmon EID 1 or
+      Security 4688 with cmdline auditing). Without cmdline capture this is blind.
+references:
+  - pkg/tunnel/chrome.go
+  - pkg/tunnel/deploy.go
+  - https://attack.mitre.org/techniques/T1218/            # System Binary Proxy Execution
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: process_creation   # Sysmon EID 1 / Security 4688
+detection:
+  chrome_proc:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+  iwa_flags:
+    CommandLine|contains:
+      - '--install-isolated-web-app-from-file'
+      - 'IsolatedWebAppDevMode'
+  condition: chrome_proc and iwa_flags
+fields:
+  - CommandLine
+  - Image
+  - ParentImage
+  - User
+falsepositives:
+  - IWA developers using chrome://flags/#enable-isolated-web-app-dev-mode. Prefer
+    the --install-isolated-web-app-from-file token and correlate with a temp
+    --user-data-dir and/or the Secure Preferences write rule.
+level: high
+tags:
+  - attack.command_and_control
+  - attack.defense_evasion
+  - attack.t1090            # Proxy / tunneling
+  - attack.t1218

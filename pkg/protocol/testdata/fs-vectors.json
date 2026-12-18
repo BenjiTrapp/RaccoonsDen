@@ -1,0 +1,758 @@
+{
+  "note": "Conformance vectors for the per-stream ephemeral key agreement (pkg/protocol/fs.go): the 37-byte handshake frame, the session key, and the ChaCha20-Poly1305 session. Emitted by Go and checked against by Go and by core-rs; this file is the contract and prose is not.\n\nTHE TRAP. The session key is FULL HKDF-SHA256, Extract THEN Expand: the PRK is HMAC(salt, dh_secret) and the key is Expand(PRK, info). pkg/keyderiv, by contrast, is Expand ONLY, and a port that carries that habit across derives expand_only_key_hex instead of session_key_hex: a plausible key that matches nothing. Both are in the file so the difference is checkable. The salt is keyderiv.Key32(psk, \"fs-handshake\"); info is the label, then the INITIATOR's public, then the RESPONDER's, whichever side is computing it.\n\nWHAT THE FILE PINS. handshakes: complete transcripts with BOTH ephemeral private keys fixed (they are throwaway test keys: an implementation must never hard-code one, and a fixed key is exactly what a test seam may accept and production must not): the two frames, the DH secret, the salt, the PRK, the info, the key, and the sealed messages in both directions. One transcript swaps the two private keys, so the same DH secret is derived but with the info in the other order, and one changes only the PSK. nonces: the 12 bytes for a direction and a counter, including counters above 2^32. cases: what each side does with a frame it is handed, accepted or refused, with the local cause and, for an accepted one, the frame it answers with and the first bytes it seals. recognition: which opened frames carry the magic. sequences: what a session does with a ciphertext delivered out of order, twice, or to the wrong side. The refusal causes are for whoever runs the mesh and never for anything that leaves the process.\n\nWHAT THE FILE DELIBERATELY DOES NOT DEFINE. (1) Randomness: a real ephemeral key is 32 fresh random bytes per stream and per side and is discarded with the stream; that is what forward secrecy IS. (2) Authentication: the exchange is unauthenticated by itself. The frames travel inside the PSK envelope (sealWire/openWire) and the transport already authenticates the peer; the PSK enters the salt only as binding. A composition that sends these frames in the clear has a handshake anyone can man-in-the-middle; do not add an authentication step Go does not have, and do not drop the envelope either. (3) The envelope and the framing around the 37 bytes. (4) The fallback: a responder tells a legacy initiator by the ABSENCE of the magic (recognition) and handles the frame as an ordinary message; an FS initiator talking to a legacy responder fails the handshake and the caller falls back to the PSK envelope. Neither is a property of the key agreement. (5) PSK rotation: both sides bind the PSK they hold at handshake time, so across a rotation the handshake completes and the keys differ; the first open fails. (6) Which side speaks first: the initiator sends, the responder answers, and nothing is sent by a responder that refused.\n\nWHERE GO IS NOT THE REQUIREMENT. frame_divergences: Go ignores any bytes after the 37th; a conforming implementation refuses a frame that is not exactly 37 bytes, because the frame is fixed length and a trailing byte is a free, unauthenticated channel. counter_divergence: Go's 64-bit counters wrap silently, which reuses a (key, nonce) pair at message 2^64; a conforming implementation refuses to seal or open once the counter is exhausted. cases with go_wrote_frame_hex: when the peer's public is a low-order point Go has ALREADY written its own ephemeral public to the stream when the DH fails, so a prober learns a responder's key from a refusal; a conforming implementation emits nothing for a handshake it refuses. Whoever composes a responder from the cases alone and writes first reproduces that. The all-zero public is refused at parse in Go; the other low-order points (u = 1, the order-8 points, p-1) pass parse and are refused only because the DH output is all zero, which a port must check too (cause low_order_point). The file pins the all-zero public and these three and does not claim a full small-subgroup check, which X25519 does not need.",
+  "constants": {
+    "handshake_len": 37,
+    "magic_hex": "f54653",
+    "version": 1,
+    "role_initiator": 0,
+    "role_responder": 1,
+    "public_key_len": 32,
+    "salt_label": "fs-handshake",
+    "info_label": "sync-mesh/fs-session/v1",
+    "key_len": 32,
+    "nonce_len": 12,
+    "tag_len": 16
+  },
+  "handshakes": [
+    {
+      "name": "typical",
+      "why": "an ordinary exchange: the initiator holds key A, the responder key B. Each direction's two messages show the counter starting at 0 and rising by one, the direction byte, and that a message is empty-plaintext-safe (a bare 16-byte tag)",
+      "psk": "fs-vectors-psk",
+      "initiator_private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "responder_private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "initiator_public_hex": "d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "responder_public_hex": "493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "initiator_frame_hex": "f546530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "responder_frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "salt_hex": "cb73841ff07746e00c7b58108ac7cc60a7ca0fe7a787af7e4e11adc26541adea",
+      "dh_secret_hex": "e4b59875ffce45128f49137d01565539d24e319ec3796eda598ed17ceccf7c70",
+      "prk_hex": "61e429324b3d3c367bcc1bca3ca3816b0af8bff70c18bccd397cd8fa7b44183e",
+      "info_hex": "73796e632d6d6573682f66732d73657373696f6e2f7631d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "session_key_hex": "b15b56aa82cfc2497bbe8cd8266fe30513fffaba363d1c14910c42a471462ab0",
+      "expand_only_key_hex": "c260af477758bfbccff018a8f6d360a5a334a135faf142f4210fbe8fba0fd2ad",
+      "messages": [
+        {
+          "from": "initiator",
+          "counter": 0,
+          "plaintext_hex": "66697273742066726f6d2074686520696e69746961746f72",
+          "nonce_hex": "000000000000000000000000",
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9125"
+        },
+        {
+          "from": "initiator",
+          "counter": 1,
+          "plaintext_hex": "",
+          "nonce_hex": "000000000000000000000001",
+          "ciphertext_hex": "308ebb2a37cae337b46975fe3bb59396"
+        },
+        {
+          "from": "responder",
+          "counter": 0,
+          "plaintext_hex": "66697273742066726f6d2074686520726573706f6e646572",
+          "nonce_hex": "010000000000000000000000",
+          "ciphertext_hex": "6df40d1bef06dcf2e4b9115e000f3deaa59c848e78ba21b6bb220a3c37772f233620f40a36303d66"
+        },
+        {
+          "from": "responder",
+          "counter": 1,
+          "plaintext_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+          "nonce_hex": "010000000000000000000001",
+          "ciphertext_hex": "ff192add826b8d7da0b1b9cc2fb76ee39ccc1fd313430ae9ec7b2b48b51da2e56c3ffe047f9876afe37980581f43389c88"
+        }
+      ]
+    },
+    {
+      "name": "private_keys_swapped",
+      "why": "the SAME two ephemeral keys with the roles exchanged: the DH secret is identical to typical's but the initiator's public now comes first in info, so the key differs. An implementation that puts 'mine' before 'theirs', or sorts the publics, derives the typical key on one of the two sides and cannot interoperate",
+      "psk": "fs-vectors-psk",
+      "initiator_private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "responder_private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "initiator_public_hex": "493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "responder_public_hex": "d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "initiator_frame_hex": "f546530100493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "responder_frame_hex": "f546530101d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "salt_hex": "cb73841ff07746e00c7b58108ac7cc60a7ca0fe7a787af7e4e11adc26541adea",
+      "dh_secret_hex": "e4b59875ffce45128f49137d01565539d24e319ec3796eda598ed17ceccf7c70",
+      "prk_hex": "61e429324b3d3c367bcc1bca3ca3816b0af8bff70c18bccd397cd8fa7b44183e",
+      "info_hex": "73796e632d6d6573682f66732d73657373696f6e2f7631493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531dd89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "session_key_hex": "6313aafc74ffc613ea6a30e3b1ccea5e3381a41fe472edef398803758f23b27c",
+      "expand_only_key_hex": "5f18e11d6a86a2155e8f77a587bd79c30e71a55c070694f40d3f4d7ed07b63b4",
+      "messages": [
+        {
+          "from": "initiator",
+          "counter": 0,
+          "plaintext_hex": "66697273742066726f6d2074686520696e69746961746f72",
+          "nonce_hex": "000000000000000000000000",
+          "ciphertext_hex": "7bd6a3408dd1ee9c36c20eaed82e4f61ba3e9f365f25fd34df182aed05c65d66a6eacb87dd9c51e9"
+        },
+        {
+          "from": "initiator",
+          "counter": 1,
+          "plaintext_hex": "",
+          "nonce_hex": "000000000000000000000001",
+          "ciphertext_hex": "a1f92113d0e5c262fb93bfaef3ba0ed7"
+        },
+        {
+          "from": "responder",
+          "counter": 0,
+          "plaintext_hex": "66697273742066726f6d2074686520726573706f6e646572",
+          "nonce_hex": "010000000000000000000000",
+          "ciphertext_hex": "b7e1f6e6f828d8dc4efff37bd65054ac83de8177c4e48779c921a2738a65b29abb2462dbd0c486be"
+        },
+        {
+          "from": "responder",
+          "counter": 1,
+          "plaintext_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+          "nonce_hex": "010000000000000000000001",
+          "ciphertext_hex": "1663397280a8c13561e0be77316d3445b4744d025691964d3c7a3e8ac5dd71c050ab044467cea4e993f8045e244daeeba4"
+        }
+      ]
+    },
+    {
+      "name": "other_psk_same_keys",
+      "why": "the SAME ephemeral keys as typical under another PSK: the frames and the DH secret are unchanged and only the key moves, which is the PSK binding in the salt",
+      "psk": "fs-vectors-other-psk",
+      "initiator_private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "responder_private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "initiator_public_hex": "d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "responder_public_hex": "493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "initiator_frame_hex": "f546530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "responder_frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "salt_hex": "a9eb9d894b000348b83203ace55ab1dfdee2b4b6607ea12aef392d0e5c488169",
+      "dh_secret_hex": "e4b59875ffce45128f49137d01565539d24e319ec3796eda598ed17ceccf7c70",
+      "prk_hex": "1222c477c119dcf9716d23ea0a485adc57e4fa09508d4be48d094c99327b90d2",
+      "info_hex": "73796e632d6d6573682f66732d73657373696f6e2f7631d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "session_key_hex": "628706f843ce8b4932bbab63858ddb403ecf502de026fe3eee3cc4155834fce0",
+      "expand_only_key_hex": "c260af477758bfbccff018a8f6d360a5a334a135faf142f4210fbe8fba0fd2ad",
+      "messages": [
+        {
+          "from": "initiator",
+          "counter": 0,
+          "plaintext_hex": "66697273742066726f6d2074686520696e69746961746f72",
+          "nonce_hex": "000000000000000000000000",
+          "ciphertext_hex": "4651806e3a457a4d792f66990c0d5c5ff15fdd3d69a2a2d4173bbd4733049cd77f52045ce71fbe3b"
+        },
+        {
+          "from": "initiator",
+          "counter": 1,
+          "plaintext_hex": "",
+          "nonce_hex": "000000000000000000000001",
+          "ciphertext_hex": "2354c5f21e018e5a78603f6835a18ad4"
+        },
+        {
+          "from": "responder",
+          "counter": 0,
+          "plaintext_hex": "66697273742066726f6d2074686520726573706f6e646572",
+          "nonce_hex": "010000000000000000000000",
+          "ciphertext_hex": "4889616da22064f08d962ecc11dab05c7b7f664dbf0f1ad49a2855b47fb4d037a3cba1a523343a3a"
+        },
+        {
+          "from": "responder",
+          "counter": 1,
+          "plaintext_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+          "nonce_hex": "010000000000000000000001",
+          "ciphertext_hex": "abed67999ed6fae95f0ecb2c1d91bb2c2c56683b89565815310523134132eac828078a204589224218e2e78482a3358ba0"
+        }
+      ]
+    }
+  ],
+  "nonces": [
+    {
+      "direction": 0,
+      "counter": 0,
+      "nonce_hex": "000000000000000000000000"
+    },
+    {
+      "direction": 1,
+      "counter": 0,
+      "nonce_hex": "010000000000000000000000"
+    },
+    {
+      "direction": 0,
+      "counter": 1,
+      "nonce_hex": "000000000000000000000001"
+    },
+    {
+      "direction": 1,
+      "counter": 1,
+      "nonce_hex": "010000000000000000000001"
+    },
+    {
+      "direction": 0,
+      "counter": 255,
+      "nonce_hex": "0000000000000000000000ff"
+    },
+    {
+      "direction": 1,
+      "counter": 255,
+      "nonce_hex": "0100000000000000000000ff"
+    },
+    {
+      "direction": 0,
+      "counter": 256,
+      "nonce_hex": "000000000000000000000100"
+    },
+    {
+      "direction": 1,
+      "counter": 256,
+      "nonce_hex": "010000000000000000000100"
+    },
+    {
+      "direction": 0,
+      "counter": 4294967295,
+      "nonce_hex": "0000000000000000ffffffff"
+    },
+    {
+      "direction": 1,
+      "counter": 4294967295,
+      "nonce_hex": "0100000000000000ffffffff"
+    },
+    {
+      "direction": 0,
+      "counter": 4294967296,
+      "nonce_hex": "000000000000000100000000"
+    },
+    {
+      "direction": 1,
+      "counter": 4294967296,
+      "nonce_hex": "010000000000000100000000"
+    },
+    {
+      "direction": 0,
+      "counter": 72623859790382856,
+      "nonce_hex": "000000000102030405060708"
+    },
+    {
+      "direction": 1,
+      "counter": 72623859790382856,
+      "nonce_hex": "010000000102030405060708"
+    },
+    {
+      "direction": 0,
+      "counter": 18446744073709551615,
+      "nonce_hex": "00000000ffffffffffffffff"
+    },
+    {
+      "direction": 1,
+      "counter": 18446744073709551615,
+      "nonce_hex": "01000000ffffffffffffffff"
+    }
+  ],
+  "cases": [
+    {
+      "name": "responder_valid_public_with_top_bit_set",
+      "why": "the initiator's public with bit 255 set: X25519 masks that bit, so the DH is the same as for the plain public, but info carries the bytes as SENT. A port that normalises the bit before building info derives another key; one that rejects the frame refuses a peer Go accepts",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ffe6",
+      "want": "accepted",
+      "answer_frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "probe_plaintext_hex": "70726f6265",
+      "probe_ciphertext_hex": "1dc30f47753f155017c81da96e9fbde7e75f54a561",
+      "session_key_hex": "d4b7fca09c2141d8fe7517ca6e733859e5a90861ca78a6710854a0b7ca24996d"
+    },
+    {
+      "name": "responder_short",
+      "why": "36 bytes: the last public-key byte is missing",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff",
+      "want": "refused",
+      "cause": "length",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_empty",
+      "why": "no bytes",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "",
+      "want": "refused",
+      "cause": "length",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_magic_only",
+      "why": "exactly the magic: it is recognised as a handshake and is far too short to be one",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f54653",
+      "want": "refused",
+      "cause": "length",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_bad_magic_first_byte",
+      "why": "0x01 where 0xF5 should be",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "0146530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "magic",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_bad_magic_last_byte",
+      "why": "only the last magic byte differs: the whole prefix is compared, not its first byte",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546580100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "magic",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_legacy_message",
+      "why": "40 bytes that begin like a wire Message (0x01): not a handshake, so the responder refuses it HERE and the caller treats the frame as an ordinary message (see recognition)",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "01202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546",
+      "want": "refused",
+      "cause": "magic",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_version_0",
+      "why": "version 0",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530000d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "version",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_version_2",
+      "why": "version 2: a later version is refused, not downgraded",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530200d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "version",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_version_255",
+      "why": "version 255",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f54653ff00d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "version",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_zero_public",
+      "why": "an all-zero public key",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f5465301000000000000000000000000000000000000000000000000000000000000000000",
+      "want": "refused",
+      "cause": "zero_key",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_role_responder",
+      "why": "the first frame claims to be the responder's",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530101d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "role",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_role_2",
+      "why": "an unknown role: anything but 0 is refused",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530102d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "role",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_short_beats_magic",
+      "why": "wrong magic AND short: the length check comes first, so the cause is length",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "0146530100d89e3bad79437dbed9f843418304f4",
+      "want": "refused",
+      "cause": "length",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_magic_beats_version",
+      "why": "wrong magic AND wrong version: magic first",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f558530900d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "magic",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_version_beats_zero_key",
+      "why": "wrong version AND an all-zero public: version first",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f5465309000000000000000000000000000000000000000000000000000000000000000000",
+      "want": "refused",
+      "cause": "version",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_zero_key_beats_role",
+      "why": "an all-zero public AND the wrong role: the key is refused first, at parse, before the role is looked at",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f5465301010000000000000000000000000000000000000000000000000000000000000000",
+      "want": "refused",
+      "cause": "zero_key",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_low_order_u1",
+      "why": "u = 1 passes parse and is a low-order point: the DH is all zero, which Go's X25519 refuses",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f5465301000100000000000000000000000000000000000000000000000000000000000000",
+      "want": "refused",
+      "cause": "low_order_point",
+      "go_wrote_frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "go_wrote_frame_why": "Go's responder writes its own ephemeral public BEFORE it computes the DH, so this refusal has already told the peer the key",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_low_order_order_8",
+      "why": "an order-8 point",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530100e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+      "want": "refused",
+      "cause": "low_order_point",
+      "go_wrote_frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "go_wrote_frame_why": "Go's responder writes its own ephemeral public BEFORE it computes the DH, so this refusal has already told the peer the key",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "responder_low_order_p_minus_1",
+      "why": "p-1, the order-2 point",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530100ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "want": "refused",
+      "cause": "low_order_point",
+      "go_wrote_frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "go_wrote_frame_why": "Go's responder writes its own ephemeral public BEFORE it computes the DH, so this refusal has already told the peer the key",
+      "requires_no_frame_emitted": true
+    },
+    {
+      "name": "initiator_valid_public_with_top_bit_set",
+      "why": "the responder's public with bit 255 set, the same point to X25519; info carries the bytes as received",
+      "side": "initiator",
+      "psk": "fs-vectors-psk",
+      "private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d539d",
+      "want": "accepted",
+      "probe_plaintext_hex": "70726f6265",
+      "probe_ciphertext_hex": "abadaf1f87b3b44746c5ec932b6c0bf3008f3c1eab",
+      "session_key_hex": "a52652e55e1c973c97f013ed7cc8802b5186dceef29930b0a72ba8a285dd5795"
+    },
+    {
+      "name": "initiator_short",
+      "why": "36 bytes",
+      "side": "initiator",
+      "psk": "fs-vectors-psk",
+      "private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d53",
+      "want": "refused",
+      "cause": "length"
+    },
+    {
+      "name": "initiator_bad_magic",
+      "why": "not a handshake frame",
+      "side": "initiator",
+      "psk": "fs-vectors-psk",
+      "private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "frame_hex": "0146530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "want": "refused",
+      "cause": "magic"
+    },
+    {
+      "name": "initiator_bad_version",
+      "why": "version 2",
+      "side": "initiator",
+      "psk": "fs-vectors-psk",
+      "private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "frame_hex": "f546530201493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531d",
+      "want": "refused",
+      "cause": "version"
+    },
+    {
+      "name": "initiator_zero_public",
+      "why": "an all-zero public key",
+      "side": "initiator",
+      "psk": "fs-vectors-psk",
+      "private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "frame_hex": "f5465301010000000000000000000000000000000000000000000000000000000000000000",
+      "want": "refused",
+      "cause": "zero_key"
+    },
+    {
+      "name": "initiator_role_initiator",
+      "why": "the answer claims to be an initiator's frame: a reflected copy of the initiator's own first frame is refused here, not accepted as an answer",
+      "side": "initiator",
+      "psk": "fs-vectors-psk",
+      "private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "frame_hex": "f546530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "want": "refused",
+      "cause": "role"
+    },
+    {
+      "name": "initiator_low_order_u1",
+      "why": "u = 1 passes parse; the DH is all zero",
+      "side": "initiator",
+      "psk": "fs-vectors-psk",
+      "private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "frame_hex": "f5465301010100000000000000000000000000000000000000000000000000000000000000",
+      "want": "refused",
+      "cause": "low_order_point"
+    }
+  ],
+  "recognition": [
+    {
+      "name": "handshake_frame",
+      "why": "a complete frame",
+      "data_hex": "f546530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "is_handshake": true
+    },
+    {
+      "name": "magic_only",
+      "why": "the prefix alone is enough to be treated as a handshake attempt, which then fails as too short and does not fall back to ordinary-message handling",
+      "data_hex": "f54653",
+      "is_handshake": true
+    },
+    {
+      "name": "wire_message",
+      "why": "a wire Message starts with wireVersion 0x01 and is never mistaken for a handshake",
+      "data_hex": "01202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546",
+      "is_handshake": false
+    },
+    {
+      "name": "empty",
+      "why": "nothing",
+      "data_hex": "",
+      "is_handshake": false
+    },
+    {
+      "name": "two_magic_bytes",
+      "why": "two of the three bytes",
+      "data_hex": "f546",
+      "is_handshake": false
+    },
+    {
+      "name": "wrong_third_byte",
+      "why": "F5 'F' 'X'",
+      "data_hex": "f546580100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "is_handshake": false
+    },
+    {
+      "name": "wrong_first_byte",
+      "why": "01 'F' 'S'",
+      "data_hex": "0146530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66",
+      "is_handshake": false
+    },
+    {
+      "name": "magic_then_anything",
+      "why": "the magic followed by junk: recognised; the parse then refuses it",
+      "data_hex": "f5465300010203040506070809",
+      "is_handshake": true
+    }
+  ],
+  "sequences": [
+    {
+      "name": "in_order",
+      "why": "the initiator's two messages open in order on the responder",
+      "handshake": "typical",
+      "side": "responder",
+      "steps": [
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9125",
+          "want": "opened",
+          "plaintext_hex": "66697273742066726f6d2074686520696e69746961746f72"
+        },
+        {
+          "ciphertext_hex": "308ebb2a37cae337b46975fe3bb59396",
+          "want": "opened"
+        }
+      ]
+    },
+    {
+      "name": "out_of_order_is_refused_and_does_not_advance",
+      "why": "message 1 arrives before message 0: refused, and the failure does NOT move the counter, so message 0 and then message 1 still open. A receiver that advances on failure can be desynchronised by one forged frame",
+      "handshake": "typical",
+      "side": "responder",
+      "steps": [
+        {
+          "ciphertext_hex": "308ebb2a37cae337b46975fe3bb59396",
+          "want": "refused"
+        },
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9125",
+          "want": "opened",
+          "plaintext_hex": "66697273742066726f6d2074686520696e69746961746f72"
+        },
+        {
+          "ciphertext_hex": "308ebb2a37cae337b46975fe3bb59396",
+          "want": "opened"
+        }
+      ]
+    },
+    {
+      "name": "a_replay_is_refused",
+      "why": "the same ciphertext a second time: the counter has moved on and the nonce no longer matches",
+      "handshake": "typical",
+      "side": "responder",
+      "steps": [
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9125",
+          "want": "opened",
+          "plaintext_hex": "66697273742066726f6d2074686520696e69746961746f72"
+        },
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9125",
+          "want": "refused"
+        }
+      ]
+    },
+    {
+      "name": "the_reflection_is_refused",
+      "why": "the responder's own message delivered back to the responder: the direction byte differs, so a peer that echoes what it was sent gets nothing",
+      "handshake": "typical",
+      "side": "responder",
+      "steps": [
+        {
+          "ciphertext_hex": "6df40d1bef06dcf2e4b9115e000f3deaa59c848e78ba21b6bb220a3c37772f233620f40a36303d66",
+          "want": "refused"
+        },
+        {
+          "ciphertext_hex": "ff192add826b8d7da0b1b9cc2fb76ee39ccc1fd313430ae9ec7b2b48b51da2e56c3ffe047f9876afe37980581f43389c88",
+          "want": "refused"
+        }
+      ]
+    },
+    {
+      "name": "the_initiator_refuses_its_own_messages",
+      "why": "the initiator's own message delivered to the initiator: refused, then the real answer opens",
+      "handshake": "typical",
+      "side": "initiator",
+      "steps": [
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9125",
+          "want": "refused"
+        },
+        {
+          "ciphertext_hex": "6df40d1bef06dcf2e4b9115e000f3deaa59c848e78ba21b6bb220a3c37772f233620f40a36303d66",
+          "want": "opened",
+          "plaintext_hex": "66697273742066726f6d2074686520726573706f6e646572"
+        },
+        {
+          "ciphertext_hex": "ff192add826b8d7da0b1b9cc2fb76ee39ccc1fd313430ae9ec7b2b48b51da2e56c3ffe047f9876afe37980581f43389c88",
+          "want": "opened",
+          "plaintext_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60"
+        }
+      ]
+    },
+    {
+      "name": "a_changed_tag_is_refused_and_does_not_advance",
+      "why": "the last tag bit flipped: refused, and the genuine message 0 still opens",
+      "handshake": "typical",
+      "side": "responder",
+      "steps": [
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9124",
+          "want": "refused"
+        },
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9125",
+          "want": "opened",
+          "plaintext_hex": "66697273742066726f6d2074686520696e69746961746f72"
+        }
+      ]
+    },
+    {
+      "name": "truncated_below_the_tag_is_refused",
+      "why": "fewer than 16 bytes cannot hold a tag",
+      "handshake": "typical",
+      "side": "responder",
+      "steps": [
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f",
+          "want": "refused"
+        },
+        {
+          "ciphertext_hex": "83f0280538f0ca1b91baf8a4d8a41f12d1d0b192b61f5841bd00a87711dafdcd73625dce803c9125",
+          "want": "opened",
+          "plaintext_hex": "66697273742066726f6d2074686520696e69746961746f72"
+        }
+      ]
+    }
+  ],
+  "frame_divergences": [
+    {
+      "name": "responder_trailing_byte",
+      "why": "a valid first frame plus one byte: Go reads the first 37 and ignores the rest. The frame is fixed-length and what follows it is not covered by anything",
+      "side": "responder",
+      "psk": "fs-vectors-psk",
+      "private_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "frame_hex": "f546530100d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66aa",
+      "go": "accepted",
+      "want": "refused",
+      "cause": "length",
+      "go_probe_ciphertext_hex": "7bef100afedcab993614ed49a7b43651e697847b25"
+    },
+    {
+      "name": "initiator_trailing_byte",
+      "why": "the same for the answer",
+      "side": "initiator",
+      "psk": "fs-vectors-psk",
+      "private_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "frame_hex": "f546530101493e82fc74464a59268817623d2053c5eb8e2cc4a988b4fee179ec6b010d531daa",
+      "go": "accepted",
+      "want": "refused",
+      "cause": "length",
+      "go_probe_ciphertext_hex": "95eb3514291764ced44fbd6ba4e0246aa57cf7776c"
+    }
+  ],
+  "counter_divergence": {
+    "why": "after sealing at counter 2^64-1 Go's counter wraps to 0, so the next message is sealed under the nonce of message 0: the same (key, nonce) pair twice, which ChaCha20-Poly1305 does not survive. 2^64 messages on one stream is not reachable in practice, which is why Go leaves it; a port has no reason to inherit it",
+    "handshake": "typical",
+    "side": "initiator",
+    "plaintext_hex": "7772617073",
+    "first_ciphertext_hex": "92eb3b063fdd25d5ac5d105da5e6c9670629989001",
+    "go_wraps_to_counter": 0,
+    "go_ciphertext_after_the_last_counter_hex": "92eb3b063fdd25d5ac5d105da5e6c9670629989001",
+    "want": "refuse to seal once the next counter would be 2^64 (and refuse to open at it)"
+  }
+}

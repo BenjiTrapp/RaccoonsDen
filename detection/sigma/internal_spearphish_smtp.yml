@@ -1,0 +1,120 @@
+title: Internal Spear-Phish — SMTP Send from a Non-Mail-Client Process
+id: 3f2a9d61-8c4e-4b17-a0d9-6e5b21c7f4aa
+status: experimental
+description: |
+  Detects the `spearphish` primitive (pkg/mail + pkg/command/spearphish.go): an
+  implant sending mail INTERNALLY through the target organisation's own SMTP
+  relay, as the compromised user (MITRE T1534). Because the mail rides the org's
+  own relay from inside the perimeter, SPF/DKIM/DMARC and the mail gateway pass
+  it as ordinary internal mail — so the network-layer content is not anomalous.
+  The host-side tell is the ORIGIN of the SMTP conversation: an outbound TCP
+  connection to a mail-submission port (25 / 587 / 465) from a process that is
+  NOT a sanctioned mail client (outlook.exe, thunderbird.exe, the MAPI/transport
+  stack, a known MTA/relay agent). A generic/unsigned binary — or a LOLBIN, a
+  script host, or a freshly-written temp binary — opening an SMTP session to the
+  internal relay is the signal.
+  The relay is auto-discovered (Autodiscover v2 → MX → default exchange/smtp/
+  mail/relay hostnames) or operator-set, so the destination is a legitimate
+  internal relay; do not key on the destination, key on the initiating image.
+references:
+  - pkg/mail/send.go
+  - pkg/mail/relay.go
+  - pkg/command/spearphish.go
+  - controller/spearphish.go
+  - https://attack.mitre.org/techniques/T1534/
+author: raccoons-den (paired detection)
+date: 2026/09/22
+# SCHEMA CAVEAT: models a Sysmon EventID 3 (network_connection) schema. Tune the
+# mail-client / MTA allowlist to your estate (mail servers, backup/monitoring
+# agents and line-of-business apps legitimately talk SMTP and must be excluded),
+# and pair with an image-signature / prevalence enrichment — an unsigned or
+# low-prevalence Initiated=true process on :25/:587 is the high-fidelity subset.
+logsource:
+  product: windows
+  category: network_connection
+detection:
+  smtp_submission:
+    Initiated: true
+    DestinationPort:
+      - 25
+      - 587
+      - 465
+  known_mail_stack:
+    Image|endswith:
+      - '\outlook.exe'
+      - '\thunderbird.exe'
+      - '\hxtsr.exe'          # Windows Mail / HxTsr transport
+      - '\msexchangedelivery.exe'
+      - '\msexchangetransport.exe'
+      - '\edgetransport.exe'
+      - '\smtpsvc.exe'
+      - '\inetinfo.exe'
+  condition: smtp_submission and not known_mail_stack
+fields:
+  - Image
+  - DestinationIp
+  - DestinationPort
+  - DestinationHostname
+  - User
+  - ProcessId
+falsepositives:
+  - Mail servers, relays and transport agents (add to the known_mail_stack allowlist)
+  - Backup, monitoring and alerting agents that email reports directly via SMTP
+  - Line-of-business applications with a built-in SMTP notifier
+level: medium
+tags:
+  - attack.t1534
+  - attack.lateral_movement
+---
+title: SMTP submission from a script host or temp-directory binary (high fidelity)
+id: 7b4e29c1-6d05-4a37-9f82-3e1c5b60a7d4
+status: experimental
+description: |
+  The narrow half of the internal-spearphishing detection: an SMTP submission
+  whose initiator is a script host, a LOLBIN or a binary running out of a
+  temp/public directory — the shape a stager or a generic implant takes when it
+  sends mail as the compromised user.
+
+  It exists as its OWN rule because the selection was already written in the
+  sibling rule and was never referenced by any condition, so the knowledge in it
+  was doing nothing. The broad rule (any submission not from a known mail stack)
+  stays where it is at `medium`; this one is the part worth paging on.
+references:
+  - pkg/mail/README.md
+  - https://attack.mitre.org/techniques/T1534/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.lateral_movement
+  - attack.t1534
+logsource:
+  category: network_connection
+  product: windows
+detection:
+  smtp_submission:
+    Initiated: true
+    DestinationPort:
+      - 25
+      - 587
+      - 465
+  suspicious_origin:
+    Image|contains:
+      - '\Temp\'
+      - '\AppData\Local\Temp\'
+      - '\Users\Public\'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\rundll32.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\mshta.exe'
+  condition: smtp_submission and suspicious_origin
+fields:
+  - Image
+  - User
+  - DestinationIp
+  - DestinationPort
+falsepositives:
+  - Monitoring or backup agents that send mail from a service directory; allowlist the specific image
+  - Legitimate admin scripts that send notification mail
+level: high

@@ -1,0 +1,52 @@
+title: Burn-Tripwire (Canary) DNS Token Resolution
+id: 6b1e9f4c-2a7d-4c53-9e18-7f2a1b6d4e90
+status: experimental
+description: |
+  Detects resolution of a burn-tripwire DNS token — the Sliver-DNS-canary analog
+  baked into a Raccoon's Den agent (pkg/canary, KindDNS token; operator bakes it via
+  `kitgen generate --canary-dns <fqdn>` or the Evasion Builder). The token is a decoy
+  FQDN under the operator's OWN authoritative zone; it is never resolved during
+  normal execution. A resolution therefore means an analysis pipeline, sandbox, DFIR
+  tool, or curious analyst detonated the sample — from the DEFENDER's perspective
+  this rule flags an analyst/EDR host that just tripped an attacker's canary, which
+  is itself a strong "this binary is watching for us" signal worth pivoting on.
+
+  Detection is on the DEFENDER's DNS egress telemetry (proxy / resolver / Zeek /
+  Sysmon EventID 22). Because the label set is operator-chosen, this rule matches the
+  STRUCTURAL tell of a canary FQDN (a long high-entropy subdomain label) plus a
+  placeholder for the operator to pin the exact zone once known. Tune `zone_known`
+  with the token domain recovered from the sample (strings / config recovery) for a
+  high-fidelity, zero-false-positive rule.
+references:
+  - pkg/canary/trip.go
+  - pkg/canary/engine.go
+  - https://github.com/BishopFox/sliver (DNS canary prior art)
+  - https://attack.mitre.org/techniques/T1480/001/
+author: raccoons-den (paired detection)
+date: 2026/09/30
+logsource:
+  category: dns
+detection:
+  # Structural: a single label ≥ 20 chars of hex/base32-ish entropy (canary token id
+  # material), which is anomalous for a legitimate CDN/telemetry host.
+  high_entropy_label:
+    QueryName|re: '(?i)\.[a-z0-9]{20,}\.[a-z0-9.-]+$'
+  # Pin the exact operator zone once recovered from the sample for zero FP.
+  zone_known:
+    QueryName|endswith:
+      - '.example-canary-zone.tld'   # <-- REPLACE with the recovered token zone
+  condition: high_entropy_label or zone_known
+fields:
+  - QueryName
+  - src_ip
+  - Image
+  - ProcessId
+falsepositives:
+  - High-entropy subdomains are also used by CDNs, telemetry, and DGA-lookalike SaaS.
+    The high_entropy_label branch is a HUNT lead; the zone_known branch (once pinned
+    to the recovered token domain) is the high-fidelity alert.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1480.001
+  - attack.t1497.001

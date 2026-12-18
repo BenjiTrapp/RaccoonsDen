@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Session Rider &mdash; {{.Session}}</title>
+<style>
+    html, body { margin: 0; height: 100%; background: #0b0f14; color: #c9d4e0;
+        font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    body { display: flex; flex-direction: column; }
+    #bar { flex: none; display: flex; gap: 1.2em; align-items: baseline; padding: 6px 10px;
+        border-bottom: 1px solid #1e2a36; }
+    #bar b { color: #4fd1c5; }
+    #msg.refused { color: #ffaa00; font-weight: 700; }
+    #screen { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+        outline: none; overflow: hidden; }
+    #screen:focus { box-shadow: inset 0 0 0 1px #4fd1c5; }
+    #frame { max-width: 100%; max-height: 100%; display: none; user-select: none; -webkit-user-drag: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+    <b>Session Rider</b>
+    <span>ride <span id="sid">{{.Session}}</span></span>
+    <span id="msg"{{if .Refused}} class="refused"{{end}}>{{if .Refused}}{{.Refused}}{{else}}connecting&hellip;{{end}}</span>
+</div>
+<div id="screen" tabindex="0" data-frames="0">
+    <img id="frame" alt="">
+</div>
+{{if not .Refused}}
+<script>
+/* The same ride the console card shows, as one more viewer of its one stream.
+
+   FRAMES ARRIVE AS BINARY, not as JSON. The server writes each JPEG with
+   websocket.BinaryMessage and sends only its status messages ("ready",
+   "error") as text. The console card's first version discarded every
+   non-text message and waited for a {type:'frame'} envelope the server never
+   sends, so no picture ever appeared while every test stayed green.
+
+   The server's refusal is shown verbatim and never overwritten by a later
+   "stream closed": it tells a reload, a tear-down that overran and a caller
+   that gave up apart, and inventing a message here would lose that. */
+(function () {
+    var SESSION = {{.Session}};
+    var msg = document.getElementById('msg');
+    var img = document.getElementById('frame');
+    var screen = document.getElementById('screen');
+    var refused = '';
+    var shown = 0;
+
+    function say(text, bad) {
+        msg.textContent = text;
+        msg.className = bad ? 'refused' : '';
+    }
+
+    function show(blob) {
+        var url = URL.createObjectURL(blob);
+        var old = img.getAttribute('data-url');
+        img.src = url;
+        img.setAttribute('data-url', url);
+        img.style.display = 'block';
+        // Revoked after the swap: revoking the URL still being painted gives a
+        // broken image, and one URL per frame leaks the lot otherwise.
+        if (old) URL.revokeObjectURL(old);
+        shown++;
+        screen.setAttribute('data-frames', String(shown));
+    }
+
+    var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    var ws = new WebSocket(proto + location.host + '/api/rider/stream?session=' + encodeURIComponent(SESSION));
+    ws.binaryType = 'blob';
+    ws.onmessage = function (ev) {
+        if (typeof ev.data !== 'string') { show(ev.data); return; }
+        var m;
+        try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (m.type === 'error') { refused = m.message || 'stream error'; say(refused, true); return; }
+        if (m.type === 'ready') say('streaming');
+    };
+    ws.onclose = function () { if (!refused) say('stream closed', true); };
+    ws.onerror = function () { if (!refused) say('stream error', true); };
+
+    /* Input is riderClientMsg, one event per POST. The browser's event names
+       are mapped onto the vocabulary riderInputCDP reads (down, up, move,
+       wheel); sending ev.type as it is ("mousedown") is refused as unknown.
+       Coordinates are scaled from the displayed image back to the frame's own
+       pixels, which are CSS pixels in the ride. */
+    var MOUSE = { mousedown: 'down', mouseup: 'up', mousemove: 'move', wheel: 'wheel' };
+    var KEY = { keydown: 'down', keyup: 'up' };
+    var moving = false;
+
+    function send(type, event, x, y, button, delta, key, code, done) {
+        fetch('/api/rider/input', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session: SESSION, type: type, event: event, x: x, y: y,
+                button: button, delta: delta, key: key, code: code })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            // Input that vanishes looks exactly like a page that is not responding.
+            if (j && j.error) say('input refused: ' + j.error, true);
+        }).catch(function (err) { say('input failed: ' + err, true); })
+          .then(function () { if (done) done(); });
+    }
+
+    function mouse(ev) {
+        if (!img.naturalWidth) return;
+        var r = img.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        var x = Math.round((ev.clientX - r.left) * (img.naturalWidth / r.width));
+        var y = Math.round((ev.clientY - r.top) * (img.naturalHeight / r.height));
+        var event = MOUSE[ev.type];
+        var delta = 0;
+        if (event === 'wheel') {
+            ev.preventDefault();
+            delta = Math.round(ev.deltaY);
+            if (!delta) return;
+        }
+        if (event === 'move') {
+            // One move in flight at a time: a move per pixel would queue behind
+            // itself and the pointer would trail the hand.
+            if (moving) return;
+            moving = true;
+            send('mouse', event, x, y, 0, 0, '', 0, function () { moving = false; });
+            return;
+        }
+        if (event === 'down') screen.focus();
+        send('mouse', event, x, y, ev.button || 0, delta, '', 0);
+    }
+
+    function keyboard(ev) {
+        ev.preventDefault();
+        send('key', KEY[ev.type], 0, 0, 0, 0, ev.key || '', ev.keyCode || 0);
+    }
+
+    screen.addEventListener('mousedown', mouse);
+    screen.addEventListener('mouseup', mouse);
+    screen.addEventListener('mousemove', mouse);
+    screen.addEventListener('wheel', mouse, { passive: false });
+    screen.addEventListener('keydown', keyboard);
+    screen.addEventListener('keyup', keyboard);
+    screen.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+    screen.focus();
+})();
+</script>
+{{end}}
+</body>
+</html>

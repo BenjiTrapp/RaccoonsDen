@@ -1,0 +1,247 @@
+name: BusyBOF update check
+
+# DOES A NEWER BusyBOF STILL WORK HERE? That is the whole question this
+# workflow answers, so the pin in scripts/build/build-busybof.sh can be moved
+# with evidence instead of hope.
+#
+# WHY A PIN NEEDS THIS. BusyBOF is GPL-3.0 and its compiled objects are
+# embedded in a distributed rascal, so the ref has to be pinned for GPL §6's
+# Corresponding Source duty to be meetable (THIRD-PARTY-NOTICES.md's
+# `## cmprmsd/BusyBOF` section). The cost of pinning is that upstream fixes
+# stop arriving on their own, and a pin nobody revisits is a pin that goes
+# stale. This builds the CANDIDATE — upstream's current default-branch HEAD, or
+# a ref given on dispatch — and runs pkg/bof's tests against it.
+#
+# THE NON-GOAL, STATED: it does NOT open a pull request and does NOT push.
+# Doing either needs `contents: write` or a token on a repository whose whole
+# subject is offensive tooling, and nobody has made that decision. So
+# `permissions:` is read-only and the output is two exact edits for a human to
+# apply. If a bump is ever to be automated, that is a separate decision with
+# its own threat model, not a line added here.
+
+on:
+  # Weekly. Upstream moves every few months (the pinned commit is from
+  # 2026-08-22 and was still HEAD on 2026-11-20), so a daily check would
+  # almost always skip and a monthly one would sit on a known-good candidate
+  # for weeks.
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "BusyBOF ref to test (commit SHA, tag or branch). Empty = upstream default-branch HEAD"
+        type: string
+        required: false
+        default: ""
+
+# Read-only, deliberately — see the non-goal above.
+permissions:
+  contents: read
+
+concurrency:
+  group: busybof-update-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    # 20, and it is a cap rather than a measurement: this workflow has never
+    # run, so its cost is unmeasured. The parts with any figure at all are the
+    # zig install (~55 MB download, cached by version) and the object build,
+    # measured at 10.3-12.4 s for 128 `zig cc` compilations on an 18-core
+    # darwin console — a 2-4 vCPU runner will be slower. `go test
+    # ./pkg/bof/...` is ~26 s locally across its ten packages. 20 leaves room
+    # for all of that to be several times slower and still finish; if a run
+    # approaches it, read this job's own step times rather than raising it.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # RESOLVE BOTH REFS TO FULL SHAs BEFORE ANYTHING IS BUILT.
+      #
+      # build-busybof.sh compares its checked-out HEAD against BUSYBOF_REF
+      # literally, so a branch name or a tag cannot be passed through: it would
+      # be fetched correctly and then refused as "not at the pinned ref". A
+      # dispatch input that is not already a 40-hex SHA is therefore resolved
+      # with `git ls-remote` here, which is also what turns "upstream's current
+      # HEAD" into something comparable.
+      #
+      # THE SKIP IS THE POINT, not a convenience. On a week when upstream has
+      # not moved, the candidate IS the pinned commit, there is nothing to
+      # learn from rebuilding it, and a workflow that reports success every
+      # week for rebuilding the same commit teaches people to ignore it.
+      - name: Resolve the pinned ref and the candidate
+        id: resolve
+        run: |
+          set -euo pipefail
+          repo="https://github.com/cmprmsd/BusyBOF.git"
+
+          # The pin is read from the script rather than duplicated here, so the
+          # two cannot drift. A grep that matches nothing would make this whole
+          # workflow compare against an empty string and always look like a
+          # bump, so an unparseable pin is a hard failure.
+          pinned="$(grep -E '^BUSYBOF_REF=' scripts/build/build-busybof.sh \
+                    | grep -oE '[0-9a-f]{40}' | head -1 || true)"
+          if [ -z "$pinned" ]; then
+            echo "::error::no 40-hex BUSYBOF_REF default found in scripts/build/build-busybof.sh — this check cannot compare anything"
+            exit 1
+          fi
+
+          want="${{ inputs.ref }}"
+          if [ -z "$want" ]; then
+            echo "no ref given; asking $repo for its default-branch HEAD"
+            candidate="$(git ls-remote "$repo" HEAD | awk 'NR==1{print $1}')"
+            source="upstream default-branch HEAD"
+          elif printf '%s' "$want" | grep -qE '^[0-9a-f]{40}$'; then
+            candidate="$want"
+            source="dispatch input (already a full SHA)"
+          else
+            echo "resolving '$want' against $repo"
+            candidate="$(git ls-remote "$repo" "$want" | awk 'NR==1{print $1}')"
+            source="dispatch input '$want', resolved"
+          fi
+          if ! printf '%s' "$candidate" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "::error::could not resolve a candidate commit (got '${candidate}'). Check the ref exists in $repo"
+            exit 1
+          fi
+
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          echo "pinned    : $pinned"
+          echo "candidate : $candidate  ($source)"
+
+          if [ "$candidate" = "$pinned" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            echo "::notice::BusyBOF is up to date: the candidate IS the pinned commit ($pinned). Nothing to test — skipping the build."
+            {
+              echo "### BusyBOF update check — nothing to do"
+              echo ""
+              echo "Upstream has not moved: the candidate (\`$source\`) is the pinned commit."
+              echo ""
+              echo "| | commit |"
+              echo "|---|---|"
+              echo "| pinned | \`$pinned\` |"
+              echo "| candidate | \`$candidate\` |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+          fi
+        shell: bash
+
+      # The same pinned tarball and checksum ci.yml uses, for the same reason:
+      # the shasum is ziglang.org's own, so this step's failure mode is "the
+      # download changed" rather than "a marketplace action changed".
+      - name: Cache zig
+        id: zig-cache
+        if: steps.resolve.outputs.skip == '0'
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/zig
+          key: zig-0.16.0-${{ runner.os }}
+
+      - name: Install zig
+        if: steps.resolve.outputs.skip == '0' && steps.zig-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          ver=0.16.0
+          sha=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+          tarball="zig-x86_64-linux-${ver}.tar.xz"
+          curl -fsSL -o "/tmp/${tarball}" "https://ziglang.org/download/${ver}/${tarball}"
+          echo "${sha}  /tmp/${tarball}" | sha256sum -c -
+          mkdir -p ~/.local/zig
+          tar -xJf "/tmp/${tarball}" -C ~/.local/zig --strip-components=1
+        shell: bash
+
+      - name: Put zig on PATH and prove it runs
+        if: steps.resolve.outputs.skip == '0'
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/zig" >> "$GITHUB_PATH"
+          "$HOME/.local/zig/zig" version
+        shell: bash
+
+      # --zig for the reason ci.yml's equivalent step gives: ubuntu-latest has
+      # docker but no aarch64-linux-gnu-gcc, so auto-detection would take the
+      # slower docker path and pull an image.
+      #
+      # BUSYBOF_REF is what makes this a candidate test rather than a rebuild:
+      # the script takes it from the environment, so nothing in the tree is
+      # edited and the pin under test is unambiguous. The script refuses to
+      # build if the checkout does not end up on exactly this commit.
+      - name: Build the candidate's objects
+        id: build
+        if: steps.resolve.outputs.skip == '0'
+        env:
+          BUSYBOF_REF: ${{ steps.resolve.outputs.candidate }}
+        run: ./scripts/build/build-busybof.sh --zig
+        shell: bash
+
+      - name: Test pkg/bof against the candidate's objects
+        id: test
+        if: steps.resolve.outputs.skip == '0'
+        run: go test -count=1 ./pkg/bof/...
+        shell: bash
+
+      # THE REPORT, which runs whatever happened — a candidate that breaks the
+      # build is exactly the result this workflow exists to produce, and it is
+      # worth no less than a green one.
+      #
+      # On success it prints the TWO edits a human applies, verbatim, because
+      # the alternative to automation is not "remember the shape".
+      - name: Report
+        if: always() && steps.resolve.outputs.skip == '0'
+        env:
+          PINNED: ${{ steps.resolve.outputs.pinned }}
+          CANDIDATE: ${{ steps.resolve.outputs.candidate }}
+          SOURCE: ${{ steps.resolve.outputs.source }}
+          BUILD: ${{ steps.build.outcome }}
+          TEST: ${{ steps.test.outcome }}
+        run: |
+          set -euo pipefail
+          today="$(date -u +%Y-%m-%d)"
+          echo "pinned    : $PINNED"
+          echo "candidate : $CANDIDATE  ($SOURCE)"
+          echo "build     : $BUILD"
+          echo "test      : $TEST"
+          {
+            echo "### BusyBOF update check"
+            echo ""
+            echo "| | value |"
+            echo "|---|---|"
+            echo "| pinned | \`$PINNED\` |"
+            echo "| candidate | \`$CANDIDATE\` |"
+            echo "| candidate from | $SOURCE |"
+            echo "| build | $BUILD |"
+            echo "| \`go test ./pkg/bof/...\` | $TEST |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$BUILD" = success ] && [ "$TEST" = success ]; then
+            {
+              echo "The candidate builds and pkg/bof passes against it. **Nothing here pushes a bump** —"
+              echo "apply these two edits by hand (see this workflow's header for why):"
+              echo ""
+              echo '1. `scripts/build/build-busybof.sh`'
+              echo ""
+              echo '```sh'
+              echo "BUSYBOF_REF=\"\${BUSYBOF_REF:-$CANDIDATE}\""
+              echo '```'
+              echo ""
+              echo '2. `THIRD-PARTY-NOTICES.md`, in the `## cmprmsd/BusyBOF` section'
+              echo ""
+              echo '```markdown'
+              echo "**Pinned commit:** \`$CANDIDATE\` (fetched $today)"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::candidate $CANDIDATE builds and passes. Apply the two edits in the run summary; nothing is pushed."
+          else
+            echo "The candidate does **not** work here, so the pin stays where it is. The build or" >> "$GITHUB_STEP_SUMMARY"
+            echo "test log above says why; that is the finding." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::candidate $CANDIDATE failed (build=$BUILD, test=$TEST) — the pin at $PINNED stays"
+          fi
+        shell: bash

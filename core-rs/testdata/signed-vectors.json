@@ -1,0 +1,1278 @@
+{
+  "note": "Conformance vectors for command authenticity, freshness and duplicate suppression (pkg/protocol: Message.SignableContent / VerifySignature, isExpiredAt, replayGuard). NORMATIVE: an implementation is correct when it reproduces every vector here, not when it resembles the Go source. The signed bytes are type|id|cmd_id|source|target|payload|timestamp joined with '|', the timestamp as a base-10 int64; visited and signature are excluded. signable_hex is those bytes; payload_hex, when present, replaces payload (JSON cannot carry non-UTF-8). A signature string is Go's base64.StdEncoding text exactly as it travels. FRESHNESS: now is now_unix seconds plus now_nanos; a timestamp is expired when now - timestamp \u003e max_message_age or \u003c -max_message_age, computed without overflow. GUARD: each step sets the clock to at_unix + at_nanos and presents ids (or gen: prefix + 0..count-1) to seenBefore, expecting want_seen for each; want_len, when present, is the number of ids held afterwards (not observable by presenting ids, since an absent id is recorded). When the guard overflows, WHICH id is dropped is not specified and no vector depends on it. THIS FILE DEFINES THE CHECKS INDIVIDUALLY AND NOT THEIR COMPOSITION. Go records an id before it verifies the signature, which lets an unauthenticated sender burn a genuine id or flush the guard; a verifier built from this file must verify first and record only what verified. The guard vectors define the RECEIPT-TTL PRIMITIVE: an id is held for dedup_ttl_seconds counted from receipt. A composition that uses only that primitive has a replay window: a message stays fresh for max_message_age_seconds either side of its TIMESTAMP, so under clock skew (or at exactly timestamp + max_message_age_seconds) the id is released while the message still passes freshness. A composition MUST hold an id at least until timestamp + max_message_age_seconds + 1, as well as for the receipt ttl. THE SEPARATOR IS NOT ESCAPED: vectors with collides_with name two messages whose fields differ and whose signable_hex is identical; one signature verifies both, and a conforming verifier accepts both. An implementation that escapes or refuses '|' diverges from Go and must record that divergence here. The keys are published test keys: no real build may trust them. Regenerate (Go only) with: go test ./pkg/protocol/ -run TestSignedVectorsFileIsCurrent -update \u0026\u0026 cp pkg/protocol/testdata/signed-vectors.json core-rs/testdata/signed-vectors.json",
+  "constants": {
+    "dedup_max_size": 4096,
+    "dedup_ttl_seconds": 300,
+    "guard_key": "message id",
+    "max_message_age_seconds": 300,
+    "purge_every_seconds": 30,
+    "separator": "|",
+    "signed_fields": [
+      "type",
+      "id",
+      "cmd_id",
+      "source",
+      "target",
+      "payload",
+      "timestamp"
+    ],
+    "unsigned_fields": [
+      "visited",
+      "signature"
+    ]
+  },
+  "operator_public_key_b64": "qMcP4/yrUG/f8A4HUI360cy9MZFKrg6mJ/uWdO0F8u0=",
+  "signatures": [
+    {
+      "name": "valid_command",
+      "why": "the baseline: an operator-signed command. If this fails nothing else here means anything.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_with_cmd_id",
+      "why": "cmd_id is signed and sits between id and source; both empty and non-empty must reproduce the same layout.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "20271115075959zzz999",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c32303237313131353037353935397a7a7a3939397c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "EPBt7VVT5sVJeRZsRy2imsxMxbtPwcpvx0rvyB+Af4l/rX+fwBhdnjlxUcIaZumlxO8upMDHeA7PaDowiAA8Cg==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_empty_payload",
+      "why": "an empty payload leaves two adjacent separators; the byte string keeps them.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c7c31383030303030303030",
+      "signature": "Hnd2qk1p6aoEhAlIciIxxCVRiCfA/esuLdOxLNrS3bZPuhdg9WqYmQhE1d3rgu08ZAjxesyrPeMy/fFLb9KjCw==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_payload_with_pipes_newlines_and_unicode",
+      "why": "the payload is the one free-text field and is signed verbatim, separators and all. Nothing is escaped.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "ps aux | grep sshd | awk '{print $2}'\nuname -a | tr -d '\\n' ü☃",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c707320617578207c20677265702073736864207c2061776b20277b7072696e742024327d270a756e616d65202d61207c207472202d6420275c6e2720c3bce298837c31383030303030303030",
+      "signature": "q9x6EK1uIxPdhlwDHUt3SQ5AVYo7yiTsaOqmJwix1aVhnJ/3y7EZvWHf7mCf2P31NMEw+OaFZojlrdHlt5w8Ag==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_payload_not_utf8",
+      "why": "Go strings are bytes; the wire does not require UTF-8 and the signature covers the bytes. A port that decodes the payload to text first refuses a message Go accepts (or, worse, signs a different string). payload_hex is used because JSON cannot carry these bytes.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "",
+        "payload_hex": "ff00fe7c80",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787cff00fe7c807c31383030303030303030",
+      "signature": "tsiaVmgoRY/IMdQ3/xSNVz5gl6UfHrlDa3iKrhqeD4Q1HVB5CpcyY0Z3G3ZSdmyZ1MEMCXJZ8giTGzLetFBOCg==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_timestamp_zero",
+      "why": "the timestamp is rendered as a base-10 int64 with no padding: \"0\".",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 0,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c30",
+      "signature": "i2q6VKI3Tq1Y6VoWgzIVdFIpdB8nmcfa3emMfHaP2CXJqXs+13sToCDto5iEeE1kszg5lkDMby3D0RsiprkhAw==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_timestamp_negative",
+      "why": "a negative timestamp renders with its minus sign: \"-1\". Signature validity does not look at freshness; that is the freshness section.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": -1,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c2d31",
+      "signature": "ZVfT/sMQsxMUCqF/C+nU0t64ICdQANxxKftZVJpkE6DzR8yxbitdBd3B0b1/bHfjw/miDU754chEorb7dL42AA==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_timestamp_min_int64",
+      "why": "the whole int64 range renders as itself: \"-9223372036854775808\".",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": -9223372036854775808,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c2d39323233333732303336383534373735383038",
+      "signature": "zUde/eJr55ChaW4QxHhpuy8/ZQm+WekhLnYH3u8JxgIq6uhNFXESvB25ZK0RhzyZIGlOPZzoxAtmlMBgTaOcCQ==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_timestamp_max_int64",
+      "why": "\"9223372036854775807\".",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 9223372036854775807,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c39323233333732303336383534373735383037",
+      "signature": "ay1k69uxxBGWfmttABb8AfKB7xD7l5r3BIK0g1c8rYm03JSbV0SuwXwHdSbdP4njRTxQKtf7ERlSMt7hCbCiDA==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_visited_is_not_signed",
+      "why": "the same signature as valid_command, with a relayed message's longer visited list. Visited grows at every hop, so signing it would invalidate every relayed message.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "12D3KooWRelayOnexxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "12D3KooWRelayTwoxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_signature_with_newline_inside_the_base64",
+      "why": "Go's base64.StdEncoding skips \\n and \\r while decoding, so this decodes to the same 64 bytes. Accepting it is parity, and harmless: the bytes still have to verify.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1\njku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_signature_with_crlf_inside_the_base64",
+      "why": "as above, with \\r\\n.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1\r\njku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_signature_with_nonzero_trailing_base64_bits",
+      "why": "the unused low bits of the last data character are not required to be zero by Go's StdEncoding; this is the same 64 bytes written a second way. A stricter decoder refuses a signature Go built.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBR==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_pipe_in_id",
+      "why": "the separator is NOT escaped anywhere. A '|' inside id is signed verbatim, so the field boundaries in the signed bytes are not recoverable from the bytes alone (see the collision pairs below).",
+      "message": {
+        "type": "c",
+        "id": "20271115080000|abc",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030307c6162637c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0G5wFuhPm3EL2QrtEY/JT0q5R/LOgrAKk9smAu/Vo/rqD84cFQG0Qm4vBFkYaHwRcXYTWwQbeh/4TqB0KUHHCw==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_pipe_in_cmd_id",
+      "why": "as above, in cmd_id.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "cmd|1",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c636d647c317c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "uMz5fkI1KTydFL9dozhI/mIEMwNkacMX9o2tCZ1ozd8a96qAn5LdDv20IlWCOETyXw8YAca1PpvSzWvwE+4iBQ==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_pipe_in_source",
+      "why": "as above, in source.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "src|peer",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c7372637c706565727c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "NdqwBS0Og03ulhIQb967z2/R/d3hBtk/N0hDAqP4aE4B+sDyFL811oyBdQK9hpkl7SMnn4r+dr32Yo/9gkthAA==",
+      "want_valid": true
+    },
+    {
+      "name": "valid_pipe_in_target",
+      "why": "as above, in target.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "tgt|peer",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c7467747c706565727c77686f616d697c31383030303030303030",
+      "signature": "TNkMu9IFKZvx8OO8QR1oCJ9VJiqIBT+H1XIsnN2kIzpINxn+m0iEU9nUDWj46mwXO+5p8vyIF4G00ZO7K88IAg==",
+      "want_valid": true
+    },
+    {
+      "name": "collision_id_cmd_id_a",
+      "why": "id=\"a|b\", cmd_id=\"c\" and the next vector's id=\"a\", cmd_id=\"b|c\" both sign as ...|a|b|c|.... One signature verifies both: the boundary between the dedup key and the correlation id can be moved by whoever holds a signed message that contains a '|'.",
+      "message": {
+        "type": "c",
+        "id": "a|b",
+        "cmd_id": "c",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c617c627c637c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "T3yIp4V7zRy9dCiryiVhhV1cswD1p+77WwFSw2C4ubdB+3I1eyPOt3s5shXtLIc/Tcm/7OPttnaUDVPS9QTvCg==",
+      "want_valid": true,
+      "collides_with": "collision_id_cmd_id_b"
+    },
+    {
+      "name": "collision_id_cmd_id_b",
+      "why": "see collision_id_cmd_id_a. The signature is the same string.",
+      "message": {
+        "type": "c",
+        "id": "a",
+        "cmd_id": "b|c",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c617c627c637c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "T3yIp4V7zRy9dCiryiVhhV1cswD1p+77WwFSw2C4ubdB+3I1eyPOt3s5shXtLIc/Tcm/7OPttnaUDVPS9QTvCg==",
+      "want_valid": true,
+      "collides_with": "collision_id_cmd_id_a"
+    },
+    {
+      "name": "collision_target_payload_a",
+      "why": "target=\"x|y\", payload=\"z\" and the next vector's target=\"x\", payload=\"y|z\" sign identically: a command can be re-addressed by moving the boundary, when its payload contains a '|'.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "x|y",
+        "payload": "z",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c787c797c7a7c31383030303030303030",
+      "signature": "TpZi8BRgaziOL3fNWyTr+xgntqV2l0FbpYjO3qR3XtUJii67rnuSCBsxeXL4/IZADipPgTK0WOzkhv3AQtwLBw==",
+      "want_valid": true,
+      "collides_with": "collision_target_payload_b"
+    },
+    {
+      "name": "collision_target_payload_b",
+      "why": "see collision_target_payload_a. The signature is the same string.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "x",
+        "payload": "y|z",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c787c797c7a7c31383030303030303030",
+      "signature": "TpZi8BRgaziOL3fNWyTr+xgntqV2l0FbpYjO3qR3XtUJii67rnuSCBsxeXL4/IZADipPgTK0WOzkhv3AQtwLBw==",
+      "want_valid": true,
+      "collides_with": "collision_target_payload_a"
+    },
+    {
+      "name": "empty_signature",
+      "why": "an unsigned message. Refused before any cryptography runs; a verifier that decodes \"\" to zero bytes and then asks the curve is relying on the curve to say no.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "",
+      "want_valid": false
+    },
+    {
+      "name": "signature_is_whitespace_only",
+      "why": "NOT the same as empty: it is non-empty, decodes to zero bytes and fails the length check. Locally this is a wrong signature rather than an absent one.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "\n",
+      "want_valid": false
+    },
+    {
+      "name": "signed_by_another_key",
+      "why": "a perfectly valid signature by a key that is not the operator's. Only the operator key is trusted.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "kUgKdlei6iasmW3S37oRDR64HEWVhyJSq1cuUKSSRjHrQNjXLEti5ddT7jrDiyADaRbzcuLv4WX+yx+cmcv4BQ==",
+      "want_valid": false
+    },
+    {
+      "name": "signature_not_base64",
+      "why": "not in the base64 alphabet at all.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "this is !! not base64",
+      "want_valid": false
+    },
+    {
+      "name": "signature_without_base64_padding",
+      "why": "StdEncoding requires the = padding; the unpadded form is a different encoding and is refused.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ",
+      "want_valid": false
+    },
+    {
+      "name": "signature_with_leading_space",
+      "why": "Go's Verify does not trim the signature (it does trim a configured KEY); a leading space is not in the alphabet.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": " 0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": false
+    },
+    {
+      "name": "signature_63_bytes",
+      "why": "one byte short. Refused on length, never sent to the curve.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVz",
+      "want_valid": false
+    },
+    {
+      "name": "signature_65_bytes",
+      "why": "one byte long.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQA=",
+      "want_valid": false
+    },
+    {
+      "name": "signature_with_non_canonical_s",
+      "why": "R and S + L: the same signature with the scalar written a second way. Accepted by a verifier that does not require S \u003c L, which would make every signature malleable and let a relay mint a second valid-looking copy.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3epXH+aH72bYG2EJzDfspjqh5lcrWcGyR6t0rkkSuVzFQ==",
+      "want_valid": false
+    },
+    {
+      "name": "tampered_type",
+      "why": "type is the first signed field. A command re-labelled as a response (or the reverse) changes what the receiver does with it.",
+      "message": {
+        "type": "r",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "727c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": false
+    },
+    {
+      "name": "tampered_id",
+      "why": "THE DEDUP KEY IS SIGNED. The receiver suppresses duplicates by id; if id were not covered, a captured command could be re-labelled and sail past the replay guard as new. This is why id is in the signed bytes.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc124",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132347c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": false
+    },
+    {
+      "name": "tampered_cmd_id",
+      "why": "cmd_id correlates a response with its command and is covered like the rest.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "20271115075959zzz999",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c32303237313131353037353935397a7a7a3939397c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": false
+    },
+    {
+      "name": "tampered_source",
+      "why": "source says who the instruction claims to be from.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWAnotherSourcexxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57416e6f74686572536f75726365787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": false
+    },
+    {
+      "name": "tampered_target",
+      "why": "target says who it is for. An instruction for one peer must not verify when re-addressed to another.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWAnotherTargetxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f57416e6f74686572546172676574787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": false
+    },
+    {
+      "name": "tampered_payload",
+      "why": "the command itself.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "id",
+        "timestamp": 1800000000,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c69647c31383030303030303030",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": false
+    },
+    {
+      "name": "tampered_timestamp",
+      "why": "the timestamp is signed, so a captured command cannot be re-dated to look fresh.",
+      "message": {
+        "type": "c",
+        "id": "20271115080000abc123",
+        "cmd_id": "",
+        "source": "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "target": "12D3KooWTargetPeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "payload": "whoami",
+        "timestamp": 1800000001,
+        "visited": [
+          "12D3KooWSourcePeerIDxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "signable_hex": "637c32303237313131353038303030306162633132337c7c313244334b6f6f57536f75726365506565724944787878787878787878787878787878787878787878787878787878787c313244334b6f6f575461726765745065657249447878787878787878787878787878787878787878787878787878787c77686f616d697c31383030303030303031",
+      "signature": "0vi8F3bP1QxiYTSN5yu1jku+0cfvYRBtbnfjDeaEA3e8iIk9BVqJCJfnL40AubnVh5lcrWcGyR6t0rkkSuVzBQ==",
+      "want_valid": false
+    }
+  ],
+  "freshness": [
+    {
+      "name": "now",
+      "why": "age zero.",
+      "timestamp": 1800000000,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": false
+    },
+    {
+      "name": "exactly_the_window_old",
+      "why": "age == maxMessageAge is NOT expired: the test is a strict `\u003e`.",
+      "timestamp": 1799999700,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": false
+    },
+    {
+      "name": "one_nanosecond_past_the_window",
+      "why": "the clock has sub-second precision and the timestamp does not, so the boundary is crossed by a fraction of a second, not a whole one. A port that truncates the clock to seconds accepts this.",
+      "timestamp": 1799999700,
+      "now_unix": 1800000000,
+      "now_nanos": 1,
+      "want_expired": true
+    },
+    {
+      "name": "a_second_past_the_window",
+      "why": "plainly old.",
+      "timestamp": 1799999699,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": true
+    },
+    {
+      "name": "exactly_the_window_in_the_future",
+      "why": "age == -maxMessageAge is NOT expired either: the window is closed on both sides.",
+      "timestamp": 1800000300,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": false
+    },
+    {
+      "name": "a_second_beyond_the_window_in_the_future",
+      "why": "THE WINDOW IS SYMMETRIC. A timestamp too far ahead is refused as well as one too far behind, otherwise a signed message could be pre-dated and held until it is useful.",
+      "timestamp": 1800000301,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": true
+    },
+    {
+      "name": "half_a_second_inside_the_future_edge",
+      "why": "the clock's fraction pulls the future edge in: now = N + 0.5 s and ts = N + 300 s is 299.5 s ahead.",
+      "timestamp": 1800000300,
+      "now_unix": 1800000000,
+      "now_nanos": 500000000,
+      "want_expired": false
+    },
+    {
+      "name": "half_a_second_beyond_the_past_edge",
+      "why": "now = N + 0.5 s and ts = N - 300 s is 300.5 s old.",
+      "timestamp": 1799999700,
+      "now_unix": 1800000000,
+      "now_nanos": 500000000,
+      "want_expired": true
+    },
+    {
+      "name": "timestamp_zero",
+      "why": "the epoch is decades old.",
+      "timestamp": 0,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": true
+    },
+    {
+      "name": "timestamp_negative",
+      "why": "before 1970.",
+      "timestamp": -1,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": true
+    },
+    {
+      "name": "timestamp_max_int64",
+      "why": "must not wrap into the window. Go's time arithmetic saturates for these, and the answer is the unambiguous one: expired.",
+      "timestamp": 9223372036854775807,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": true
+    },
+    {
+      "name": "timestamp_min_int64",
+      "why": "likewise at the other end.",
+      "timestamp": -9223372036854775808,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": true
+    },
+    {
+      "name": "timestamp_max_int64_minus_epoch_offset",
+      "why": "9223371974719179007 is where Go's internal 0001-based seconds counter wraps; the answer must still be expired.",
+      "timestamp": 9223371974719179007,
+      "now_unix": 1800000000,
+      "now_nanos": 0,
+      "want_expired": true
+    }
+  ],
+  "guard": [
+    {
+      "name": "first_sighting_then_duplicate",
+      "why": "the basic contract: a new id is not seen, the same id again is.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false,
+          "want_len": 1
+        },
+        {
+          "at_unix": 1800000001,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": true,
+          "want_len": 1
+        }
+      ]
+    },
+    {
+      "name": "different_ids_do_not_collide",
+      "why": "the key is the id and only the id.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a",
+            "b",
+            "c"
+          ],
+          "want_seen": false,
+          "want_len": 3
+        },
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a",
+            "b",
+            "c"
+          ],
+          "want_seen": true,
+          "want_len": 3
+        },
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "d"
+          ],
+          "want_seen": false,
+          "want_len": 4
+        }
+      ]
+    },
+    {
+      "name": "still_a_duplicate_one_second_before_the_ttl",
+      "why": "ttl is 300 s; at 299 s the id is still held.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        },
+        {
+          "at_unix": 1800000299,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": true
+        }
+      ]
+    },
+    {
+      "name": "not_a_duplicate_exactly_at_the_ttl",
+      "why": "the entry expires AT insert+ttl (`exp \u003e now` is strict), so the id is accepted again at exactly 300 s.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        },
+        {
+          "at_unix": 1800000300,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        }
+      ]
+    },
+    {
+      "name": "ttl_counts_whole_seconds_from_the_floored_clock",
+      "why": "inserted at N + 0.5 s the expiry is N + 300 (the sub-second part is discarded), so at N + 300.0 s - only 299.5 s later - the id is already free. A port that keeps the fraction holds it half a second longer.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 500000000,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        },
+        {
+          "at_unix": 1800000299,
+          "at_nanos": 999999999,
+          "ids": [
+            "a"
+          ],
+          "want_seen": true
+        },
+        {
+          "at_unix": 1800000300,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        }
+      ]
+    },
+    {
+      "name": "a_duplicate_does_not_extend_the_expiry",
+      "why": "seeing an id again does not refresh it: a at T, again at T+200, and at T+301 it is free. If a sighting extended the entry, a replayer could keep a dead id alive by repeating it.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        },
+        {
+          "at_unix": 1800000200,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": true
+        },
+        {
+          "at_unix": 1800000301,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        }
+      ]
+    },
+    {
+      "name": "re_accepting_an_expired_id_starts_a_new_ttl",
+      "why": "once free, the id is recorded afresh and is a duplicate again for a full ttl.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        },
+        {
+          "at_unix": 1800000400,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        },
+        {
+          "at_unix": 1800000401,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": true
+        },
+        {
+          "at_unix": 1800000699,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": true
+        },
+        {
+          "at_unix": 1800000700,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false
+        }
+      ]
+    },
+    {
+      "name": "expired_entries_linger_just_inside_the_purge_interval",
+      "why": "purging is lazy: at most every 30 s. a is inserted at T (it expires T+300) and b at T+280, which purges; at T+309.999999999 only 29.999999999 s have passed since the purge at T+280, so nothing is swept and a is still counted although it is dead.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false,
+          "want_len": 1
+        },
+        {
+          "at_unix": 1800000280,
+          "at_nanos": 0,
+          "ids": [
+            "b"
+          ],
+          "want_seen": false,
+          "want_len": 2
+        },
+        {
+          "at_unix": 1800000309,
+          "at_nanos": 999999999,
+          "ids": [
+            "c"
+          ],
+          "want_seen": false,
+          "want_len": 3
+        }
+      ]
+    },
+    {
+      "name": "expired_entries_are_swept_at_exactly_the_purge_interval",
+      "why": "the same sequence one nanosecond later: 30 s since the purge at T+280 (`\u003e=`), so a is swept before c is recorded.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "a"
+          ],
+          "want_seen": false,
+          "want_len": 1
+        },
+        {
+          "at_unix": 1800000280,
+          "at_nanos": 0,
+          "ids": [
+            "b"
+          ],
+          "want_seen": false,
+          "want_len": 2
+        },
+        {
+          "at_unix": 1800000310,
+          "at_nanos": 0,
+          "ids": [
+            "c"
+          ],
+          "want_seen": false,
+          "want_len": 2
+        }
+      ]
+    },
+    {
+      "name": "at_exactly_the_cap_the_size_trigger_does_not_fire",
+      "why": "the size trigger is `len \u003e maxSize`, strict. 2000 ids at T and 2096 at T+280 hold exactly 4096; at T+301 (21 s after the last purge, so the time trigger is off) the guard is AT the cap, nothing is swept, and the 2000 expired ids are still counted: 4097 after the insert, not 2097. A guard that sweeps at len \u003e= maxSize reads differently.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "old-",
+            "count": 2000
+          },
+          "want_seen": false,
+          "want_len": 2000
+        },
+        {
+          "at_unix": 1800000280,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "new-",
+            "count": 2096
+          },
+          "want_seen": false,
+          "want_len": 4096
+        },
+        {
+          "at_unix": 1800000301,
+          "at_nanos": 0,
+          "ids": [
+            "last"
+          ],
+          "want_seen": false,
+          "want_len": 4097
+        }
+      ]
+    },
+    {
+      "name": "filling_to_the_cap_drops_nothing",
+      "why": "4097 fresh ids are held: the cap is checked BEFORE an insert (`len \u003e maxSize`), so the map reaches maxSize+1 before the first drop.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "flood-",
+            "count": 4097
+          },
+          "want_seen": false,
+          "want_len": 4097
+        },
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "flood-",
+            "count": 4097
+          },
+          "want_seen": true,
+          "want_len": 4097
+        }
+      ]
+    },
+    {
+      "name": "one_past_the_cap_drops_exactly_one_and_keeps_the_newest",
+      "why": "the 4098th fresh id triggers a purge that finds the map at 4097 \u003e 4096 and drops ONE entry, then records the newcomer: the size stays 4097. WHICH entry goes is unspecified (Go drops in map-iteration order, i.e. at random), so this vector pins the size and that the newcomer is held, never the victim.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "flood-",
+            "count": 4098
+          },
+          "want_seen": false,
+          "want_len": 4097
+        },
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "flood-4097"
+          ],
+          "want_seen": true,
+          "want_len": 4097
+        }
+      ]
+    },
+    {
+      "name": "a_sustained_flood_holds_the_size_and_the_newest",
+      "why": "6000 distinct fresh ids: the size settles at maxSize+1 and the latest id is still a duplicate. Each id past the cap displaces an arbitrary older one, which is the documented residual replay risk under a flood.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "flood-",
+            "count": 6000
+          },
+          "want_seen": false,
+          "want_len": 4097
+        },
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "ids": [
+            "flood-5999"
+          ],
+          "want_seen": true,
+          "want_len": 4097
+        }
+      ]
+    },
+    {
+      "name": "the_flood_sweeps_the_expired_before_it_drops_the_fresh",
+      "why": "2000 ids at T, then 2097 at T+280 make 4097 held. At T+301 (21 s after the last purge, so the time trigger is NOT what fires) the size trigger fires, sweeps the 2000 that expired at T+300, finds 2097 \u003c= the cap and drops NOTHING fresh. A guard that dropped first, or that did not sweep on the size trigger, would lose fresh ids it can keep.",
+      "steps": [
+        {
+          "at_unix": 1800000000,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "old-",
+            "count": 2000
+          },
+          "want_seen": false,
+          "want_len": 2000
+        },
+        {
+          "at_unix": 1800000280,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "new-",
+            "count": 2097
+          },
+          "want_seen": false,
+          "want_len": 4097
+        },
+        {
+          "at_unix": 1800000301,
+          "at_nanos": 0,
+          "ids": [
+            "last"
+          ],
+          "want_seen": false,
+          "want_len": 2098
+        },
+        {
+          "at_unix": 1800000301,
+          "at_nanos": 0,
+          "gen": {
+            "prefix": "new-",
+            "count": 2097
+          },
+          "want_seen": true,
+          "want_len": 2098
+        }
+      ]
+    }
+  ]
+}

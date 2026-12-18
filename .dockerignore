@@ -1,0 +1,40 @@
+# Build context exclusions.
+#
+# WHO READS THIS FILE. Only builds whose context is the repository root, which is
+# exactly three, measured rather than assumed:
+#
+#   build/Dockerfile.kitgen             no COPY or ADD at all — the source is
+#                                       bind-mounted at run time, so the context
+#                                       was being transferred for nothing
+#   cmd/egress-proxyfn/Dockerfile       COPY . . then `go build ./cmd/egress-proxyfn`
+#   cmd/egress-proxyfn/Dockerfile.lambda   same build line
+#
+# It does NOT apply to the 14 demo images under bin/, whose context is
+# bin/<demo>/<arch> and which copy `rascal`/`controller` context-relative, nor to
+# ./Dockerfile, whose context GoReleaser generates from the built binary.
+#
+# WHY IT EXISTS. Without it the root context was 36 GB and `docker build` died on
+# "no space left on device" while still SENDING it — before a single instruction
+# ran, so none of the three could be built or verified at all. 29 GB of that was
+# .worktrees/ (another checkout's Rust target/debug output) and 4.3 GB
+# spike-rust-mesh/. Measured 2026-11-23; what remains is ~440 MB.
+#
+# WHY THESE FOUR ARE SAFE, and not merely hoped to be: `go list -deps
+# ./cmd/egress-proxyfn` resolves no package to a directory under any of them, and
+# no Dockerfile with a root context names any of them in a COPY. What the Go build
+# does need is untouched — the packages, vendor/, go.mod and go.sum.
+
+.worktrees/
+spike-rust-mesh/
+
+# bin/ is gitignored (.gitignore:45) and holds zero tracked files. It does contain
+# two local scratch Go packages (bin/shot, bin/probe) that `go list ./...` walks,
+# which is why this exclusion is worth stating rather than waving through: a
+# root-context build cannot compile those. None of the three above tries to.
+bin/
+
+# .git is excluded as well, which turns off `go build`'s VCS stamping for the
+# egress binaries. Go's default -buildvcs=auto omits the stamp silently when there
+# is no repository, so this costs the embedded commit and raises no error. Delete
+# this line to get the stamp back, at 267 MB of context per build.
+.git/

@@ -1,0 +1,103 @@
+title: IIS applicationHost.config Read Followed by W3SVC Log Enumeration
+id: b7d41e59-0c3a-4f28-8a16-2d9e6b35cf04
+status: experimental
+description: |
+  Detects a non-IIS process reading applicationHost.config — the file that says
+  WHERE IIS writes its logs — which is the Windows side of Raccoon's Den
+  `weblogs` (pkg/weblogfind/paths_windows.go).
+
+  WHY THIS FILE AND NOT A LOG PATH. IIS has no well-known log location.
+  C:\inetpub\logs\LogFiles is only the DEFAULT: the directory is a configuration
+  setting, it is set per site as well as globally, and on any server that was
+  built with care it has been moved off the system volume. So a tool that
+  guesses the default finds nothing on exactly the hosts whose logs matter, and
+  a tool that works reads
+  %windir%\System32\inetsrv\config\applicationHost.config and uses the
+  directories it names — siteDefaults plus each site's override, with %VAR%
+  expanded. That read is therefore the load-bearing indicator, and it is far
+  more specific than "something opened a .log file".
+
+  applicationHost.config is ALSO the file that says whether logging is on at
+  all. A `logFile enabled="false"` on a site means requests to it leave no
+  record, which is the first thing an operator looks for and the first thing a
+  defender should know is being looked at.
+
+  WHAT ELSE THE SWEEP TOUCHES, each worth its own correlation:
+    HTTPERR    %windir%\System32\LogFiles\HTTPERR — the kernel driver's record
+               of requests it rejected before any site saw them. On a host whose
+               application logs nothing useful this is sometimes the only
+               evidence a connection happened.
+    Exchange   …\Exchange Server\V15\Logging\HttpProxy — on a mail server the
+               most informative access log on the box by a wide margin: every
+               externally reachable OWA, EWS and ActiveSync request.
+    W3SVC*     one directory per site, u_exYYMMDD.log for UTC daily rotation.
+
+  READ-ONLY, NO EXECUTION. The implant opens files and stats them; it spawns no
+  process, writes nothing and makes no network request, and it reads only the
+  first and last few lines of each log rather than the whole file. There is no
+  command line to alert on, which is why this rule is a FILE-ACCESS rule and
+  needs the corresponding Sysmon configuration to be useful at all.
+references:
+  - pkg/weblogfind/paths_windows.go
+  - pkg/command/weblogs.go
+  - https://attack.mitre.org/techniques/T1654/
+  - https://attack.mitre.org/techniques/T1005/
+author: raccoons-den (paired detection)
+date: 2026/10/11
+# Requires Sysmon's FileAccess events (event id 31) or an EDR that reports file
+# opens. Sysmon's classic configuration does NOT cover reads — only creates
+# (11) and deletes (23) — so this rule is inert without a FileAccess rule such
+# as:
+#   <FileAccess onmatch="include">
+#     <TargetFilename condition="contains">inetsrv\config\applicationHost</TargetFilename>
+#   </FileAccess>
+# On a host where FileAccess auditing is not available, the fallback is a
+# Windows Security 4663 object-access event with a SACL on the file.
+logsource:
+  product: windows
+  category: file_access
+detection:
+  apphost_read:
+    TargetFilename|endswith: '\inetsrv\config\applicationHost.config'
+  expected_readers:
+    Image|endswith:
+      - '\w3wp.exe'
+      - '\inetinfo.exe'
+      - '\InetMgr.exe'
+      - '\appcmd.exe'
+      - '\WAS.exe'
+      - '\svchost.exe'
+      - '\TrustedInstaller.exe'
+      - '\TiWorker.exe'
+      - '\msiexec.exe'
+      - '\MsMpEng.exe'
+      - '\WmiPrvSE.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+  condition: apphost_read and not expected_readers
+fields:
+  - Image
+  - TargetFilename
+  - ProcessId
+  - User
+falsepositives:
+  - A backup, inventory or compliance agent reading the IIS configuration on a
+    schedule. Baseline it and add the binary; an agent reads on a cadence, while
+    a sweep is a single read followed immediately by log-directory enumeration.
+  - IIS administration from a remote management tool, which reads the file
+    through a process not in the list above.
+  - A deployment pipeline's own agent (Octopus, Azure DevOps, a web-deploy
+    handler) reading the configuration before changing a site.
+  - >-
+    PowerShell is EXCLUDED above because the IIS administration module reads
+    this file routinely and alerting on it drowns the rule. That is a real
+    coverage gap and a deliberate one — an implant executing through PowerShell
+    will not be caught by THIS rule, and the PowerShell script-block rules are
+    where that case belongs.
+level: medium
+tags:
+  - attack.discovery
+  - attack.collection
+  - attack.t1654
+  - attack.t1005
+  - attack.t1083

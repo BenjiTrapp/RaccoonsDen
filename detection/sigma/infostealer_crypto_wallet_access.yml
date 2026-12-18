@@ -1,0 +1,78 @@
+title: Crypto-Wallet Store Access by a Non-Wallet Process (Infostealer Collection)
+id: 4d1c8a37-2e94-4b6f-9c11-a7d0e5b3f281
+status: experimental
+description: |
+  Detects the on-host footprint of the crypto-wallet sweep stage of the
+  Raccoon's Den infostealer-TTP emulation (`harvest wallets` / `harvest
+  stealer`, pkg/harvest/wallets.go). This is the ADVERSARY-EMULATION counterpart
+  to a commodity stealer's wallet grab: a process that is not the wallet app or
+  its browser opening the wallet stores.
+
+  THE SIGNAL:
+    A non-wallet, non-browser process reading either
+      * a browser-extension wallet vault:
+        ...\<profile>\Local Extension Settings\<extID>\  (LevelDB), where extID is
+        a known wallet extension — MetaMask (nkbihfbeogaeaoehlefnkodbefgpgknn),
+        Phantom (bfnaelmomeimhlpmgjnjophhpkkoljpa), Coinbase, Binance, TronLink,
+        Trust Wallet, Keplr; or
+      * a desktop wallet vault: Exodus (exodus.wallet), Electrum (\Electrum\wallets\),
+        Bitcoin Core (wallet.dat), Atomic, Ledger Live.
+
+  HONEST SCOPE:
+    The emulation LOCATES the vault and exfiltrates raw bytes for OFFLINE
+    decryption — it does NOT unlock the wallet on-host. So the load-bearing IOC
+    is the FILE-ACCESS primitive, not a keystore-unlock API call. Decryption is
+    invisible here by design (off-host).
+  PREREQUISITES:
+    Sysmon FileAccess/file-open telemetry (EID 11, or EID 24 with an EDR) scoped
+    to the wallet paths. Baseline the wallet apps/browsers as expected readers.
+references:
+  - pkg/harvest/wallets.go
+  - https://attack.mitre.org/techniques/T1005/          # Data from Local System
+  - https://attack.mitre.org/techniques/T1552/001/      # Unsecured Credentials: Credentials In Files
+author: raccoons-den (paired detection)
+date: 2026/09/22
+logsource:
+  product: windows
+  category: file_event
+detection:
+  ext_wallet:
+    TargetFilename|contains:
+      - '\Local Extension Settings\nkbihfbeogaeaoehlefnkodbefgpgknn'  # MetaMask
+      - '\Local Extension Settings\ejbalbakoplchlghecdalmeeeajnimhm'  # MetaMask (Edge)
+      - '\Local Extension Settings\bfnaelmomeimhlpmgjnjophhpkkoljpa'  # Phantom
+      - '\Local Extension Settings\hnfanknocfeofbddgcijnmhnfnkdnaad'  # Coinbase
+      - '\Local Extension Settings\fhbohimaelbohpjbbldcngcnapndodjp'  # Binance
+      - '\Local Extension Settings\egjidjbpglichdcondbcbdnbeeppgdph'  # Trust Wallet
+  desktop_wallet:
+    TargetFilename|contains:
+      - '\Exodus\exodus.wallet'
+      - '\Electrum\wallets\'
+      - '\Bitcoin\wallet.dat'
+      - '\atomic\Local Storage\leveldb'
+      - '\Ledger Live\'
+  store_owner:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\brave.exe'
+      - '\Exodus.exe'
+      - '\Electrum.exe'
+      - '\bitcoin-qt.exe'
+      - '\Atomic Wallet.exe'
+      - '\Ledger Live.exe'
+  condition: (ext_wallet or desktop_wallet) and not store_owner
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - Backup/sync agents and endpoint-management tooling read user profile files.
+    Baseline the expected readers; alert on unsigned binaries from user-writable
+    paths.
+level: high
+tags:
+  - attack.collection
+  - attack.credential_access
+  - attack.t1005
+  - attack.t1552.001

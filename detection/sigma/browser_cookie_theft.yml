@@ -1,0 +1,127 @@
+title: Chromium Cookie / Login-Data Theft with App-Bound-Encryption Key Access
+id: 6a2f9c31-8e47-4b19-a5d0-3c7e1f0b64a2
+status: experimental
+description: |
+  Detects the on-host footprint of the `cookie-monster` BOF
+  (github.com/KingOfTheNOPs/cookie-monster, catalogued under Browser Attacks —
+  NOT vendored). It extracts Chrome/Edge cookies and Login Data and, on
+  Chrome/Edge v127+, decrypts the App-Bound Encryption (ABE) key. It does this
+  WITHOUT Chrome DevTools Protocol or a headless launch — instead it:
+    * reads the browser profile's "Cookies" / "Login Data" SQLite databases
+      (often via handle duplication from the browser process),
+    * reads "Local State" for the (ABE-wrapped) master key, and
+    * for ABE, drives the Chrome/Edge Elevation Service COM (IElevator) to
+      unwrap the app-bound key from a NON-browser caller.
+
+  The plaintext decryption of the pulled databases happens OFF-HOST (the repo's
+  Python), so this rule targets the collection primitives, not the decryption.
+
+  This generalizes to any cookie/credential stealer for Chromium browsers
+  (many share these exact primitives): the load-bearing IOCs are a non-browser
+  process touching the Cookies/Login Data DBs and/or invoking the Elevation
+  Service COM.
+
+  CORRELATION: pair the file/DB-access selector with the ProcessAccess signal —
+  a non-browser process opening chrome.exe/msedge.exe with PROCESS_DUP_HANDLE /
+  PROCESS_VM_READ (Sysmon EID 10) is the handle-duplication tell.
+
+  HONEST SCOPE / what this does NOT catch:
+    * Handle duplication + fileless read minimizes on-disk artifacts; if the DB
+      is read via a duplicated handle rather than opened by path, the EID 11 /
+      file-open selector may not fire — lean on the ProcessAccess (EID 10) and
+      Elevation-Service COM signals instead.
+    * The ABE-key unwrap via IElevator is the strongest signal but requires COM
+      activation logging or an EDR that surfaces the elevation-service call;
+      plain Sysmon does not emit a dedicated event for it.
+    * Offline decryption is invisible here by design (off-host).
+  PREREQUISITES (honest):
+    * Sysmon with FileAccess/ProcessAccess telemetry (EID 10/11) scoped to the
+      browser User Data path and the browser processes.
+references:
+  - https://github.com/KingOfTheNOPs/cookie-monster
+  - pkg/bof/armory/catalog.go
+  - https://attack.mitre.org/techniques/T1539/            # Steal Web Session Cookie
+  - https://attack.mitre.org/techniques/T1555/003/        # Credentials from Web Browsers
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: process_access     # Sysmon Event ID 10
+detection:
+  browser_target:
+    TargetImage|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+  read_or_dup:
+    GrantedAccess|contains:
+      - '0x1010'   # PROCESS_VM_READ | PROCESS_QUERY_INFORMATION
+      - '0x1410'   # + PROCESS_DUP_HANDLE
+      - '0x1fffff' # PROCESS_ALL_ACCESS
+  the_browser_itself:
+    SourceImage|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+  condition: browser_target and read_or_dup and not the_browser_itself
+fields:
+  - SourceImage
+  - TargetImage
+  - GrantedAccess
+  - User
+falsepositives:
+  - EDR/AV, backup and browser-management agents legitimately open browser
+    processes. Baseline expected SourceImages and alert on unknown binaries,
+    especially from user-writable paths or with no signature.
+level: high
+tags:
+  - attack.credential_access
+  - attack.collection
+  - attack.t1539
+  - attack.t1555.003
+---
+title: Access to Chromium Cookies / Login Data / Local State Files (browser cred DBs)
+id: 2b9d4e18-5c73-4a62-9f01-7e3a0c62d5b1
+status: experimental
+description: |
+  File-access companion to the cookie-monster ProcessAccess rule: a process that
+  is NOT the browser opening the Chrome/Edge credential stores. `cookie-monster`
+  copies these before offline decryption:
+    * ...\User Data\<profile>\Network\Cookies      (session cookies)
+    * ...\User Data\<profile>\Login Data           (saved passwords)
+    * ...\User Data\Local State                    (ABE-wrapped master key)
+
+  HONEST SCOPE: handle-duplication reads may bypass a path-based open and thus
+  this rule (see the EID 10 companion). Treat a hit here as corroborating, not
+  sole, evidence.
+references:
+  - https://github.com/KingOfTheNOPs/cookie-monster
+  - https://attack.mitre.org/techniques/T1555/003/
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: file_event         # Sysmon Event ID 11 (or file-open EID 24 w/ EDR)
+detection:
+  cred_db:
+    TargetFilename|contains:
+      - '\User Data\'
+    TargetFilename|endswith:
+      - '\Cookies'
+      - '\Login Data'
+      - '\Local State'
+  the_browser_itself:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\chromium.exe'
+  condition: cred_db and not the_browser_itself
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - Backup/sync agents and enterprise browser tooling read these files. Baseline
+    the expected writers/readers.
+level: medium
+tags:
+  - attack.credential_access
+  - attack.t1555.003

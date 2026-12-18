@@ -1,0 +1,449 @@
+{
+  "note": "Conformance vectors for pkg/persistwire: the artefact descriptors and replies both sides of a persistence install agree on. NORMATIVE: an implementation is correct when it encodes every `artefacts` row to the same `wire` string with the same `inner_json` inside it, REFUSES every `artefact_decode_refusals` row, finds a descriptor in exactly the `artefact_lines` rows marked found, and renders every `verdicts`, `locate_replies`, `reverted_replies`, `probe_replies`, `scan_lines` and `no_locators_replies` row byte for byte. EVERYTHING HERE IS PURE — no host state, no filesystem, no clock — so it is checkable on any platform, which is why this file carries its own full coverage rather than relying on a live run. AN ARTEFACT DESCRIPTOR IS THE ONLY RECORD of where an install put something, so a descriptor the two sides read differently is a `remove` that deletes the wrong thing or finds nothing. THE CODEC IS DOUBLE BASE64: each string field is base64url-encoded, the JSON array of those is marshalled, and the result is base64url-encoded again. The alphabet is URL-safe (`-_`, never `+/`), the encoding is RAW (no `=` padding) and STRICT (non-zero trailing bits refused). A port using StdEncoding produces a descriptor shaped like `standard-base64-alphabet`, which is refused outright. TWO FIELDS CARRY omitempty: an empty `previous` and a false `previous_existed` are ABSENT from the inner JSON, not present-and-empty. THE DECODER REFUSES UNKNOWN FIELDS AND ANY DATA AFTER THE LIST, because a descriptor that arrived half-understood must never be acted on as if it were fully understood — what it is understood to say is where to delete. `validate` IS A THREE-STATE DISCIPLINE: a slot carrying a previous value while claiming nothing existed is refused, since revert could not tell whether to delete the slot or restore an empty value into it. `slot-that-held-nothing` is the legal shape of that distinction. EncodeProbeReply'S WIRE ORDER IS name, feasible, RISK, reason — NOT ProbeLine's declaration order of Name, Feasible, Reason, Risk. Both of the last two are free text, so a port that followed the declaration would fail nothing loudly and an operator would read a risk level where the reason belongs. AN EMPTY SCAN MARKER TRAVELS AS `-`: sending the empty string produces `marker=` with nothing after it, which the reference's parser SKIPS, dropping the hit. TWO KNOWN HAZARDS ARE MEASURED RATHER THAN HIDDEN — a probe reason containing a TAB produces a line with more fields than the format has, and a scan marker containing a SPACE is written by the encoder and skipped by the parser, so that round trip loses the hit. Neither is escaped by the reference, and a port that tightened either would diverge. ONE KNOWN DIVERGENCE IS DISCLOSED RATHER THAN HIDDEN: a locator whose decoded bytes are NOT VALID UTF-8. A Go string is a byte string, so this reference ACCEPTS it and carries the bytes through — measured 2026-12-08: `/tmp/` + 0xFF 0xFE decodes to a seven-byte locator. The Rust core REFUSES the descriptor instead, because a `String` cannot hold those bytes and the alternative it had was `from_utf8_lossy`, which replaces the byte with U+FFFD and says nothing — and the locator IS THE PATH REVERT DELETES, so a mangled one produced NotFound, was ignored, and `revert` reported success with the artefact still on disk. Refusing is the direction `wireArtefact`'s own doc demands (\"a lossy encoding would have revert restore a mangled value and report success\"), and it is still a divergence: a Rust peer will refuse a descriptor a Go peer wrote. No `artefact_decode_refusals` row can express it, because this side does not refuse it. WHAT THIS FILE DOES NOT DEFINE: what any locator MEANS, which is opaque to this package by design; the technique catalogue, which lives console-side and must never be imported here; and the parse side of the probe reply, which the console owns. Regenerate with: go test ./pkg/persistwire/ -run TestWireVectorsFileIsCurrent -update-wire",
+  "constants": {
+    "artefact_line_prefix": "artefact=",
+    "base64_alphabet": "url-safe (-_)",
+    "base64_padding": false,
+    "base64_strict": true,
+    "darwin_forward_prefix": "@loader_path/",
+    "decoder_allows_trailing": false,
+    "decoder_allows_unknown": false,
+    "double_encoded": true,
+    "kinds": [
+      "discrete",
+      "slot"
+    ],
+    "omitempty_fields": [
+      "previous",
+      "previous_existed"
+    ],
+    "probe_field_separator": "\t",
+    "probe_line_prefix": "probe=",
+    "probe_platform_prefix": "platform=",
+    "probe_wire_field_order": [
+      "name",
+      "feasible",
+      "risk",
+      "reason"
+    ],
+    "proxy_marker_section": ".rdmark",
+    "reverted_prefix": "reverted ",
+    "scan_empty_marker": "-",
+    "scan_line_prefix": "locator=",
+    "scan_marker_separator": " marker=",
+    "verdict_prefix": "verdict=",
+    "verdicts": [
+      "present",
+      "absent",
+      "unknown"
+    ]
+  },
+  "artefacts": [
+    {
+      "name": "one-discrete",
+      "items": [
+        {
+          "kind": "discrete",
+          "locator": "/etc/x/y.service",
+          "previous": "",
+          "previous_existed": false
+        }
+      ],
+      "inner_json": "[{\"kind\":\"discrete\",\"locator\":\"L2V0Yy94L3kuc2VydmljZQ\"}]",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwyVjBZeTk0TDNrdWMyVnlkbWxqWlEifV0",
+      "why": "the ordinary unit-file case. `previous` and `previous_existed` are ABSENT from the inner JSON, not present-and-empty, because both carry omitempty"
+    },
+    {
+      "name": "one-slot-with-previous",
+      "items": [
+        {
+          "kind": "slot",
+          "locator": "/home/op/.bashrc",
+          "previous": "1\u0000abc\u0000'/x' \u0026",
+          "previous_existed": true
+        }
+      ],
+      "inner_json": "[{\"kind\":\"slot\",\"locator\":\"L2hvbWUvb3AvLmJhc2hyYw\",\"previous\":\"MQBhYmMAJy94JyAm\",\"previous_existed\":true}]",
+      "wire": "W3sia2luZCI6InNsb3QiLCJsb2NhdG9yIjoiTDJodmJXVXZiM0F2TG1KaGMyaHlZdyIsInByZXZpb3VzIjoiTVFCaFltTUFKeTk0SnlBbSIsInByZXZpb3VzX2V4aXN0ZWQiOnRydWV9XQ",
+      "why": "a slot carrying what it replaced. THE PREVIOUS VALUE CONTAINS NUL BYTES — the shell-profile family separates its own three fields with one — which survives only because the field is base64url-encoded before it reaches JSON"
+    },
+    {
+      "name": "slot-that-held-nothing",
+      "items": [
+        {
+          "kind": "slot",
+          "locator": "/k/v",
+          "previous": "",
+          "previous_existed": true
+        }
+      ],
+      "inner_json": "[{\"kind\":\"slot\",\"locator\":\"L2svdg\",\"previous_existed\":true}]",
+      "wire": "W3sia2luZCI6InNsb3QiLCJsb2NhdG9yIjoiTDJzdmRnIiwicHJldmlvdXNfZXhpc3RlZCI6dHJ1ZX1d",
+      "why": "THE DISTINCTION sha256 CANNOT CARRY: the slot existed and was empty. `previous` is omitted and `previous_existed` is true, which is a legal combination and tells revert to restore an empty value rather than delete"
+    },
+    {
+      "name": "two-artefacts",
+      "items": [
+        {
+          "kind": "discrete",
+          "locator": "/a",
+          "previous": "",
+          "previous_existed": false
+        },
+        {
+          "kind": "slot",
+          "locator": "/b",
+          "previous": "p",
+          "previous_existed": true
+        }
+      ],
+      "inner_json": "[{\"kind\":\"discrete\",\"locator\":\"L2E\"},{\"kind\":\"slot\",\"locator\":\"L2I\",\"previous\":\"cA\",\"previous_existed\":true}]",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwyRSJ9LHsia2luZCI6InNsb3QiLCJsb2NhdG9yIjoiTDJJIiwicHJldmlvdXMiOiJjQSIsInByZXZpb3VzX2V4aXN0ZWQiOnRydWV9XQ",
+      "why": "one install can leave several things; the ORDER is preserved, because revert acts on them in it"
+    },
+    {
+      "name": "locator-with-awkward-bytes",
+      "items": [
+        {
+          "kind": "discrete",
+          "locator": "/tmp/a b\u0026c\u003cd\u003e\n\"e\"",
+          "previous": "",
+          "previous_existed": false
+        }
+      ],
+      "inner_json": "[{\"kind\":\"discrete\",\"locator\":\"L3RtcC9hIGImYzxkPgoiZSI\"}]",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwzUnRjQzloSUdJbVl6eGtQZ29pWlNJIn1d",
+      "why": "a locator is OPAQUE to this package: spaces, HTML characters, a newline and quotes all survive, because it is base64url-encoded rather than escaped"
+    },
+    {
+      "name": "non-ascii-locator",
+      "items": [
+        {
+          "kind": "discrete",
+          "locator": "/tmp/Übergabe/ユニット.service",
+          "previous": "",
+          "previous_existed": false
+        }
+      ],
+      "inner_json": "[{\"kind\":\"discrete\",\"locator\":\"L3RtcC_DnGJlcmdhYmUv44Om44OL44OD44OILnNlcnZpY2U\"}]",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwzUnRjQ19EbkdKbGNtZGhZbVV2NDRPbTQ0T0w0NE9ENDRPSUxuTmxjblpwWTJVIn1d",
+      "why": "and non-ASCII, for the same reason"
+    }
+  ],
+  "artefact_decode_refusals": [
+    {
+      "name": "empty",
+      "wire": "",
+      "why": "an empty descriptor is an error, never an empty list: \"nothing to remove\" and \"I could not read what to remove\" are different answers"
+    },
+    {
+      "name": "not-base64url",
+      "wire": "!!!!",
+      "why": "outside the alphabet"
+    },
+    {
+      "name": "standard-base64-alphabet",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIn1d+/==",
+      "why": "THE DIALECT TRAP: `+`, `/` and `=` are standard base64 and are NOT in the URL-safe raw alphabet. A port using encoding/base64's StdEncoding produces a string shaped like this, which the reference refuses outright"
+    },
+    {
+      "name": "padded",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIn1d=",
+      "why": "RAW means no padding; a `=` is refused even with the right alphabet"
+    },
+    {
+      "name": "not-json",
+      "wire": "aGVsbG8",
+      "why": "valid base64url over bytes that are not a JSON array"
+    },
+    {
+      "name": "unknown-field",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwzZyIsInN1cnByaXNlIjoxfV0",
+      "why": "FILLED IN BELOW from a real encode, because the point is a descriptor that is valid base64url AND valid JSON and still refused: the decoder disallows unknown fields, so a newer sender's extra key is an error rather than something quietly ignored"
+    },
+    {
+      "name": "trailing-data",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwzZyJ9XVtd",
+      "why": "also filled in below: two JSON arrays back to back. The decoder requires EOF after the list, so a descriptor with anything after it is refused"
+    },
+    {
+      "name": "discrete-with-previous",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwzZyIsInByZXZpb3VzIjoiY0EifV0",
+      "why": "a discrete artefact was CREATED, so it has nothing to restore; carrying a previous value means the sender and this reader disagree about what it is"
+    },
+    {
+      "name": "discrete-claiming-previous-existed",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwzZyIsInByZXZpb3VzX2V4aXN0ZWQiOnRydWV9XQ",
+      "why": "the same disagreement, in the boolean"
+    },
+    {
+      "name": "slot-with-previous-but-not-existed",
+      "wire": "W3sia2luZCI6InNsb3QiLCJsb2NhdG9yIjoiTDNnIiwicHJldmlvdXMiOiJjQSJ9XQ",
+      "why": "THE THREE-STATE RULE: revert could not tell whether to delete the slot or restore an empty value into it, so the descriptor is refused rather than guessed at"
+    },
+    {
+      "name": "unknown-kind",
+      "wire": "W3sia2luZCI6InNpZGV3YXlzIiwibG9jYXRvciI6IkwzZyJ9XQ",
+      "why": "neither discrete nor slot: the two are removed differently, so an unknown kind has no safe default"
+    },
+    {
+      "name": "no-locator",
+      "wire": "W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IiJ9XQ",
+      "why": "a descriptor with nothing to find is not a handle to anything"
+    }
+  ],
+  "artefact_lines": [
+    {
+      "name": "the-line-alone",
+      "text": "artefact=W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwyVjBZeTk0TDNrdWMyVnlkbWxqWlEifV0",
+      "found": true,
+      "why": "the ordinary success body's last line"
+    },
+    {
+      "name": "after-a-success-sentence",
+      "text": "applied systemd-unit\nartefact=W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwyVjBZeTk0TDNrdWMyVnlkbWxqWlEifV0",
+      "found": true,
+      "why": "EVERY LINE IS SCANNED, so a caller that reads only the last line still gets the descriptor and one that scans gets it too"
+    },
+    {
+      "name": "folded-into-an-error",
+      "text": "persist apply systemd-unit: systemctl refused it\nartefact=W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwyVjBZeTk0TDNrdWMyVnlkbWxqWlEifV0",
+      "found": true,
+      "why": "THE REASON THE SCAN IS NOT ANCHORED. When apply fails AFTER writing something real, the descriptor rides in the ERROR text — it is the only record of what landed, and discarding it would leave an artefact nothing will ever remove"
+    },
+    {
+      "name": "indented",
+      "text": "  artefact=W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwyVjBZeTk0TDNrdWMyVnlkbWxqWlEifV0",
+      "found": true,
+      "why": "each line is trimmed before the prefix is tested"
+    },
+    {
+      "name": "no-line-at-all",
+      "text": "applied systemd-unit",
+      "found": false,
+      "why": "and absence is reported rather than guessed"
+    },
+    {
+      "name": "prefix-with-rubbish",
+      "text": "artefact=!!!!",
+      "found": false,
+      "why": "a line that carries the prefix but does not decode is NOT a find: the scan continues, so a malformed line cannot mask a good one later in the text"
+    },
+    {
+      "name": "rubbish-then-good",
+      "text": "artefact=!!!!\nartefact=W3sia2luZCI6ImRpc2NyZXRlIiwibG9jYXRvciI6IkwyVjBZeTk0TDNrdWMyVnlkbWxqWlEifV0",
+      "found": true,
+      "why": "which this row proves"
+    }
+  ],
+  "verdicts": [
+    {
+      "text": "verdict=present",
+      "verdict": "present",
+      "ok": true,
+      "why": "the artefact is still there"
+    },
+    {
+      "text": "verdict=absent",
+      "verdict": "absent",
+      "ok": true,
+      "why": "it is gone"
+    },
+    {
+      "text": "verdict=unknown",
+      "verdict": "unknown",
+      "ok": true,
+      "why": "A REAL ANSWER, not an error: a probe that could not look must not be read as \"it is gone\", which would send the operator away believing a cleanup succeeded"
+    },
+    {
+      "text": "verdict=maybe",
+      "verdict": "",
+      "ok": false,
+      "why": "a fourth word is refused rather than passed through"
+    },
+    {
+      "text": "verdict=",
+      "verdict": "",
+      "ok": false,
+      "why": "and so is an empty one"
+    },
+    {
+      "text": "present",
+      "verdict": "",
+      "ok": false,
+      "why": "the prefix is required"
+    }
+  ],
+  "locate_replies": [
+    {
+      "name": "feasible-and-free",
+      "feasible": true,
+      "occupied": false,
+      "reason": "unit dir creatable",
+      "wire": "feasible=true occupied=false reason=unit dir creatable",
+      "why": "the case an install may proceed in"
+    },
+    {
+      "name": "feasible-but-taken",
+      "feasible": true,
+      "occupied": true,
+      "reason": "a unit of that name exists",
+      "wire": "feasible=true occupied=true reason=a unit of that name exists",
+      "why": "THE TWO FACTS ARE INDEPENDENT and never collapsed: a mechanism can be available at a name that is already taken, and overwriting something already on the host and then deleting it during cleanup is the worst outcome this tool can produce"
+    },
+    {
+      "name": "not-feasible",
+      "feasible": false,
+      "occupied": false,
+      "reason": "requires root",
+      "wire": "feasible=false occupied=false reason=requires root",
+      "why": "…"
+    },
+    {
+      "name": "empty-reason",
+      "feasible": true,
+      "occupied": false,
+      "reason": "",
+      "wire": "feasible=true occupied=false reason=",
+      "why": "the reason may be empty, and the line then ends with `reason=`"
+    },
+    {
+      "name": "reason-with-spaces-and-equals",
+      "feasible": true,
+      "occupied": false,
+      "reason": "because x=1 and occupied=maybe",
+      "wire": "feasible=true occupied=false reason=because x=1 and occupied=maybe",
+      "why": "THE REASON IS THE REST OF THE LINE and is never escaped, so it may contain spaces and even the other fields' own prefixes — the parser cuts on the FIRST occurrence of each separator, so this still reads back correctly"
+    }
+  ],
+  "reverted_replies": [
+    {
+      "key": "systemd-unit",
+      "wire": "reverted systemd-unit",
+      "why": "the ordinary reply"
+    },
+    {
+      "key": "shell-profile",
+      "wire": "reverted shell-profile",
+      "why": "…"
+    }
+  ],
+  "probe_replies": [
+    {
+      "name": "platform-and-two-lines",
+      "platform": "linux",
+      "lines": [
+        {
+          "name": "systemd-user",
+          "feasible": true,
+          "reason": "unit dir creatable",
+          "risk": "low"
+        },
+        {
+          "name": "rc-local",
+          "feasible": false,
+          "reason": "requires root",
+          "risk": "high"
+        }
+      ],
+      "wire": "platform=linux\nprobe=systemd-user\ttrue\tlow\tunit dir creatable\nprobe=rc-local\tfalse\thigh\trequires root",
+      "why": "THE FIELD ORDER ON THE WIRE IS name, feasible, RISK, reason — NOT the struct's Name, Feasible, Reason, Risk. Both of the last two are free text, so a port that followed the declaration would fail nothing loudly and an operator would read a risk level where the reason belongs. Tab-separated"
+    },
+    {
+      "name": "no-platform",
+      "platform": "",
+      "lines": [
+        {
+          "name": "x",
+          "feasible": true,
+          "reason": "r",
+          "risk": "low"
+        }
+      ],
+      "wire": "probe=x\ttrue\tlow\tr",
+      "why": "an empty platform OMITS the `platform=` line entirely rather than sending an empty one"
+    },
+    {
+      "name": "no-lines",
+      "platform": "linux",
+      "lines": null,
+      "wire": "platform=linux",
+      "why": "a platform with no techniques is the platform line alone"
+    },
+    {
+      "name": "reason-with-a-tab",
+      "platform": "linux",
+      "lines": [
+        {
+          "name": "x",
+          "feasible": true,
+          "reason": "a\tb",
+          "risk": "low"
+        }
+      ],
+      "wire": "platform=linux\nprobe=x\ttrue\tlow\ta\tb",
+      "why": "A KNOWN HAZARD, recorded rather than hidden: the separator is a TAB and the reason is not escaped, so a reason containing one produces a line with more fields than the format has. Measured here so a port knows the reference does not escape it either — the catalogue's own reasons contain none"
+    }
+  ],
+  "scan_lines": [
+    {
+      "name": "two-hits-one-marked",
+      "hits": [
+        {
+          "locator": "/etc/systemd/system/a.service",
+          "marker": "0123456789abcdef"
+        },
+        {
+          "locator": "/etc/systemd/system/b.service",
+          "marker": ""
+        }
+      ],
+      "wire": "locator=/etc/systemd/system/a.service marker=0123456789abcdef\nlocator=/etc/systemd/system/b.service marker=-",
+      "parsed_back": [
+        {
+          "locator": "/etc/systemd/system/a.service",
+          "marker": "0123456789abcdef"
+        },
+        {
+          "locator": "/etc/systemd/system/b.service",
+          "marker": ""
+        }
+      ],
+      "parsed_ok": true,
+      "why": "AN EMPTY MARKER TRAVELS AS `-`, and decodes back to empty. A port that sent the empty string would produce `marker=` with nothing after it, which the reference's parser SKIPS — silently dropping the hit, so a third party's artefact would vanish from the report rather than being listed as unmarked"
+    },
+    {
+      "name": "no-hits",
+      "hits": null,
+      "wire": "",
+      "parsed_back": null,
+      "parsed_ok": false,
+      "why": "an empty list encodes to the empty string, and parses back as not-ok — which is why a family with nothing to report sends NoLocatorsFoundReply instead"
+    },
+    {
+      "name": "marker-with-a-space",
+      "hits": [
+        {
+          "locator": "/x",
+          "marker": "not a marker"
+        }
+      ],
+      "wire": "locator=/x marker=not a marker",
+      "parsed_back": null,
+      "parsed_ok": false,
+      "why": "A KNOWN ASYMMETRY, measured: the encoder writes it and the PARSER SKIPS it, because a marker containing a space cannot be told from the start of another field. The round trip therefore loses this hit. Recorded rather than smoothed over, because real markers are 16 hex characters and a port that made the parser lenient would read a corrupted line as a hit"
+    }
+  ],
+  "no_locators_replies": [
+    {
+      "family": "systemd-unit",
+      "wire": "no systemd-unit locators found",
+      "why": "the reply when a scan found nothing at all"
+    },
+    {
+      "family": "shell-profile",
+      "wire": "no shell-profile locators found",
+      "why": "…"
+    }
+  ]
+}

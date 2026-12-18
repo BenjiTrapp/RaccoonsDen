@@ -1,0 +1,12 @@
+# Nim loader build artifacts — never commit compiled binaries or nimcache.
+rd_loader
+rd_loader_host
+rd_loader.exe
+rd_loader.app/
+*.dSYM/
+nimcache/
+tests/tdecrypt
+# testdata/ IS committed on purpose: it is the Go<->Nim wire-format contract.
+# NOTE: the repo-root .gitignore has a broad `test*` pattern that excludes this
+# whole tests/ directory. tdecrypt.nim + testdata/ are tracked via `git add -f`;
+# any NEW fixture you regenerate must also be added with `git add -f`.

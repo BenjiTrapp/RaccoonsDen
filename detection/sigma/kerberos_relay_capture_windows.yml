@@ -1,0 +1,141 @@
+title: Kerberos Relay — On-Target AP-REQ Capture (KrbRelay Coercion + Loopback Intercept)
+id: 2f6c8b41-7d19-45a0-9e73-1b4a0c6e5d82
+status: experimental
+description: |
+  Detects the Windows-only capture half of a Kerberos relay (bof-src/krbrelay,
+  KrbRelay-style): a short-lived process stands up a LOOPBACK TCP listener, then
+  coerces a privileged local principal (typically the MACHINE ACCOUNT) to
+  authenticate to it via COM/RPC activation, requesting a Kerberos ticket for a
+  chosen SPN. The BOF reads the inbound DCERPC bind PDU and extracts the Kerberos
+  AP-REQ from its authentication verifier, then streams the raw token off-host to
+  a relay engine. Unlike NTLM relay, a Kerberos relay is ONE-SHOT (a single
+  captured AP-REQ). Behavioural tells modelled here:
+    (1) COM activation (CoInitializeEx) followed by OXID/RPC resolution redirected
+        to 127.0.0.1 / a loopback port — the local-authentication trigger.
+    (2) A local RPC/DCOM authentication where the client principal is the machine
+        account ($) and the endpoint is a loopback socket the same process just
+        opened (self-relay of the machine ticket).
+    (3) The process opening a listener AND making an outbound TCP connection
+        carrying the captured token within the same short window (capture→forward).
+  The real fixes are target-side: enforce LDAP signing + channel binding (LDAP)
+  and EPA on ADCS web enrollment (HTTPS) so the relayed AP-REQ cannot be reused.
+references:
+  - bof-src/krbrelay/krbrelay.c
+  - pkg/relay/kerberos.go
+  - pkg/relay/kerberos_bridge.go
+  - https://attack.mitre.org/techniques/T1557/
+  - https://attack.mitre.org/techniques/T1558/
+author: raccoons-den (paired detection)
+date: 2026/09/24
+# SCHEMA CAVEAT: stock Sysmon does not label RPC authentication principals or COM
+# OXID redirection; the fields below model an EDR / ETW (Microsoft-Windows-RPC,
+# Microsoft-Windows-DistributedCOM, MDE DeviceNetworkEvents) shape. Map field
+# names to your sensor. The loopback-listener + machine-account-AP-REQ pairing is
+# the highest-fidelity sensor-agnostic catch.
+logsource:
+  product: windows
+  category: network_connection
+detection:
+  # A local RPC/DCOM authentication landing on a loopback endpoint.
+  loopback_rpc:
+    DestinationIp:
+      - '127.0.0.1'
+      - '::1'
+    Initiated: true
+  # The authenticating principal is a machine account (self-coerced ticket).
+  machine_principal:
+    SourceUserName|endswith: '$'
+  condition: loopback_rpc and machine_principal
+  # SIEM correlation (Sigma grammar cannot express the same-process pairing):
+  #   process P opens a loopback LISTENER on port X, AND within 30s a Kerberos
+  #   AP-REQ for the machine account arrives on 127.0.0.1:X via local RPC/DCOM,
+  #   AND P then makes an OUTBOUND TCP connection (the token forward)  → ALERT
+fields:
+  - Image
+  - SourceUserName
+  - DestinationIp
+  - DestinationPort
+  - CallTrace
+falsepositives:
+  - Legitimate local RPC/DCOM to loopback is common; the discriminators are the
+    MACHINE-ACCOUNT Kerberos authentication to a freshly-opened ephemeral
+    loopback listener and a near-simultaneous outbound token forward. Baseline
+    services that legitimately self-authenticate over loopback.
+level: high
+tags:
+  - attack.credential_access
+  - attack.lateral_movement
+  - attack.t1557
+  - attack.t1558
+  - attack.t1187
+---
+title: Kerberos Relay — Relayed AP-REQ to ADCS Web Enrollment (ESC8) or DC Write
+id: 9a1e3d57-4c62-48b9-8f05-6d2b7c1a0e94
+status: experimental
+description: |
+  Detects the receiving/relay half of a Kerberos relay (pkg/relay: KerberosBridge
+  driving an LDAPTarget or ESC8Target): the captured machine-account AP-REQ is
+  replayed as a SASL GSS-SPNEGO bind (LDAP) or an HTTP Negotiate credential to the
+  AD CS web-enrollment endpoint (/certsrv, ESC8). The catchable target-side
+  signals:
+    (1) ESC8 — an HTTP POST to certfnsh.asp / GET certnew.cer on the CA web
+        enrollment vdir authenticated with Negotiate, where the authenticated
+        identity is a MACHINE ACCOUNT and the request template is a client-auth
+        template (Machine/User) — a cert issued to a computer via web enrollment
+        from an unexpected source host is the ESC8 IOC.
+    (2) LDAP — a Kerberos bind immediately followed by a modify of
+        msDS-AllowedToActOnBehalfOfOtherIdentity (RBCD) or msDS-KeyCredentialLink
+        (Shadow-Credentials) on a computer object (Security 4662; see also
+        ntlm_relay.yml which shares this 4662 signal for the NTLM path).
+  Requires the target NOT to enforce EPA (ADCS) or LDAP signing/channel binding
+  (LDAP) — enforcing those is the PRIMARY prevention; this is the detection for
+  environments where they are not yet enforced.
+references:
+  - pkg/relay/esc8.go
+  - pkg/relay/kerberos.go
+  - pkg/relay/shadowcred.go
+  - https://attack.mitre.org/techniques/T1649/
+  - https://attack.mitre.org/techniques/T1098/
+author: raccoons-den (paired detection)
+date: 2026/09/24
+logsource:
+  product: windows
+  service: security
+detection:
+  # ADCS certificate issued (4886/4887 on the CA) — correlate template + requester.
+  ca_request:
+    EventID:
+      - 4886
+      - 4887
+  # AD object modification (4662) touching the RBCD or KeyCredential attribute.
+  audit_4662:
+    EventID: 4662
+  rbcd_or_keycred:
+    Properties|contains:
+      - '3f78c3e5-f79a-46bd-a0b8-9d18116ddc79'  # msDS-AllowedToActOnBehalfOfOtherIdentity
+      - '5b47d60f-6090-40b2-9f37-2a4de88f3063'  # msDS-KeyCredentialLink
+  condition: ca_request or (audit_4662 and rbcd_or_keycred)
+  # SIEM correlation (relay vs. legitimate admin/autoenrollment):
+  #   the requesting/modifying identity is a MACHINE account authenticated via a
+  #   relayed bind, the SOURCE host is not the named principal's host, and a
+  #   coercion/loopback-capture event (companion rule above) preceded it  → ALERT
+fields:
+  - SubjectUserName
+  - Requester
+  - CertificateTemplate
+  - ObjectName
+  - Properties
+  - IpAddress
+falsepositives:
+  - Machine autoenrollment legitimately issues machine certs, and Windows Hello
+    for Business legitimately writes msDS-KeyCredentialLink. Discriminate on
+    WEB enrollment (certsrv) vs. autoenrollment, the source host, and whether a
+    coercion/loopback-capture precursor was observed. Baseline the rare set of
+    principals that legitimately web-enroll or write these attributes.
+level: high
+tags:
+  - attack.credential_access
+  - attack.privilege_escalation
+  - attack.t1649
+  - attack.t1098
+  - attack.t1558

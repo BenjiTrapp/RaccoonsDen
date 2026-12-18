@@ -1,0 +1,462 @@
+{
+  "note": "Conformance vectors for the dylib-proxy family's two judgements (pkg/command/persist_dylib_pure.go). NORMATIVE: an implementation is correct when it produces every `library_problems` problem string and its `readable` flag, folds every `slot_verify_table` row to the same two flags, and folds every `verdict_folds` row to the same verdict. WHY A PROXY GETS SEVEN DISTINCT REFUSALS: a proxy is a library the host program loads INSTEAD of one it expected, so getting it wrong CRASHES the host — on a machine the operator is trying not to disturb, with an artefact already on disk. Each refusal names what would break and how to rebuild. THE ASYMMETRY BETWEEN THE TWO KEYS IS THE THING TO GET RIGHT. The DISCRETE key installs where nothing exists, so the proxy must NOT forward: a missing LC_LOAD_WEAK_DYLIB is skipped silently by dyld, so nothing at the position was ever required, and a proxy that re-exports would make dyld fail the load of a library the host was previously tolerating as ABSENT — turning a tolerated gap into a crash. The SLOT key renames a genuine library aside, so the proxy MUST forward to its new name or every symbol the host resolves through it disappears. A port that applied either rule to the other key would break a host in one of two opposite ways. THE FORWARD TARGET IS THE PREFIX PLUS THE BASE NAME, never the full path, because @loader_path already resolves to the directory — `slot-forwards-to-the-full-path` is the row a port most easily gets wrong. EVERY re-export must be the wanted one, not just one of them. `readable` SAYS WHETHER THE ANSWER IS ABOUT THE LIBRARY OR ABOUT OUR ABILITY TO READ IT, which `locate` needs: a library it could not read is not a reason to call a position infeasible, while a library it read and found wrong is. A UNIVERSAL HOST MATCHES IF ANY SLICE DOES, because dyld loads the slice the process is running. AN EMPTY PAYLOAD CLAIMS NOTHING, so `payload_in_bytes: false` beside an empty payload must not be read as a mismatch. ALL SIXTEEN VERIFY COMBINATIONS ARE LISTED, deliberately. The four inputs are all filesystem state, so a branch no arrangement of files on a testing host happens to produce is unreachable by any test that goes through the filesystem — and a mutation on it survives. Exhaustiveness leaves nothing to an argument about which combinations can occur. THE ROW THAT MATTERS MOST is proxy present + matches genuine + no backup: a CLEAN REVERT. Two blind stats misread it as `locator occupied, backup absent` and fall into the catch-all, so a ledger row already correctly closed by a revert could never close. WHAT THIS FILE DOES NOT DEFINE: the file reading and the Mach-O parsing (see persist-dylib-vectors.json), the entitlement read (persist-entitlement-vectors.json), the launchd scan (persist-launchd-vectors.json), and the install and revert themselves, which need a macOS host. Regenerate with: go test ./pkg/command/ -run TestDylibFamilyVectorsFileIsCurrent -update-dylibfamily",
+  "constants": {
+    "discrete_must_not_forward": true,
+    "empty_payload_checks_nothing": true,
+    "every_reexport_must_match": true,
+    "forward_prefix": "@loader_path/",
+    "forward_target_is_base_name": true,
+    "host_machines_joined_with": "/",
+    "slot_must_forward": true,
+    "universal_host_matches_any": true,
+    "verify_combinations": 16
+  },
+  "library_problems": [
+    {
+      "name": "discrete-clean",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "",
+      "readable": true,
+      "why": "the discrete case with NO re-export, which is what --mode stub produces: nothing exists at the position, so there is nothing to forward to"
+    },
+    {
+      "name": "slot-clean",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path/libFoo.dylib.rd-0123456789abcdef"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "",
+      "readable": true,
+      "why": "the slot case forwarding to EXACTLY the name the install will create — note the @loader_path/ prefix and the BASE name, not the full path"
+    },
+    {
+      "name": "slot-clean-with-payload",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path/libFoo.dylib.rd-0123456789abcdef"
+      ],
+      "payload": "/var/lib/.helper",
+      "payload_in_bytes": true,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "",
+      "readable": true,
+      "why": "and with a payload that is really in the library's bytes"
+    },
+    {
+      "name": "unrecognised-cpu",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "",
+      "lib_cputype": 12,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "dylib-proxy: /tmp/stage/libFoo.dylib reports an unrecognised CPU type 0xc, so whether it matches /Applications/App.app/Contents/MacOS/App could not be determined",
+      "readable": false,
+      "why": "AN UNREADABLE ANSWER, not a wrong one: readable=false, so `locate` does not call the position infeasible on the strength of a library it could not understand"
+    },
+    {
+      "name": "wrong-architecture",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "amd64",
+      "lib_cputype": 16777223,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "dylib-proxy: /tmp/stage/libFoo.dylib is amd64 but host-binary /Applications/App.app/Contents/MacOS/App is arm64 — a wrong-architecture proxy is a silent load failure that breaks the host program (spec §8.1 step 2); rebuild the proxy against this host binary",
+      "readable": true,
+      "why": "A WRONG-ARCHITECTURE PROXY IS A SILENT LOAD FAILURE that breaks the host program. readable=true, because the library WAS read and found wrong"
+    },
+    {
+      "name": "wrong-architecture-universal-host",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "amd64",
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path/libFoo.dylib.rd-0123456789abcdef"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "",
+      "readable": true,
+      "why": "A UNIVERSAL HOST MATCHES IF *ANY* SLICE DOES, which is the right rule: dyld loads the slice the process is running, so a proxy matching one of them is loadable"
+    },
+    {
+      "name": "host-has-only-the-other-arch",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "amd64"
+      ],
+      "reexports": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "dylib-proxy: /tmp/stage/libFoo.dylib is arm64 but host-binary /Applications/App.app/Contents/MacOS/App is amd64 — a wrong-architecture proxy is a silent load failure that breaks the host program (spec §8.1 step 2); rebuild the proxy against this host binary",
+      "readable": true,
+      "why": "and the refusal names every architecture the host DOES carry, joined with a slash, so the operator knows what to rebuild against"
+    },
+    {
+      "name": "discrete-but-the-proxy-forwards",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path/libSomething.dylib"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "dylib-proxy: /tmp/stage/libFoo.dylib re-exports [@loader_path/libSomething.dylib], but this key installs at a position where nothing exists — there is no renamed-aside original for a re-export to resolve to, so dyld would fail the load of a library the host was previously tolerating as absent; build this one with --mode stub",
+      "readable": true,
+      "why": "THE FIRST HALF OF THE ASYMMETRY. Nothing exists at the position, so there is no renamed-aside original for a re-export to resolve to — dyld would fail the load of a library the host was previously tolerating as ABSENT, turning a tolerated gap into a crash"
+    },
+    {
+      "name": "slot-but-the-proxy-forwards-nothing",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "dylib-proxy-slot: /tmp/stage/libFoo.dylib carries no LC_REEXPORT_DYLIB at all — it forwards nothing, so every symbol the host program resolves through /Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef would be gone the moment the genuine library is renamed aside",
+      "readable": true,
+      "why": "THE SECOND HALF. The genuine library is about to be renamed aside, so every symbol the host resolves through it would be gone the moment it moves"
+    },
+    {
+      "name": "slot-forwards-to-the-wrong-name",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path/libFoo.dylib.orig"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "dylib-proxy-slot: /tmp/stage/libFoo.dylib re-exports \"@loader_path/libFoo.dylib.orig\", but this install renames the genuine library to /Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef, so the proxy must re-export \"@loader_path/libFoo.dylib.rd-0123456789abcdef\" — a proxy forwarding to a name nothing will ever create breaks the host program on its next load; rebuild it with --forward-to libFoo.dylib.rd-0123456789abcdef",
+      "readable": true,
+      "why": "A PROXY FORWARDING TO A NAME NOTHING WILL EVER CREATE breaks the host on its next load. This is the case a vector can carry and a real file on a test host cannot be made to have without building one"
+    },
+    {
+      "name": "slot-forwards-to-the-full-path",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path//Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "dylib-proxy-slot: /tmp/stage/libFoo.dylib re-exports \"@loader_path//Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef\", but this install renames the genuine library to /Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef, so the proxy must re-export \"@loader_path/libFoo.dylib.rd-0123456789abcdef\" — a proxy forwarding to a name nothing will ever create breaks the host program on its next load; rebuild it with --forward-to libFoo.dylib.rd-0123456789abcdef",
+      "readable": true,
+      "why": "THE FULL PATH IS WRONG TOO, and this row is the one a port most easily gets wrong: the re-export must carry the BASE name after the prefix, because @loader_path already resolves to the directory"
+    },
+    {
+      "name": "slot-forwards-to-two-names-one-wrong",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path/libFoo.dylib.rd-0123456789abcdef",
+        "@loader_path/libOther.dylib"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "dylib-proxy-slot: /tmp/stage/libFoo.dylib re-exports \"@loader_path/libOther.dylib\", but this install renames the genuine library to /Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef, so the proxy must re-export \"@loader_path/libFoo.dylib.rd-0123456789abcdef\" — a proxy forwarding to a name nothing will ever create breaks the host program on its next load; rebuild it with --forward-to libFoo.dylib.rd-0123456789abcdef",
+      "readable": true,
+      "why": "EVERY re-export must be the wanted one, not just one of them: a second forward to a name nothing creates fails the load just as surely as a first"
+    },
+    {
+      "name": "payload-not-in-the-library",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path/libFoo.dylib.rd-0123456789abcdef"
+      ],
+      "payload": "/var/lib/.helper",
+      "payload_in_bytes": false,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "dylib-proxy: /tmp/stage/libFoo.dylib does not contain the payload path \"/var/lib/.helper\" anywhere in its bytes, so it was not built with the payload this install names — the payload is compiled INTO the library on the console, so the param cannot change what a staged library launches; rebuild the proxy with --payload /var/lib/.helper, or correct the param",
+      "readable": true,
+      "why": "THE PAYLOAD IS COMPILED INTO THE LIBRARY ON THE CONSOLE, so the param cannot change what a staged library launches. A mismatch means the operator is about to install something other than what they think"
+    },
+    {
+      "name": "no-payload-claimed",
+      "library": "/tmp/stage/libFoo.dylib",
+      "host_binary": "/Applications/App.app/Contents/MacOS/App",
+      "lib_machine": "arm64",
+      "lib_cputype": 16777228,
+      "host_machines": [
+        "arm64"
+      ],
+      "reexports": [
+        "@loader_path/libFoo.dylib.rd-0123456789abcdef"
+      ],
+      "payload": "",
+      "payload_in_bytes": true,
+      "backup": "/Applications/App.app/Contents/Frameworks/libFoo.dylib.rd-0123456789abcdef",
+      "problem": "",
+      "readable": true,
+      "why": "AN EMPTY PAYLOAD CLAIMS NOTHING, so there is nothing to check — and the `payload_in_bytes` beside it must not be read as an answer either way. THIS ROW USED TO CARRY `payload_in_bytes: false`, which made it the `slot-clean` row again under a second name: identical in every field but this one, so it tested nothing that row did not. The pair (\"\", true) is the combination that actually distinguishes implementations — a port checking `payload == \"\" != payload_in_bytes` passes slot-clean and fails HERE, where the reference's `payload != \"\" \u0026\u0026 !payload_in_bytes` answers no problem. The production path cannot produce this pair (the flag is computed as `payload != \"\" \u0026\u0026 contains(...)`), which is exactly why a vector has to: this table is a decision over FACTS, and a facts struct arrives over the wire from something this core did not write"
+    }
+  ],
+  "slot_verify_table": [
+    {
+      "proxy_present": false,
+      "backup_present": false,
+      "matches_genuine": false,
+      "forwards_to_backup": false,
+      "saw_present": false,
+      "saw_absent": true,
+      "verdict_if_alone": "absent",
+      "why": "nothing at the position and no backup: no trace of this install remains"
+    },
+    {
+      "proxy_present": false,
+      "backup_present": false,
+      "matches_genuine": false,
+      "forwards_to_backup": true,
+      "saw_present": false,
+      "saw_absent": true,
+      "verdict_if_alone": "absent",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": false,
+      "backup_present": false,
+      "matches_genuine": true,
+      "forwards_to_backup": false,
+      "saw_present": false,
+      "saw_absent": true,
+      "verdict_if_alone": "absent",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": false,
+      "backup_present": false,
+      "matches_genuine": true,
+      "forwards_to_backup": true,
+      "saw_present": false,
+      "saw_absent": true,
+      "verdict_if_alone": "absent",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": false,
+      "backup_present": true,
+      "matches_genuine": false,
+      "forwards_to_backup": false,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "nothing at the position but the backup survives: the genuine library is stranded aside, which is a state the host is still modified by"
+    },
+    {
+      "proxy_present": false,
+      "backup_present": true,
+      "matches_genuine": false,
+      "forwards_to_backup": true,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": false,
+      "backup_present": true,
+      "matches_genuine": true,
+      "forwards_to_backup": false,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": false,
+      "backup_present": true,
+      "matches_genuine": true,
+      "forwards_to_backup": true,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": true,
+      "backup_present": false,
+      "matches_genuine": false,
+      "forwards_to_backup": false,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": true,
+      "backup_present": false,
+      "matches_genuine": false,
+      "forwards_to_backup": true,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": true,
+      "backup_present": false,
+      "matches_genuine": true,
+      "forwards_to_backup": false,
+      "saw_present": false,
+      "saw_absent": true,
+      "verdict_if_alone": "absent",
+      "why": "THE CLEAN REVERT — the genuine library back at the position and the backup gone. Two blind stats misread this as `locator occupied, backup absent` and fall into the catch-all, so a ledger row already correctly closed could never close"
+    },
+    {
+      "proxy_present": true,
+      "backup_present": false,
+      "matches_genuine": true,
+      "forwards_to_backup": true,
+      "saw_present": false,
+      "saw_absent": true,
+      "verdict_if_alone": "absent",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": true,
+      "backup_present": true,
+      "matches_genuine": false,
+      "forwards_to_backup": false,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    },
+    {
+      "proxy_present": true,
+      "backup_present": true,
+      "matches_genuine": false,
+      "forwards_to_backup": true,
+      "saw_present": true,
+      "saw_absent": false,
+      "verdict_if_alone": "present",
+      "why": "THE ORDINARY INSTALLED SHAPE: a proxy that re-exports through the forward prefix plus the backup's base name, and the backup it forwards to is still there"
+    },
+    {
+      "proxy_present": true,
+      "backup_present": true,
+      "matches_genuine": true,
+      "forwards_to_backup": false,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "the genuine is back AND our own backup is still there: a HALF-reverted install. Absent would be a lie, because a file our install created is still on the host"
+    },
+    {
+      "proxy_present": true,
+      "backup_present": true,
+      "matches_genuine": true,
+      "forwards_to_backup": true,
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict_if_alone": "unknown",
+      "why": "the catch-all: a state the host is still modified by, but neither a clean Present nor an honest Absent — Absent would let the ledger drop a row that still needs a revert, and Present would tell an operator a third party's own file is this install's proxy"
+    }
+  ],
+  "verdict_folds": [
+    {
+      "saw_present": false,
+      "saw_absent": true,
+      "verdict": "absent",
+      "why": "nothing of ours on the host"
+    },
+    {
+      "saw_present": true,
+      "saw_absent": false,
+      "verdict": "present",
+      "why": "the install is live"
+    },
+    {
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict": "unknown",
+      "why": "PARTIALLY THERE IS UNKNOWN, as in every family: one install can leave several artefacts, and `one present and one absent` has no honest single verdict"
+    },
+    {
+      "saw_present": false,
+      "saw_absent": false,
+      "verdict": "absent",
+      "why": "UNREACHABLE FROM THE TABLE ABOVE — every row sets at least one flag — but recorded because the fold is a total function and a port must agree about what it answers rather than panicking. Absent is the conservative reading: an empty descriptor is refused before it reaches here"
+    }
+  ]
+}

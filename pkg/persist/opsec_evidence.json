@@ -1,0 +1,36 @@
+{
+  "_comment": "Committed detonation data for the OpSec evidence tier (pkg/persist/opsec.go). An entry is added here ONLY by the attended measurement run, scripts/test/measure-persist-opsec-linux.sh (Task 15) — never by hand, and never with a 'tier' field: the tier is always derived from Stack/RanAt/Fired, never stored (R86). Each entry is keyed by the catalogue Technique.ID it measures and has the shape {\"stack\": \"<detection stack, named>\", \"ranAt\": \"<date>\", \"fired\": [\"<rule or selection name>\", ...], \"note\": \"<free prose>\"}. Fired empty or absent means detonated, nothing fired (paired-rule, not measured) — see evidenceFrom's rule 2.",
+  "detonations": {
+    "systemd-user": {
+      "stack": "sysmon-for-linux 1.5.3 + sigma linux_systemd_unit_persistence.yml + linux_shell_profile_persistence.yml",
+      "ranAt": "2026-11-05",
+      "fired": [
+        "systemd_unit_drop",
+        "systemctl_enable"
+      ],
+      "note": "attended run via measure-persist-opsec-linux.sh --host benji@192.168.64.5"
+    },
+    "bashrc": {
+      "stack": "sysmon-for-linux 1.5.3 + sigma linux_systemd_unit_persistence.yml + linux_shell_profile_persistence.yml",
+      "ranAt": "2026-11-05",
+      "fired": [
+        "shell_profile_write"
+      ],
+      "note": "attended run via measure-persist-opsec-linux.sh --host benji@192.168.64.5"
+    },
+    "zshrc": {
+      "stack": "sysmon-for-linux 1.5.3 + sigma linux_systemd_unit_persistence.yml + linux_shell_profile_persistence.yml",
+      "ranAt": "2026-11-05",
+      "fired": [
+        "shell_profile_write"
+      ],
+      "note": "attended run via measure-persist-opsec-linux.sh --host benji@192.168.64.5"
+    },
+    "dll-proxy-replace": {
+      "stack": "Microsoft Defender real-time protection ON (platform 4.18, Windows 11 Pro 26200 ARM64) + Fibratus EDR service running + sigma windows_dll_proxy_persistence.yml",
+      "ranAt": "2026-11-07",
+      "fired": [],
+      "note": "attended run 2026-11-07 via the Persistence card against a real Windows 11 ARM64 host (WIN-T6JBL58QBH8), engagement-isolated mesh. The technique WORKED end to end and that is proven, not inferred: the proxy replaced the genuine library at the position (SHA256 match), the genuine was moved to the backup name (SHA256 match), the host program kept working through the generated forwarders (Compute(6)=42 Version()=2, identical to the pre-install baseline), and the proxy's DllMain launched the operator payload, which wrote its own proof file. NOTHING FIRED on either stack. Defender: 2 detections before, 2 after, nothing naming the path, and the proxy survived both real-time protection (105s, byte-identical) and a forced Start-MpScan CustomScan on a path covered by NONE of the host's 21 exclusions. Fibratus: 11 events before, 11 after, no event in the 10 minutes spanning install and detonation, with the service confirmed Running afterwards. The silence is attributable rather than merely asserted: during the clean-up minutes right after, Fibratus fired THREE times (11 -> 14) on this operator's own PowerShell verification commands, rule '.NET assembly loaded by unmanaged process' (T1055, clrjit.dll loaded by an unmanaged process) — so the sensor was demonstrably live and alerting in the same session, and still saw nothing in the install or the detonation. Fibratus DOES fire on HKCU Run-key writes (T1547.001) on this same host, so it is not blind in general — it simply does not see DLL search-order proxying (T1574.001). Empty fired keeps this at paired-rule, which is the honest tier: a detonation that fired nothing is not a green light."
+    }
+  }
+}

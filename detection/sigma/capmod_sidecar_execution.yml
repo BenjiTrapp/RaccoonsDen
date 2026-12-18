@@ -1,0 +1,130 @@
+title: Capability Module Sidecar Staged And Executed From Temp (Windows)
+id: 7b4e1d92-6c3a-4f08-9e55-2d1a7c8b4f36
+status: experimental
+description: |
+  Detects the capability module plane's Windows execution path (pkg/capmod/
+  run_windows.go prepareModule): the agent writes a module executable into a
+  freshly created directory %TEMP%\capmod-<random>\module.exe, runs it as a
+  short-lived child, and deletes the file after reaping it.
+
+  Windows has no memfd_create equivalent, so unlike the Linux path this one DOES
+  put the module on the target's disk — the source file says so in its own doc.
+  That makes this the strongest host signal the plane produces on Windows, and
+  four parts of it are independent:
+
+    (1) The staging directory name. os.MkdirTemp("", "capmod-") produces
+        %TEMP%\capmod-<10 random digits>\, and the image inside it is always
+        named module.exe. Both are hardcoded in run_windows.go.
+    (2) An argv[0] / image-name mismatch. The process image is module.exe, but
+        the command line carries RunOptions.Argv0 — "worker" in the shipping
+        agent (rascal/capmodules.go moduleArgv0). A process whose command line
+        names a different program than its image is an attribute anomaly, the
+        same class as argv_scrubbing.yml, and here it is structural rather than
+        deliberate evasion.
+    (3) No arguments at all. cmd.Args is exactly one element, so the command
+        line is a bare name with nothing after it. The task arrives over a pipe
+        instead (stdin/stdout), which is why nothing is visible on the command
+        line.
+    (4) The file is deleted after exit, so by the time an analyst looks, the
+        image is usually gone and only the process-creation record remains.
+        Deletion failure is reported rather than swallowed, so the file can also
+        be left behind.
+
+  HONEST LIMIT ON (1): "capmod-" and "module.exe" are OUR OWN constants with no
+  second copy anywhere, so a one-line change in our tree defeats that half of
+  the rule entirely.
+
+  AND A LIMIT OF SIGMA ITSELF, on (2): the anomaly is that the image basename
+  and the command line name DIFFERENT programs, and Sigma has no field-to-field
+  comparison, so it cannot express that. The second selection below therefore
+  approximates it structurally — an image under \Temp\ whose whole command line
+  is a single bare token with no path and no arguments — which does survive a
+  rename of our constants. The exact comparison needs a backend expression; one
+  is given at the end of this file.
+
+  Note also that detection/yara's envelope rules cannot help here: the staged
+  file is the module executable, not an envelope.
+references:
+  - pkg/capmod/run_windows.go
+  - rascal/capmodules.go
+  - pkg/capmod/run.go
+  - https://attack.mitre.org/techniques/T1105/
+author: raccoons-den (paired detection)
+date: 2026/11/12
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  # The named-artefact half: the staging directory and image name, both
+  # hardcoded in prepareModule. Defeated by renaming either.
+  staged_module_image:
+    Image|contains: '\capmod-'
+    Image|endswith: '\module.exe'
+  # The rename-surviving half, kept as ONE selection on purpose. The Splunk
+  # backend does not parenthesise an OR group, so a rule that converts cleanly
+  # can mean something else in the console; every branch here is an AND within a
+  # single selection and the condition below ORs only whole selections.
+  #
+  # A bare one-token command line is what makes this anomalous: os/exec builds
+  # the command line from cmd.Args, which is exactly one element here, so there
+  # is no path and nothing after it. A normally launched process almost always
+  # has its own path as argv[0].
+  temp_image_bare_cmdline:
+    Image|contains: '\Temp\'
+    CommandLine|re: '^"?[^\\/ "]{1,32}"?$'
+  condition: staged_module_image or temp_image_bare_cmdline
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - ProcessId
+  - ParentProcessId
+  - User
+falsepositives:
+  - A legitimate installer that unpacks to a temp directory and runs module.exe
+    from it. Correlate ParentImage — here the parent is the agent process, not
+    msiexec.exe or a setup bootstrapper.
+  - temp_image_bare_cmdline is the broader of the two selections and WILL have
+    false positives on its own — installer bootstrappers and self-extracting
+    archives routinely run a short-named executable from a temp directory. It is
+    the rename-surviving branch, not the high-fidelity one. Deploy it as a hunt
+    and alert on staged_module_image.
+  - Any build or test harness in this tree that exercises the runner on a
+    Windows host will fire this, by design.
+level: high
+tags:
+  - attack.command_and_control
+  - attack.t1105
+  - attack.execution
+  - attack.defense_evasion
+# VERIFICATION, stated plainly because it is weaker than it looks:
+#
+# This rule is written from the SOURCE of prepareModule, not from an observed
+# event log. pkg/capmod/run_windows.go carries its own verification note saying
+# the file is compiled and vetted for Windows but has NEVER BEEN EXECUTED on a
+# Windows host by this work, so neither the exec nor the cleanup behaviour has
+# been seen. The paths and names above are read out of the code and the
+# arithmetic is certain; the field NAMES are the standard Sysmon EventID 1 /
+# Security 4688 shape and are not in doubt, but nobody has watched this rule
+# fire on a real event. It is `experimental` for that reason and not as a
+# formality.
+#
+# THE EXACT ANOMALY, which Sigma cannot express. The real tell is that the
+# image basename and the command line name different programs. Sigma has no
+# field-to-field comparison, so in a backend that does, prefer:
+#
+#   Splunk:
+#     index=sysmon EventCode=1 Image="*\\Temp\\*"
+#     | eval img=mvindex(split(Image,"\\"),-1)
+#     | eval argv0=replace(CommandLine,"^\"?([^\" ]+)\"?.*$","\\1")
+#     | eval argv0=mvindex(split(argv0,"\\"),-1)
+#     | where img != argv0
+#
+# That form needs no constant of ours at all and is the version to deploy where
+# the backend allows it.
+#
+# HOST HUNT that does not depend on a log being configured — a staged module
+# left behind because removal failed (ErrArtifactLeft reports exactly this):
+#   dir /s /b %TEMP%\capmod-*\module.exe
+# Any hit is a module image that outlived its process.

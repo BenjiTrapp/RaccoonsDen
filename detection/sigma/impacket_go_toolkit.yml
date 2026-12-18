@@ -1,0 +1,435 @@
+title: impacket-go Toolkit Execution on an Operator Host
+id: 0a7f31c6-4d58-49b2-9c71-6e3b8a0d5f14
+status: experimental
+description: |
+  Detects execution of the impacket-go tool family that the `gopacket` / `gp`
+  command dispatches to. The runner maps `gopacket <tool>` to a
+  `gopacket-<tool>` binary (controller/repl.go), so the process image name is the
+  technique: `gopacket-secretsdump`, `gopacket-wmiexec`, `gopacket-ticketer`, …
+
+  This is the most direct paired detection for the command, and it is also the
+  narrowest: it fires on the ATTACKER's host, not the target. It is useful where
+  that host is in scope — a purple-team exercise, a jump box, a compromised
+  admin workstation running someone else's tooling — and useless otherwise. The
+  five rules that follow detect the same activity from the TARGET's telemetry,
+  which is where a defender normally stands.
+
+  Renaming the binary defeats this rule. That is stated rather than papered over:
+  it is an image-name rule, it is cheap, and it is not the load-bearing one.
+
+  PREREQUISITES (honest):
+    * Process-creation logging with the image path and command line: Sysmon
+      Event 1, Security 4688 with "Include command line", or on Linux/macOS an
+      auditd execve / ESF process-exec feed.
+    * The `-proxy` flag the runner injects routes the tool through the mesh
+      SOCKS5 proxy, so the TARGET sees the proxy exit, not this host. Do not
+      expect the two sides to correlate on source address.
+references:
+  - controller/repl.go
+  - pkg/attack/attack.go
+  - https://attack.mitre.org/techniques/T1003/006/
+  - https://attack.mitre.org/techniques/T1021/002/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  category: process_creation
+detection:
+  impacket_go_image:
+    Image|contains: '/gopacket-'
+  impacket_go_image_windows:
+    Image|contains: '\gopacket-'
+  condition: impacket_go_image or impacket_go_image_windows
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ParentImage
+falsepositives:
+  - A defender or developer running the same open-source tooling for a sanctioned
+    assessment. Scope to hosts where it is not expected rather than alerting
+    estate-wide.
+level: high
+tags:
+  - attack.credential_access
+  - attack.lateral_movement
+  - attack.t1003.006
+  - attack.t1021.002
+---
+title: DCSync — Directory Replication Rights Used by a Non-Domain-Controller
+id: 1d4c9e85-7b32-4af0-8e59-2c6d7f1a05b3
+status: experimental
+description: |
+  Detects DCSync: an account exercising the directory-replication extended
+  rights to pull password material out of AD over the replication protocol,
+  without touching NTDS.dit on disk and without running code on the DC. This is
+  what `gopacket secretsdump` does against a domain controller when the
+  principal holds the rights (or has just been granted them by `gopacket rbcd` /
+  `dacledit`).
+
+  The signal is Security event 4662 naming one of the replication control-access
+  rights as the property accessed:
+    * 1131f6aa-9c07-11d1-f79f-00c04fc2dcd2  DS-Replication-Get-Changes
+    * 1131f6ad-9c07-11d1-f79f-00c04fc2dcd2  DS-Replication-Get-Changes-All
+    * 89e95b76-444d-4c62-991a-0facbeda640c  DS-Replication-Get-Changes-In-Filtered-Set
+
+  Legitimate replication is domain controllers talking to each other, so the
+  rule excludes machine accounts (`$`) — which is also the gap an attacker can
+  walk through by DCSyncing from a machine account they control. Baseline WHICH
+  machine accounts are DCs and alert on any other `$` principal separately; this
+  rule deliberately does not guess your DC names.
+
+  PREREQUISITES (honest):
+    * "Audit Directory Service Access" must be enabled on domain controllers AND
+      the domain-root object's SACL must audit these rights. 4662 is NOT logged
+      by default with the properties populated — verify on a test DCSync before
+      trusting this rule.
+    * Collected only from DCs.
+references:
+  - pkg/attack/attack.go
+  - https://attack.mitre.org/techniques/T1003/006/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+  service: security
+detection:
+  replication_rights:
+    EventID: 4662
+    Properties|contains:
+      - '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2'
+      - '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2'
+      - '89e95b76-444d-4c62-991a-0facbeda640c'
+  machine_accounts:
+    SubjectUserName|endswith: '$'
+  anonymous:
+    SubjectUserName: 'ANONYMOUS LOGON'
+  condition: replication_rights and not (machine_accounts or anonymous)
+fields:
+  - SubjectUserName
+  - SubjectDomainName
+  - ObjectName
+  - Properties
+  - Computer
+falsepositives:
+  - Azure AD Connect / Entra Connect sync accounts, which hold these rights by
+    design. Allowlist the specific sync principal, not the right.
+  - Backup and AD-auditing products (Veeam, Quest, Semperis, BloodHound
+    Enterprise collectors) configured with replication rights.
+level: critical
+tags:
+  - attack.credential_access
+  - attack.t1003.006
+---
+title: Remote Service Created to Run a Command Redirected to an Admin Share
+id: 2b6e07da-13c5-4f8e-9a40-7d1c5b3e9f28
+status: experimental
+description: |
+  Detects the smbexec / psexec execution pattern: the tool creates a service on
+  the target whose binary path is a one-shot shell command, and captures output
+  by redirecting it to a file on an administrative share so it can be read back
+  over SMB. `gopacket smbexec` and `gopacket psexec` both do this, as do
+  impacket's originals and several commodity tools.
+
+  Two durable tells in the service's binary path, which is logged verbatim:
+    * a shell invocation (`cmd.exe /Q /c`, `%COMSPEC%`) instead of a service
+      executable — a real service does not launch a shell with /c
+    * output redirected to a UNC path on an admin share, usually to loopback
+      (`\\127.0.0.1\C$\...`, `\\localhost\ADMIN$\...`)
+
+  Matching the shell invocation is the load-bearing half; the redirect target is
+  listed because it survives renaming the service.
+
+  PREREQUISITES (honest):
+    * System event 7045 (service installed) or Security 4697 (requires "Audit
+      Security System Extension"). 4697 is off by default on many estates.
+    * Field names differ: 7045 uses ServiceName/ImagePath, 4697 uses
+      ServiceName/ServiceFileName. Map accordingly.
+references:
+  - controller/repl.go
+  - https://attack.mitre.org/techniques/T1569/002/
+  - https://attack.mitre.org/techniques/T1021/002/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+detection:
+  service_installed:
+    EventID:
+      - 7045
+      - 4697
+  shell_as_service:
+    - ImagePath|contains:
+        - 'cmd.exe /Q /c'
+        - 'cmd.exe /c '
+        - '%COMSPEC%'
+    - ServiceFileName|contains:
+        - 'cmd.exe /Q /c'
+        - 'cmd.exe /c '
+        - '%COMSPEC%'
+  output_to_admin_share:
+    - ImagePath|contains:
+        - '\\127.0.0.1\'
+        - '\\localhost\'
+        - 'ADMIN$'
+    - ServiceFileName|contains:
+        - '\\127.0.0.1\'
+        - '\\localhost\'
+        - 'ADMIN$'
+  condition: service_installed and (shell_as_service or output_to_admin_share)
+fields:
+  - ServiceName
+  - ImagePath
+  - ServiceFileName
+  - SubjectUserName
+  - Computer
+falsepositives:
+  - Legacy software installers that register a cmd-wrapped service. These are
+    rare, repeat on the same path, and are worth allowlisting individually.
+  - Monitoring agents that wrap a batch file in a service. Baseline by ImagePath.
+level: high
+tags:
+  - attack.execution
+  - attack.lateral_movement
+  - attack.t1569.002
+  - attack.t1021.002
+---
+title: NTDS.dit Extraction via Shadow Copy or esentutl on a Domain Controller
+id: 3c8a52f1-6e74-4b19-85d2-9f0b4c7a1e63
+status: experimental
+description: |
+  Detects the on-disk route to the AD database, as opposed to DCSync: creating a
+  volume shadow copy (or using esentutl / ntdsutil) to read NTDS.dit while it is
+  locked, then copying it and the SYSTEM hive off the DC. `gopacket secretsdump`
+  takes this route with its VSS option, and `ntdsutil ifm` is the native
+  equivalent.
+
+  Any of the following on a domain controller is the tell:
+    * `vssadmin create shadow` / `wmic shadowcopy call create`
+    * `ntdsutil` with an `ifm` / "create full" install-from-media dump
+    * `esentutl` touching ntds.dit (the /y /vss copy trick)
+    * any command line naming `ntds.dit` directly
+
+  PREREQUISITES (honest):
+    * Process-creation logging WITH command line (Sysmon 1, or 4688 plus the
+      ProcessCreationIncludeCmdLine_Enabled GPO). Without the command line this
+      rule cannot work — `vssadmin.exe` alone is not suspicious.
+    * Scope to domain controllers. On a file server, shadow-copy creation is
+      routine backup behaviour and this will be noisy.
+references:
+  - pkg/attack/attack.go
+  - https://attack.mitre.org/techniques/T1003/003/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  shadow_copy_create:
+    CommandLine|contains|all:
+      - 'shadow'
+      - 'create'
+  ntdsutil_ifm:
+    Image|endswith: '\ntdsutil.exe'
+    CommandLine|contains: 'ifm'
+  esentutl_vss:
+    Image|endswith: '\esentutl.exe'
+    CommandLine|contains:
+      - 'ntds'
+      - '/vss'
+  names_the_database:
+    CommandLine|contains: 'ntds.dit'
+  condition: shadow_copy_create or ntdsutil_ifm or esentutl_vss or names_the_database
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+  - Computer
+falsepositives:
+  - Backup software creating shadow copies on a DC. Allowlist the backup
+    agent's parent process rather than the technique.
+  - A documented `ntdsutil ifm` run to stage an RODC or a lab clone.
+level: critical
+tags:
+  - attack.credential_access
+  - attack.t1003.003
+---
+title: Computer Account Created by a Non-Administrative User
+id: 4e1b6d37-9a05-42c8-b7e3-1d58c02f9a74
+status: experimental
+description: |
+  Detects a machine account being added to the domain by an ordinary user — the
+  prerequisite step for resource-based constrained delegation and
+  shadow-credentials attacks, and what `gopacket addcomputer` performs.
+
+  Any authenticated domain user can do this by default, because
+  ms-DS-MachineAccountQuota is 10. That default is the vulnerability; the event
+  is the detection. Security event 4741 ("A computer account was created")
+  records the creator in SubjectUserName.
+
+  The rule excludes creator accounts ending in `$` (a DC or a deployment host
+  creating accounts as itself) and leaves the human-account case to alert. It
+  deliberately does NOT try to decide who is "an admin" — that list is yours.
+  Pair it with the RBCD write: a 5136 modification of
+  msDS-AllowedToActOnBehalfOfOtherIdentity shortly after a 4741 by the same
+  principal is the full chain.
+
+  PREREQUISITES (honest):
+    * "Audit Computer Account Management" enabled on domain controllers (4741 is
+      not logged by default on older baselines).
+    * Set ms-DS-MachineAccountQuota to 0 and delegate machine-join to a specific
+      group; then any 4741 from outside that group is unambiguous. Without that
+      hardening this rule is informational on estates with self-service joins.
+references:
+  - pkg/attack/attack.go
+  - https://attack.mitre.org/techniques/T1136/002/
+  - https://attack.mitre.org/techniques/T1098/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+  service: security
+detection:
+  computer_created:
+    EventID: 4741
+  machine_creator:
+    SubjectUserName|endswith: '$'
+  condition: computer_created and not machine_creator
+fields:
+  - SubjectUserName
+  - SubjectDomainName
+  - TargetUserName
+  - Computer
+falsepositives:
+  - Self-service domain join by end users (Autopilot, Intune, imaging
+    technicians). Allowlist the delegated join group and keep the rule.
+  - Deployment tooling running as a human service account rather than a machine
+    account.
+level: medium
+tags:
+  - attack.persistence
+  - attack.t1136.002
+  - attack.t1098
+---
+title: Kerberos Service Ticket Requested Through Constrained Delegation (S4U2Proxy)
+id: 5f93c24a-8071-4de6-9b35-0a7e1c6d4b89
+status: experimental
+description: |
+  Detects a service ticket obtained on another user's behalf via S4U2Proxy —
+  constrained delegation. This is what `gopacket getST` requests, and what an
+  RBCD chain cashes in after writing
+  msDS-AllowedToActOnBehalfOfOtherIdentity: the attacker ends up with a ticket
+  for a privileged user to a service they did not authenticate to.
+
+  Security event 4769 populates its "Transited Services" field when the ticket
+  was issued through delegation, and leaves it empty on an ordinary request.
+  A non-empty TransmittedServices is therefore the tell, and it is a property of
+  the protocol rather than of any one tool.
+
+  Where delegation is used legitimately the field is non-empty all day, so this
+  rule is a correlation starting point, not a standalone alert. The sequence
+  worth escalating is: a machine account created (4741) or a delegation attribute
+  written (5136 on msDS-AllowedToActOnBehalfOfOtherIdentity), followed by a 4769
+  with TransmittedServices for a high-value TargetUserName.
+
+  PREREQUISITES (honest):
+    * "Audit Kerberos Service Ticket Operations" enabled on domain controllers.
+    * Field name varies by collector: TransmittedServices (Windows XML),
+      TransitedServices (some normalisers). Map it.
+    * This rule cannot distinguish a legitimate delegation hop from an abusive
+      one on a single event. Treated as high would be dishonest, so it is low.
+references:
+  - pkg/attack/attack.go
+  - https://attack.mitre.org/techniques/T1550/003/
+  - https://attack.mitre.org/techniques/T1558/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+  service: security
+detection:
+  service_ticket:
+    EventID: 4769
+  delegated:
+    TransmittedServices|contains: '/'
+  condition: service_ticket and delegated
+fields:
+  - TargetUserName
+  - ServiceName
+  - TransmittedServices
+  - IpAddress
+  - TicketEncryptionType
+  - Computer
+falsepositives:
+  - Any application tier that legitimately uses constrained delegation (IIS to
+    SQL, reporting services, Exchange). Baseline the service pairs; the residue
+    is small.
+level: low
+tags:
+  - attack.lateral_movement
+  - attack.t1550.003
+  - attack.t1558
+---
+title: Kerberos RC4 Service Ticket Where the Domain Issues AES (Forged-Ticket Heuristic)
+id: 6a2d85e0-37b9-41fc-8c64-2e9f0b5a7d13
+status: experimental
+description: |
+  A heuristic for forged Kerberos tickets — Golden Ticket (krbtgt-signed TGT) and
+  Silver Ticket (service-key-signed TGS) — which `gopacket ticketer` produces.
+
+  Forging tools historically default to RC4 (etype 0x17) because an RC4 key is
+  the NT hash, while a modern domain at AES functional level issues etype 0x12
+  (AES256) for its own tickets. A 4769 with TicketEncryptionType 0x17 on such a
+  domain is therefore anomalous.
+
+  BE HONEST ABOUT WHAT THIS IS NOT. It is a downgrade heuristic, not proof:
+    * current forging tools can and do set AES, which defeats it entirely
+    * domains with legacy accounts or `msDS-SupportedEncryptionTypes` left
+      unset emit RC4 legitimately, which makes it noisy
+    * the structural Golden-Ticket tells — a TGS (4769) with no preceding TGT
+      (4768) for that user, a ticket lifetime beyond domain policy, or an account
+      name that does not exist in AD — need stateful correlation across events
+      and cannot be expressed in a single Sigma rule. Build those in your SIEM's
+      correlation layer; this rule is the cheap first pass that points at the
+      sessions worth correlating.
+
+  PREREQUISITES (honest):
+    * "Audit Kerberos Service Ticket Operations" on domain controllers.
+    * Only meaningful once the domain actually issues AES. Verify your baseline
+      etype distribution first, or this fires constantly.
+references:
+  - pkg/attack/attack.go
+  - https://attack.mitre.org/techniques/T1558/001/
+  - https://attack.mitre.org/techniques/T1558/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+  service: security
+detection:
+  service_ticket:
+    EventID: 4769
+  rc4_etype:
+    TicketEncryptionType: '0x17'
+  machine_target:
+    TargetUserName|endswith: '$'
+  krbtgt_service:
+    ServiceName|startswith: 'krbtgt'
+  condition: service_ticket and rc4_etype and not (machine_target or krbtgt_service)
+fields:
+  - TargetUserName
+  - TargetDomainName
+  - ServiceName
+  - TicketEncryptionType
+  - IpAddress
+  - Computer
+falsepositives:
+  - Domains that still issue RC4 for some principals (unset
+    msDS-SupportedEncryptionTypes, legacy appliances, trusts to older forests).
+    Measure your etype baseline before enabling.
+  - Service accounts deliberately pinned to RC4 for an old application.
+level: medium
+tags:
+  - attack.credential_access
+  - attack.t1558.001
+  - attack.t1558

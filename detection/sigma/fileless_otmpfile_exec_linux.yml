@@ -1,0 +1,80 @@
+title: Fileless ELF Execution via O_TMPFILE Anonymous Inode (Linux, memfd-signature bypass)
+id: c2b9e214-a504-41e4-8151-3c4e8948ab03
+status: experimental
+description: |
+  Detects the O_TMPFILE reflective full-ELF loader (pkg/command/reflect_linux.go
+  method "tmpfile", exposed as `run --reflect --method tmpfile` / `--ghost`): an
+  operator-supplied ELF is written into an ANONYMOUS, UNLINKED inode on a REAL
+  filesystem via open(dir, O_TMPFILE), reopened read-only, then executed straight
+  from /proc/self/fd/N — the payload never lands on disk (MITRE T1620).
+
+  This is MatheuZSecurity's technique for EVADING memfd-based fileless-exec
+  detection: unlike memfd_create(2), the process image is NOT "memfd:<name>
+  (deleted)" and does NOT live on the tmpfs device (00:0N). Live-verified on
+  linux/arm64 (kernel 6.8): /proc/<pid>/exe resolves to "<mnt>/#<inode> (deleted)"
+  (e.g. "/dev/shm/#2 (deleted)", "/tmp/#4711 (deleted)") — the anonymous-inode
+  form, on the real device backing the chosen directory. So a detection that only
+  matches the literal "memfd:" prefix (many stock rules) will MISS this.
+
+  Two host signals:
+    (1) The defining tell: /proc/<pid>/exe resolves to an anonymous, deleted inode
+        rendered as "<path>/#<number> (deleted)" — the O_TMPFILE nameless-inode
+        form. Any process whose image is a "#<inode> (deleted)" path is executing
+        from an unlinked file it created — near-certain fileless loading.
+    (2) An execve whose program path is literally "/proc/self/fd/<n>" (the loader
+        execs the pinned read-only fd), leaving comm as a bare integer (e.g. "3").
+references:
+  - pkg/command/reflect_linux.go
+  - pkg/command/runrefl.go
+  - https://matheuzsecurity.github.io/hacking/fileless-loader-bypassing-elastic-memfd/
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/09/22
+# Requires an auditd rule auditing execve/execveat, e.g.:
+#   -a always,exit -F arch=b64 -S execve,execveat -F key=exec_from_fd
+# and ideally the O_TMPFILE open itself:
+#   -a always,exit -F arch=b64 -S openat -F a2&0x400000 -F key=o_tmpfile   # O_TMPFILE=0x410000
+logsource:
+  product: linux
+  service: auditd
+detection:
+  execve_syscall:
+    type:
+      - 'SYSCALL'
+      - 'EXECVE'
+  # (2) exec target is a /proc fd path — the pinned O_TMPFILE inode.
+  exec_via_procfd:
+    - a0|contains: '/proc/self/fd/'
+    - exe|contains: '/proc/self/fd/'
+    - 'proctitle|contains': '/proc/self/fd/'
+  # comm is a bare integer left behind by the fd-path exec.
+  comm_is_bare_fd:
+    comm|re: '^[0-9]{1,3}$'
+  condition: execve_syscall and (exec_via_procfd or comm_is_bare_fd)
+fields:
+  - exe
+  - comm
+  - a0
+  - proctitle
+  - pid
+  - ppid
+falsepositives:
+  - A process legitimately named by a single digit is rare; baseline before alerting
+    on comm_is_bare_fd alone. The /proc/self/fd exec branch is higher fidelity.
+  - Some shells/tooling exec via /proc/self/fd during redirection tricks; correlate
+    with a parent that is not an interactive shell.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
+# HOST HUNT (highest fidelity, signal #1) — catch BOTH memfd and O_TMPFILE fileless
+# exec regardless of the exec path, by inspecting every process image:
+#   for p in /proc/[0-9]*; do
+#     tgt=$(readlink "$p/exe" 2>/dev/null)
+#     case "$tgt" in
+#       *"memfd:"*"(deleted)"|*"/#"[0-9]*" (deleted)") echo "$p -> $tgt";;
+#     esac
+#   done
+# The "/#<inode> (deleted)" arm is exactly what the memfd-only rules miss: it is
+# the O_TMPFILE anonymous-inode image this loader produces.

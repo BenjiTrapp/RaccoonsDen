@@ -1,0 +1,138 @@
+title: Web-Server Configuration and Access-Log Harvest by a Non-Server Process
+id: 3f2c91ab-6d44-4c1e-9b85-7a0e5d41c268
+status: experimental
+description: |
+  Detects a process reading a web server's CONFIGURATION and then its ACCESS
+  LOGS — the Linux and macOS side of Raccoon's Den `weblogs`
+  (pkg/weblogfind/find.go, pkg/command/weblogs.go).
+
+  THE TECHNIQUE. The implant does not guess where the logs are. It reads the
+  server's own configuration first — Apache's CustomLog/TransferLog, nginx's
+  access_log, Caddy's `output file` — resolves the LogFormat/log_format
+  nicknames, follows one level of Include, and only then falls back to a list of
+  well-known paths. It then stats each candidate and samples a few lines from
+  each END of the file. The log itself is never read whole: the console only
+  needs a sample to identify the format, and a multi-gigabyte access log is not
+  something to cat on a monitored host. That bounded read is what makes this
+  quiet, and it is also what makes the ACCESS PATTERN rather than the volume the
+  thing worth alerting on.
+
+  WHY THE PATTERN IS THE IOC. Reading /etc/nginx/nginx.conf is ordinary — the
+  web server does it, so does the package manager, so does every configuration
+  management agent. Reading it and then opening several access logs under
+  /var/log within seconds, from a process that is NOT the web server, its
+  reloader, a log shipper or logrotate, is not. The configuration read is what
+  distinguishes a deliberate sweep from a monitoring agent that was pointed at
+  one path: an agent knows where its log is and has no reason to parse the
+  server's configuration to find out.
+
+  WHAT AN OPERATOR DOES WITH THE RESULT, which is why this matters beyond the
+  file reads: a target's access log is the cheapest inventory of its application
+  there is — the admin endpoints that exist, which of them answered 200, who
+  authenticated (the remote-user column), and whatever moved through query
+  strings. On a host with `access_log off` in its configuration the implant
+  reports that too, because it means the traffic left no trace.
+
+  COLLECTION AND ANALYSIS ARE SPLIT. Only the discovery and the sample happen on
+  the host; the format table, the user-agent signatures and the traffic analysis
+  run on the operator's console (pkg/weblog). So there is no detection value in
+  looking for analysis strings on the endpoint — there are none. The host-side
+  footprint is exactly this: file opens, no writes, no network, no processes
+  spawned.
+references:
+  - pkg/weblogfind/find.go
+  - pkg/weblogfind/config.go
+  - pkg/command/weblogs.go
+  - https://attack.mitre.org/techniques/T1654/
+  - https://attack.mitre.org/techniques/T1005/
+author: raccoons-den (paired detection)
+date: 2026/10/11
+# Requires auditd watches on the configuration and log trees, e.g.:
+#   -w /etc/nginx/ -p r -k webcfg
+#   -w /etc/apache2/ -p r -k webcfg
+#   -w /etc/httpd/ -p r -k webcfg
+#   -w /usr/local/apache2/conf/ -p r -k webcfg
+#   -w /var/log/nginx/ -p r -k weblog
+#   -w /var/log/apache2/ -p r -k weblog
+#   -w /var/log/httpd/ -p r -k weblog
+# A read watch on a log directory is noisy on a busy server; scope it to the
+# hosts where the access log is worth protecting, and rely on the exclusions
+# below for the processes that legitimately read it.
+logsource:
+  product: linux
+  service: auditd
+detection:
+  file_read:
+    type: 'SYSCALL'
+    syscall:
+      - 'open'
+      - 'openat'
+      - 'openat2'
+  web_config_path:
+    name|contains:
+      - '/etc/nginx/'
+      - '/etc/apache2/'
+      - '/etc/httpd/'
+      - '/etc/caddy/'
+      - '/usr/local/apache2/conf/'
+      - '/usr/local/nginx/conf/'
+      - '/opt/bitnami/apache/conf/'
+      - '/opt/bitnami/nginx/conf/'
+      - '/usr/local/etc/nginx/'
+      - '/usr/local/etc/apache24/'
+  expected_readers:
+    exe|endswith:
+      - '/nginx'
+      - '/httpd'
+      - '/apache2'
+      - '/caddy'
+      - '/logrotate'
+      - '/rsyslogd'
+      - '/systemd'
+      - '/systemd-journald'
+      - '/promtail'
+      - '/vector'
+      - '/fluent-bit'
+      - '/td-agent-bit'
+      - '/filebeat'
+      - '/dpkg'
+      - '/rpm'
+      - '/apt'
+      - '/yum'
+      - '/dnf'
+      - '/puppet'
+      - '/chef-client'
+      - '/salt-minion'
+      - '/ansible'
+      - '/certbot'
+  condition: file_read and web_config_path and not expected_readers
+fields:
+  - exe
+  - name
+  - comm
+  - pid
+  - ppid
+  - uid
+  - auid
+  - key
+falsepositives:
+  - A configuration-management or monitoring agent not in the exclusion list
+    above. Baseline the hosts and add the responsible binary — an agent reads
+    the same paths on a schedule, so it shows as a periodic pattern rather than
+    a one-off sweep.
+  - An administrator reading the configuration from an interactive shell. The
+    auid and the parent process distinguish that from a non-interactive implant;
+    an operator reading a configuration does not usually proceed to open eight
+    access logs in the same second.
+  - Backup and file-integrity tooling (AIDE, Tripwire, restic, borg) walking
+    /etc. Those read EVERYTHING under /etc rather than only the web-server
+    directories, which is a distinguishable shape.
+  - A container image build or an entrypoint script templating the
+    configuration at start-up.
+level: medium
+tags:
+  - attack.discovery
+  - attack.collection
+  - attack.t1654
+  - attack.t1005
+  - attack.t1083

@@ -1,0 +1,68 @@
+title: Serverless Egress-Proxy Fleet Provisioning (AWS CloudTrail)
+id: 3f8c1d24-9b6a-4e07-8c2f-5a1e7d0b94c6
+status: experimental
+description: |
+  Detects the PROVISIONING footprint of an operator-side egress-IP rotator
+  (fireprox/tmt-style; pkg/egress AWS provider, controller `egress` command) inside
+  the operator's OWN AWS CloudTrail. This is the AWS counterpart to
+  egress_rotator_provisioning.yml (GCP Cloud Audit) and the honest partner to a
+  limitation the tool itself surfaces (`egress gaps`): "provisioning is logged in the
+  operator's own attack-cloud audit trail (CloudTrail)." A blue team that owns the
+  account — or AWS's abuse team — can catch the fleet as it is stood up.
+
+  THE TWO BACKENDS LEAVE DIFFERENT MARKERS:
+
+    proxy-per-region (API Gateway, the classic fireprox model, no container/IAM):
+      apigateway CreateRestApi, then PutIntegration with type=HTTP_PROXY pointing at
+      an external URI, then CreateDeployment (stage "rd"). A REST API whose ANY method
+      integrates straight out to an arbitrary HTTP target is the cheap stateless tell.
+
+    jump-host (Lambda behind a public Function URL):
+      lambda CreateFunction (PackageType=Image), then CreateFunctionUrlConfig with
+      AuthType=NONE (public, unauthenticated invoke — the real gate is a per-deploy
+      shared secret checked inside the container, not IAM), then AddPermission granting
+      lambda:InvokeFunctionUrl to Principal "*". Usually preceded by iam CreateRole with
+      a lambda.amazonaws.com trust policy + AttachRolePolicy of
+      AWSLambdaBasicExecutionRole.
+
+  THE STRONGER SIGNAL (NOT expressible in stateless Sigma — called out honestly):
+    The SAME principal creating these resources across MANY regions in a short window,
+    all with near-identical names (default prefix `rd-egress-*`) and a short lifetime
+    before deletion. That multi-region fan-out + churn is the true tell and is a
+    BEHAVIORAL correlation — join on userIdentity.arn across awsRegion within minutes
+    in your SIEM.
+references:
+  - pkg/egress/aws.go
+  - controller/egress.go
+  - detection/sigma/egress_rotator_provisioning.yml
+  - https://attack.mitre.org/techniques/T1583/003/   # Acquire Infrastructure: Virtual Private Server
+  - https://attack.mitre.org/techniques/T1090/        # Proxy
+author: raccoons-den (paired detection)
+date: 2026/09/14
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  apigw_http_proxy:
+    eventSource: 'apigateway.amazonaws.com'
+    eventName: 'PutIntegration'
+    requestParameters.type: 'HTTP_PROXY'
+  public_lambda_url:
+    eventSource: 'lambda.amazonaws.com'
+    eventName: 'CreateFunctionUrlConfig'
+    requestParameters.authType: 'NONE'
+  public_url_invoke_grant:
+    eventSource: 'lambda.amazonaws.com'
+    eventName: 'AddPermission'
+    requestParameters.functionUrlAuthType: 'NONE'
+    requestParameters.principal: '*'
+  condition: apigw_http_proxy or public_lambda_url or public_url_invoke_grant
+falsepositives:
+  - Legitimate public API Gateway HTTP proxies or public Lambda Function URLs.
+  - CI/CD that deploys public serverless endpoints (baseline the deploying principal + naming).
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1090
+  - attack.resource_development
+  - attack.t1583.003

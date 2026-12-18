@@ -1,0 +1,65 @@
+title: Edge Process-Memory Credential Scan (Edge-Dumper)
+id: 9c14a7b2-3f68-4d05-8a1e-6b207c9e4f3d
+status: experimental
+description: |
+  Detects the `edge-dumper` BOF (github.com/AlexLinov/Edge-Dumper, catalogued
+  under Browser Attacks — NOT vendored) which scans the LIVE msedge.exe process
+  memory for plaintext URL/username/password triplets. It uses NO DPAPI, App-
+  Bound Encryption, or remote debugging — it opens msedge.exe with read access
+  and walks its memory for credential patterns.
+
+  The load-bearing IOC is therefore a non-browser process opening msedge.exe
+  with PROCESS_VM_READ and issuing many ReadProcessMemory calls. This
+  generalizes to any process-memory credential scraper targeting a browser
+  (Mimikatz-style memory reads, custom scrapers).
+
+  CORRELATION: an unsigned/user-writable-path SourceImage opening msedge.exe for
+  VM_READ, with no corresponding EDR/AV justification, is high-signal —
+  especially on RDS/VDI hosts where elevation lets it reach OTHER users' Edge.
+
+  HONEST SCOPE / what this does NOT catch:
+    * The actual memory READ (ReadProcessMemory) has no default Windows event;
+      detection anchors on the OpenProcess (Sysmon EID 10 ProcessAccess) grant.
+      A scraper that inherits an existing handle would not open a new one.
+    * Legitimate security/diagnostic tools also read process memory — baseline.
+    * The standalone-EXE build of this tool produces the same ProcessAccess
+      signal but from its own image name.
+  PREREQUISITES (honest):
+    * Sysmon ProcessAccess telemetry (EID 10) with msedge.exe in scope.
+references:
+  - https://github.com/AlexLinov/Edge-Dumper
+  - pkg/bof/armory/catalog.go
+  - https://attack.mitre.org/techniques/T1555/003/        # Credentials from Web Browsers
+  - https://attack.mitre.org/techniques/T1003/            # OS Credential Dumping (memory-read idiom)
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: process_access     # Sysmon Event ID 10
+detection:
+  edge_target:
+    TargetImage|endswith: '\msedge.exe'
+  vm_read:
+    GrantedAccess|contains:
+      - '0x10'     # PROCESS_VM_READ
+      - '0x1010'
+      - '0x1fffff' # PROCESS_ALL_ACCESS
+  the_browser_itself:
+    SourceImage|endswith:
+      - '\msedge.exe'
+      - '\chrome.exe'
+  condition: edge_target and vm_read and not the_browser_itself
+fields:
+  - SourceImage
+  - TargetImage
+  - GrantedAccess
+  - User
+falsepositives:
+  - EDR/AV and diagnostic tooling read msedge.exe memory. Baseline expected
+    SourceImages; alert on unsigned or user-writable-path callers, and prioritise
+    RDS/VDI hosts (cross-session credential exposure).
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1555.003
+  - attack.t1003

@@ -1,0 +1,87 @@
+title: Sleep-Mask Memory Encryption (RW↔RX Page-Protection Flip)
+id: 7b1e6c94-0d3a-4a2f-9c58-2f4a9e1b8d70
+status: experimental
+description: |
+  Detects Ekko / Foliage-style sleep-mask memory obfuscation — the sleepmask BOF
+  (bof-src/sleepmask) and the wider Ekko family. While the beacon "sleeps", a
+  region is flipped RW, encrypted in place (RC4 via ADVAPI32!SystemFunction032),
+  held as ciphertext for the sleep window, then decrypted and flipped back to RX.
+  The mask cycle is driven from a Windows timer-queue WORKER thread
+  (RtlCreateTimerQueue / CreateTimerQueueTimer, callback on ntdll!TppWorkerThread)
+  while the beacon's main thread is parked in ntdll!NtWaitForSingleObject / a
+  timer wait — so the RW↔RX oscillation is NOT initiated by the thread that owns
+  the code.
+  The shared tell is a repeated VirtualProtect oscillation (PAGE_EXECUTE_READ ->
+  PAGE_READWRITE -> PAGE_EXECUTE_READ) on the SAME private/unbacked region,
+  cadenced to the sleep interval, with the region briefly holding high-entropy
+  bytes — often paired with a SystemFunction032/033 call and a timer-queue wait.
+  Memory-scanning EDR that samples the region only outside the sleep window sees
+  clean bytes by design; the detection value is the protection-flip cadence and
+  the worker-thread origin, not a static signature.
+references:
+  - bof-src/sleepmask/README.md
+  - pkg/bof/sleepmaskbof/sleepmaskbof.go
+  - https://github.com/Cracked5pider/Ekko
+  - https://attack.mitre.org/techniques/T1027/
+author: raccoons-den (paired detection)
+date: 2026/09/11
+# SCHEMA CAVEAT: the fields below model an EDR / ETW-TI memory-region + native-API
+# schema and are ILLUSTRATIVE — map them to your sensor. Stock Sysmon has NO
+# VirtualProtect / page-protection telemetry and does not log SystemFunction032 or
+# the timer-queue wait, so this will NOT fire against it as written. It targets an
+# EDR that emits protect-change events with the region's backing/prior-protection.
+logsource:
+  product: windows
+  category: process_access
+detection:
+  # A protection change flipping a private/unbacked region between executable and
+  # writable — the core sleep-mask un/mask step.
+  protect_flip_exec_to_rw:
+    ApiName|contains: 'VirtualProtect'
+    RegionType|contains:
+      - 'PRIVATE'
+      - 'MEM_PRIVATE'
+    RegionIsBacked: false
+    NewProtect|contains:
+      - 'READWRITE'
+      - 'PAGE_READWRITE'
+    PriorProtect|contains:
+      - 'EXECUTE_READ'
+      - 'EXECUTE_READWRITE'
+  # The flip is driven from a timer-queue pool worker (ntdll!TppWorkerThread),
+  # not the thread that owns the region — the sleepmask worker-thread signature.
+  worker_thread_origin:
+    CallerStartFunction|contains:
+      - 'TppWorkerThread'
+      - 'RtlpTimerCallback'
+      - 'TppTimerpExecuteCallback'
+  # The classic Ekko cipher call over the resting region (RC4 in-place).
+  systemfunction_cipher:
+    ApiName|contains:
+      - 'SystemFunction032'
+      - 'SystemFunction033'
+  # Timer-queue construction typical of the sleep-mask ROP/worker cadence.
+  timer_queue_setup:
+    ApiName|contains:
+      - 'CreateTimerQueueTimer'
+      - 'RtlCreateTimerQueue'
+      - 'RtlCreateTimer'
+  condition: protect_flip_exec_to_rw and (worker_thread_origin or systemfunction_cipher or timer_queue_setup)
+falsepositives:
+  - JITs (.NET, browser JS engines) legitimately flip RW↔RX on code pages — anchor
+    on private/UNBACKED regions and the worker-thread/timer cadence, not on any
+    single VirtualProtect. Module-backed W^X transitions are expected.
+  - Some packers/AV engines call SystemFunction032/033; require it correlated with
+    the private-region protection flip, not alone.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1027
+fields:
+  - ApiName
+  - RegionType
+  - RegionIsBacked
+  - PriorProtect
+  - NewProtect
+  - CallerStartFunction
+  - ProcessId

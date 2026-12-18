@@ -1,0 +1,113 @@
+title: In-Process TLS Interception via LD_PRELOAD Capture Library (Linux)
+id: 3c7e0a91-5d42-4b8e-9a16-7f0c2b4d8e63
+status: experimental
+description: |
+  Detects the on-demand in-process TLS intercept-and-tamper capability (operator
+  command `intercept start <lib> -- <cmd>`, pkg/command/intercept*.go). Instead of
+  a network MITM proxy + rogue CA, a small native capture library is loaded into an
+  operator-launched child via LD_PRELOAD and hooks the userspace TLS read/write
+  primitives (SSL_read/SSL_write and the GnuTLS/NSS/mbedTLS/wolfSSL equivalents)
+  INSIDE the TLS boundary — so it reads and rewrites plaintext with no certificate
+  warning and no traffic redirect (MITRE T1557 Adversary-in-the-Middle, T1056.004
+  Credential API Hooking, T1040 Network Sniffing).
+
+  On Linux the library is staged filelessly: the agent copies the .so into an
+  anonymous memfd and hands the child `LD_PRELOAD=/proc/self/fd/<n>` on an inherited
+  descriptor, so nothing hits disk. This removes the disk artifact but NOT the
+  runtime footprint, which is what this rule targets:
+    (1) A process whose environ contains LD_PRELOAD pointing at a non-package path
+        — especially /proc/self/fd/<n>, /dev/shm, a memfd, /tmp, or a deleted file.
+    (2) /proc/<pid>/maps showing an executable mapping backed by "memfd:", a
+        "(deleted)" file, or an anonymous region carrying a shared object — a
+        preloaded library that is not a normal on-disk .so.
+    (3) execve of a common TLS client (curl, wget, python, openssl, a browser, an
+        LDAP/DB client) with LD_PRELOAD set in its environment by a non-loader
+        parent (a shell child, a service binary in a world-writable path, or a
+        process with no legitimate reason to inject a preload).
+  Interactive hold (blocking intercept): the same capability can BLOCK a matching
+  segment inside the hook and wait for the operator to Forward/Drop/edit it before
+  the process proceeds (Burp/Hetty-style; a HELD frame goes up, a RESOLVE frame
+  comes back, and the hook fails open on timeout). This does NOT change the on-host
+  IOC — the LD_PRELOAD injection and the unusual executable mapping are identical.
+  The only additional observable is behavioral: the hooked process may briefly
+  stall on a read/write while the operator decides, so a preloaded TLS client that
+  intermittently hangs mid-request is a weak corroborating signal, not a primary one.
+
+  Honest scope: statically-linked TLS and Go binaries expose no dynamic SSL_*
+  symbols and are NOT hooked by this technique, so they will not appear here. The
+  rule sees the preload + the unusual mapping (which the technique does NOT hide),
+  not the intercepted plaintext itself. The sibling forward-proxy variant (operator
+  command `proxy`, detection/sigma/forward_mitm_proxy_local.yml) does NOT use
+  LD_PRELOAD at all — it is a separate loopback MITM proxy and is out of scope here.
+references:
+  - pkg/command/intercept.go
+  - pkg/command/intercept_linux.go
+  - payloads/tlscapture/
+  - https://attack.mitre.org/techniques/T1557/
+  - https://attack.mitre.org/techniques/T1056/004/
+  - https://attack.mitre.org/techniques/T1040/
+author: raccoons-den (paired detection)
+date: 2026/09/28
+# Requires an execve audit rule capturing the process environment, e.g.:
+#   -a always,exit -F arch=b64 -S execve -F key=exec_env
+# (auditd records argv by default; environ requires log_format=ENRICHED or a
+#  dedicated collector such as auditbeat/laurel/Falco that captures env vars.)
+logsource:
+  product: linux
+  service: auditd
+detection:
+  execve:
+    type:
+      - 'EXECVE'
+      - 'SYSCALL'
+  preload_from_volatile:
+    # LD_PRELOAD set to a fileless / world-writable / deleted backing.
+    - '|contains': 'LD_PRELOAD=/proc/self/fd/'
+    - '|contains': 'LD_PRELOAD=/proc/'
+    - '|contains|all':
+        - 'LD_PRELOAD='
+        - '/dev/shm/'
+    - '|contains|all':
+        - 'LD_PRELOAD='
+        - '/tmp/'
+    - '|contains|all':
+        - 'LD_PRELOAD='
+        - 'memfd:'
+  condition: execve and preload_from_volatile
+fields:
+  - exe
+  - comm
+  - a0
+  - pid
+  - ppid
+  - auid
+  - key
+falsepositives:
+  - Legitimate profilers, sanitizers, malloc replacements and license shims use
+    LD_PRELOAD (jemalloc/tcmalloc, ASan, snoopy, libfaketime). BASELINE the set of
+    preload paths on the host; a preload from a PACKAGE path (/usr/lib, /lib) is
+    normally benign. A preload from /proc/self/fd, /dev/shm, /tmp, a memfd, or a
+    deleted file is high fidelity — those are not how packaged libraries load.
+  - Container init/entrypoint wrappers occasionally preload from /tmp during builds;
+    scope this rule to steady-state hosts or exclude known build agents.
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1557
+  - attack.t1056.004
+  - attack.t1040
+  - attack.defense_evasion
+# HOST HUNT (direct, no auditd required): find live processes with a preload from a
+# volatile/deleted backing, then confirm an unusual executable mapping.
+#   for p in /proc/[0-9]*; do
+#     env=$(tr '\0' '\n' < "$p/environ" 2>/dev/null | grep '^LD_PRELOAD=')
+#     [ -z "$env" ] && continue
+#     case "$env" in
+#       *"/proc/"*|*"/dev/shm/"*|*"/tmp/"*|*"memfd:"*)
+#         echo "$p ($(cat $p/comm 2>/dev/null)): $env"
+#         grep -E 'memfd:|\(deleted\)' "$p/maps" 2>/dev/null | grep -E 'r-xp|\.so' ;;
+#     esac
+#   done
+# MITIGATION: strip LD_PRELOAD in sensitive service unit files (Environment= /
+# systemd's default), mount /dev/shm and /tmp noexec where feasible, and prefer
+# statically-linked TLS clients for high-value processes (no dynamic SSL_* to hook).

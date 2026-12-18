@@ -1,0 +1,84 @@
+title: SMB Named-Pipe RPC Enumeration (SRVSVC / LSARPC / SAMR host reconnaissance)
+id: a6b03f06-eb94-4c6d-a4ac-f553fa150e21
+status: experimental
+description: |
+  Detects the SMB named-pipe access that the Raccoon's Den SAMR/SRVSVC recon
+  clients require — the DCE/RPC enumeration of SRVSVC, LSARPC and SAMR over
+  \IPC$:
+
+    * SRVSVC (pkg/recon/srvsvc.go)  — NetrShareEnum / NetrSessionEnum: shares
+      and logged-on sessions ("who's here right now").
+    * LSARPC (pkg/recon/lsarpc.go)  — LsarQueryInformationPolicy /
+      LsarEnumerateAccounts: domain identity + account SIDs (the classic
+      "lsaquery"), often reachable via an anonymous/null bind.
+    * SAMR (pkg/recon/samr.go)      — domain user + password-policy enumeration.
+
+  These pipes ARE used by legitimate management tooling, so the load-bearing
+  signal is one remote principal touching several of the reconnaissance pipes
+  in a short window (a fan-out sweep), not a single access. Correlate on
+  SubjectUserName / IpAddress across the pipe names below.
+
+  DETECTION APPROACH. Windows Event 5145 (A network share object was checked to
+  see whether client can be granted desired access — the *detailed* file-share
+  audit) fires per named-pipe open on \IPC$ with the pipe in RelativeTargetName.
+  Sysmon Event 18 (PipeConnected) is the endpoint-side equivalent.
+
+  PREREQUISITES (honest — this rule is inert without them):
+    * "Audit Detailed File Share" (Object Access subcategory) enabled for
+      Success, OR Sysmon with a PipeEvent (ID 17/18) config including these
+      pipe names.
+    * 5145 is high-volume; scope by RelativeTargetName and prefer the fan-out
+      correlation over single-hit alerting.
+
+  HONEST SCOPE / what this does NOT catch:
+    * The RPC opnum/level (NetrSessionEnum vs a benign SRVSVC call) is NOT in
+      5145 — this fires on pipe ACCESS, not the specific operation. An RPC
+      Firewall / ETW-based (Microsoft-Windows-RPC) sensor is needed to
+      distinguish opnums; that is a documented rest-gap of log-only detection.
+    * A null-session lsaquery may show SubjectUserName ANONYMOUS LOGON — treat
+      that as higher, not lower, signal.
+references:
+  - pkg/recon/srvsvc.go
+  - pkg/recon/lsarpc.go
+  - pkg/recon/samr.go
+  - https://attack.mitre.org/techniques/T1135/          # Network Share Discovery
+  - https://attack.mitre.org/techniques/T1087/          # Account Discovery
+  - https://attack.mitre.org/techniques/T1049/          # System Network Connections Discovery (sessions)
+author: raccoons-den (paired detection)
+date: 2026/09/08
+logsource:
+  product: windows
+  service: security
+detection:
+  ipc_share:
+    EventID: 5145
+    ShareName|endswith: '\IPC$'
+  recon_pipes:
+    RelativeTargetName:
+      - srvsvc
+      - lsarpc
+      - samr
+      - lsass
+  condition: ipc_share and recon_pipes
+  # SIEM fan-out escalation (the durable tell):
+  #   count(distinct RelativeTargetName) by SubjectUserName, IpAddress
+  #     where EventID=5145 AND ShareName endswith '\IPC$'
+  #       AND RelativeTargetName in (srvsvc,lsarpc,samr)  over 5m  >= 2 -> ALERT
+fields:
+  - SubjectUserName
+  - SubjectLogonId
+  - IpAddress
+  - ShareName
+  - RelativeTargetName
+falsepositives:
+  - Legitimate remote management, monitoring, or inventory tooling (SCCM,
+    server managers, backup agents) that enumerates shares/sessions on a
+    schedule — baseline by source host and service account.
+  - Domain-joined clients performing normal SAMR/LSARPC lookups; the single-pipe
+    single-access case is expected. Alert on the multi-pipe fan-out.
+level: medium
+tags:
+  - attack.discovery
+  - attack.t1135
+  - attack.t1087
+  - attack.t1049

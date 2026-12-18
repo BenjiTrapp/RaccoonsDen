@@ -1,0 +1,150 @@
+{
+  "note": "Conformance vectors for the length-padding layer (pkg/protocol/shaper.go), which sits BETWEEN the wire codec and the PSK envelope and is applied to every GossipSub frame whenever a mesh key is set -- i.e. always on a real mesh. NORMATIVE SEND ORDER: marshal the message, pad it, seal it, publish. NORMATIVE RECEIVE ORDER: open the envelope, DROP the frame if it is cover traffic, unpad it, then parse the wire bytes. The cover check runs BEFORE unpadding, on the opened plaintext. PADDING: a 4-byte big-endian prefix holding the length of the real data, then the data, then random bytes to the frame's length. The frame's length is the smallest multiple of pad_block_size that holds prefix+data, CAPPED at max_pad_size -- and when the cap is smaller than prefix+data the CAP LOSES and the frame is exactly prefix+data with no padding. `pad_lengths` is the full table; input_len 2045 and 5000 are the rows that catch a port which clamps instead. THE TAIL IS RANDOM, so only the prefix and the data are normative: `unpad_vectors` use a 0xAA filler purely so this file's hex is stable, and an implementation must not compare whole frames. COVER TRAFFIC is not a padded frame at all: it is random bytes with 0xFF in byte 0 and a zero 4-byte big-endian field behind it, carrying no data section. It is dropped. A legal padded frame can never collide with the marker, because byte 0 is the prefix's top byte and 0xFF there would mean a 4 GB body; `first-data-byte-is-0xff` is the vector that pins this. WHAT THIS FILE DOES NOT DEFINE: the envelope around these frames (testdata/envelope-vectors.json), the message inside them (testdata/wire-vectors.json), the shaper's TIMING -- its heartbeat, send interval and queue are a sender's traffic-analysis defence and no part of the format a receiver must implement -- and the GENERATION of cover traffic, which only a sender needs. A receiver must recognise cover traffic; it need not produce it. Regenerate with: go test ./pkg/protocol/ -run TestShaperVectorsFileIsCurrent -update",
+  "constants": {
+    "cover_flag_byte": 255,
+    "cover_marker_bytes": 5,
+    "length_prefix_bytes": 4,
+    "length_prefix_endian": "big",
+    "max_pad_size": 2048,
+    "pad_block_size": 128,
+    "unpad_failure_classes": [
+      "short-read"
+    ]
+  },
+  "pad_lengths": [
+    {
+      "input_len": 0,
+      "padded_len": 128,
+      "why": "an empty body still costs a whole block: the 4-byte prefix alone rounds up to 128"
+    },
+    {
+      "input_len": 1,
+      "padded_len": 128,
+      "why": "one byte, same block"
+    },
+    {
+      "input_len": 124,
+      "padded_len": 128,
+      "why": "124+4 is exactly one block — the boundary from below"
+    },
+    {
+      "input_len": 125,
+      "padded_len": 256,
+      "why": "one byte more crosses into the second block; a port using floor instead of ceil produces 128 here and overwrites its own data"
+    },
+    {
+      "input_len": 2043,
+      "padded_len": 2048,
+      "why": "2043+4 is 2047, which rounds to 2048: the last length the cap does not touch"
+    },
+    {
+      "input_len": 2044,
+      "padded_len": 2048,
+      "why": "2044+4 is exactly the cap"
+    },
+    {
+      "input_len": 2045,
+      "padded_len": 2049,
+      "why": "THE CLAMP EDGE. The block would be 2176, the cap says 2048, and 2048 cannot hold 2045+4 — so the cap loses and the frame is exactly 2049 bytes, unpadded"
+    },
+    {
+      "input_len": 5000,
+      "padded_len": 5004,
+      "why": "a long command's output: far past the cap, so there is NO padding at all and the frame is len+4. A port that clamped the buffer to 2048 truncates this response"
+    }
+  ],
+  "unpad_vectors": [
+    {
+      "name": "ordinary-short-body",
+      "padded_hex": "00000004696e666faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "data_hex": "696e666f",
+      "why": "the tail is 0xAA here and random on the wire: a reader takes exactly the prefix's worth of bytes and never looks at what follows"
+    },
+    {
+      "name": "empty-body",
+      "padded_hex": "00000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "data_hex": "",
+      "why": "a zero length is legal and is not the cover flag: the first byte is 0x00, not 0xFF"
+    },
+    {
+      "name": "body-fills-the-frame-exactly",
+      "padded_hex": "0000007c41414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141",
+      "data_hex": "41414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141",
+      "why": "no tail at all — the reader must not require one"
+    },
+    {
+      "name": "first-data-byte-is-0xff",
+      "padded_hex": "00000005ff00000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "data_hex": "ff00000000",
+      "why": "a body that LOOKS like cover traffic one byte in. The cover check reads byte 0, which is the prefix's top byte and can never be 0xFF for a legal frame (it would mean a 4 GB body), so this is correctly read as data"
+    }
+  ],
+  "unpad_failures": [
+    {
+      "name": "empty",
+      "padded_hex": "",
+      "error": "short-read",
+      "why": "nothing at all: fewer than the 4 prefix bytes"
+    },
+    {
+      "name": "three-bytes",
+      "padded_hex": "000000",
+      "error": "short-read",
+      "why": "one byte short of a prefix"
+    },
+    {
+      "name": "length-past-the-end",
+      "padded_hex": "00000080696e666faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "error": "short-read",
+      "why": "the prefix claims 128 bytes of body in a 128-byte frame, which leaves the prefix itself inside the body. A port that trusted the length and sliced would read past its buffer or panic"
+    },
+    {
+      "name": "length-one-past-the-end",
+      "padded_hex": "0000007d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "error": "short-read",
+      "why": "a 125-byte body in a frame truncated to 128: off by exactly one, which is the version a boundary check with \u003c= instead of \u003c lets through"
+    }
+  ],
+  "cover_vectors": [
+    {
+      "name": "canonical-cover",
+      "frame_hex": "ff000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "is_cover": true,
+      "why": "0xFF then four zero bytes: dropped before any attempt to unpad it"
+    },
+    {
+      "name": "cover-flag-but-nonzero-length",
+      "frame_hex": "ff000000015a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "is_cover": false,
+      "why": "both halves of the marker are required; this one is not cover and goes on to unpad"
+    },
+    {
+      "name": "four-bytes-only",
+      "frame_hex": "ff000000",
+      "is_cover": false,
+      "why": "shorter than the 5-byte marker: not cover, and the unpad step then refuses it"
+    },
+    {
+      "name": "ordinary-padded-frame",
+      "frame_hex": "00000004696e666faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "is_cover": false,
+      "why": "the frame every real message produces, confirmed NOT to trip the cover check"
+    }
+  ],
+  "stacked": [
+    {
+      "name": "real-message",
+      "opened_plaintext_hex": "00000004696e666faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "is_cover": false,
+      "unpadded_hex": "696e666f",
+      "why": "opened plaintext -\u003e not cover -\u003e unpad -\u003e these bytes are what the wire codec parses. Skipping the middle two steps is the failure this file exists for"
+    },
+    {
+      "name": "cover-frame",
+      "opened_plaintext_hex": "ff000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "is_cover": true,
+      "unpadded_hex": "",
+      "why": "opened plaintext -\u003e IS cover -\u003e dropped. Nothing is parsed and nothing is answered"
+    }
+  ]
+}

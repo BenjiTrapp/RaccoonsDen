@@ -1,0 +1,67 @@
+title: Fileless ELF Execution via memfd + /proc/self/fd exec (Linux)
+id: 3c2f9a71-8d64-4e2b-b0f7-1a9c4e5d2b83
+status: experimental
+description: |
+  Detects the reflective full-ELF loader (pkg/command/reflect_linux.go, exposed to
+  operators as `run --reflect`): an operator-supplied ELF is written into an
+  anonymous in-memory file (memfd_create) and executed straight from there via
+  /proc/self/fd/N — the payload never touches the target's disk (MITRE T1620).
+  Three host signals, ALL live-verified in a linux/arm64 container:
+    (1) The defining, un-hideable tell: /proc/<pid>/exe of the child resolves to
+        "memfd:<name> (deleted)" — an anonymous inode, not a path on disk.
+    (2) An execve whose program path is literally "/proc/self/fd/<n>" (or any
+        /proc/<pid>/fd/<n>) — the framework execs the pinned memfd by fd path.
+    (3) comm is a BARE INTEGER (e.g. "3"): the kernel derives comm from the
+        basename of the exec path (/proc/self/fd/3 -> "3"). A task whose comm is a
+        plain number is anomalous on its own. (argv[0] and the memfd name are
+        attacker-controlled and can look benign; comm here is NOT.)
+references:
+  - pkg/command/reflect_linux.go
+  - pkg/command/runrefl.go
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/09/17
+# Requires an auditd rule auditing execve, e.g.:
+#   -a always,exit -F arch=b64 -S execve,execveat -F key=exec_from_fd
+logsource:
+  product: linux
+  service: auditd
+detection:
+  execve_syscall:
+    type:
+      - 'SYSCALL'
+      - 'EXECVE'
+  # (2) exec target is a /proc fd path — the pinned memfd.
+  exec_via_procfd:
+    - a0|contains: '/proc/self/fd/'
+    - exe|contains: '/proc/self/fd/'
+    - 'proctitle|contains': '/proc/self/fd/'
+  # (3) comm is a bare integer left behind by the fd-path exec.
+  comm_is_bare_fd:
+    comm|re: '^[0-9]{1,3}$'
+  condition: execve_syscall and (exec_via_procfd or comm_is_bare_fd)
+fields:
+  - exe
+  - comm
+  - a0
+  - proctitle
+  - pid
+  - ppid
+falsepositives:
+  - A process legitimately named by a single digit is rare; baseline before alerting
+    on comm_is_bare_fd alone. The /proc/self/fd exec branch is high fidelity.
+  - Some shells/tooling exec via /proc/self/fd during redirection tricks; correlate
+    with a parent that is not an interactive shell.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
+# HOST HUNT (highest fidelity, signal #1): a running process whose image is an
+# anonymous memfd inode. This catches the technique regardless of exec path:
+#   for p in /proc/[0-9]*; do
+#     tgt=$(readlink "$p/exe" 2>/dev/null)
+#     case "$tgt" in *"memfd:"*"(deleted)") echo "$p -> $tgt";; esac
+#   done
+# Any hit is a process executing from an anonymous in-memory inode — near-certain
+# reflective/fileless code loading on a normal host.

@@ -1,0 +1,92 @@
+title: macOS App-Bundle Execution from a Mounted Network (SMB) Share — Gatekeeper Non-Quarantine Delivery
+id: 9f3c1d70-6b28-4a51-8e94-1c7ad2f60b35
+status: experimental
+description: |
+  Detects the macOS delivery technique behind Raccoon's Den mac-10: an
+  attacker packages the rascal into an UNSIGNED `.app` bundle (kitgen
+  `generate --app-bundle`, pkg/appbundle) and serves it from a network share
+  (pkg/smbserve, a minimal read-only SMB2 server) so the victim mounts the
+  share and double-clicks the app. This is User Execution (T1204.002) combined
+  with a Gatekeeper subversion (T1553.001): files that arrive over a mounted
+  SMB volume do NOT receive the `com.apple.quarantine` extended attribute the
+  way browser/Mail/AirDrop downloads do, so Gatekeeper does not assess or block
+  the unsigned bundle on launch — no "downloaded from the Internet" prompt, no
+  notarization check.
+
+  Load-bearing telemetry, paired (field names vary by EDR/ES product):
+
+  1) MOUNT: a network share is mounted — `mount_smbfs` / `mount -t smbfs`, or an
+     NSURL/`open smb://…` that triggers automount — producing a volume under
+     /Volumes. The mounting of an SMB share immediately before app execution is
+     the setup step.
+
+  2) EXECUTION FROM /Volumes: a process image is launched whose path is under
+     `/Volumes/<share>/…app/Contents/MacOS/…` — i.e. the app runs directly off
+     the mounted share rather than from /Applications or a user dir. Launching
+     an app bundle straight from a mounted remote volume is the anomaly.
+
+  3) QUARANTINE ABSENCE / STRIP (host-side): the executed bundle carries NO
+     `com.apple.quarantine` xattr while having NO valid Developer-ID / notarized
+     signature; or `xattr -d com.apple.quarantine` / a Removexattr on that
+     attribute is observed (the mac-10 `gatekeeper --clear` primitive and the
+     classic manual bypass). An unsigned, un-quarantined app launch is the
+     high-confidence signal.
+
+  HONEST SCOPE / what this does NOT catch (do not overclaim):
+    * `pkg/smbserve` is a SERVER-side artifact on the ATTACKER's host; it emits
+      nothing on the victim. This rule targets the VICTIM-side mount + execution,
+      which is the observable, malicious step.
+    * Quarantine-attribute and code-signing visibility on process launch is
+      product-dependent; where the sensor cannot report signing identity or
+      xattrs, rely on arms (1)+(2) (mount-then-run-from-/Volumes) alone, which
+      is noisier.
+    * Legitimately mounting SMB shares and running approved apps from them does
+      happen in some enterprises — baseline known shares/apps (see falsepositives).
+    * mac-10's SMB server does NOT implement SMB3/signing/negotiate-contexts and
+      is not execute-verified against a real macOS smbfs client; a real
+      engagement may instead use a native macOS/Samba share. The technique
+      (non-quarantining transport → unsigned app launch) is what this rule keys
+      on, independent of which server hosts the share.
+references:
+  - pkg/appbundle/bundle.go
+  - pkg/smbserve/server.go
+  - https://attack.mitre.org/techniques/T1204/002/   # User Execution: Malicious File
+  - https://attack.mitre.org/techniques/T1553/001/   # Subvert Trust Controls: Gatekeeper Bypass
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+detection:
+  # Arm 1 — an SMB share is mounted (process-creation category).
+  smb_mount:
+    Image|endswith:
+      - '/mount_smbfs'
+      - '/mount'
+    CommandLine|contains:
+      - 'smbfs'
+      - '//'
+  # Arm 2 — a process image is executed from within an .app on a mounted volume.
+  exec_from_volume:
+    Image|contains: '/Volumes/'
+    Image|contains|all:
+      - '.app/Contents/MacOS/'
+  # Arm 3 — the quarantine attribute is explicitly stripped from a bundle.
+  quarantine_strip:
+    Image|endswith: '/xattr'
+    CommandLine|contains:
+      - 'com.apple.quarantine'
+    CommandLine|contains|all:
+      - '-d'
+  condition: exec_from_volume or quarantine_strip or smb_mount
+falsepositives:
+  - Enterprises that legitimately distribute approved (ideally signed/notarized)
+    apps from managed SMB shares — baseline the known share paths and app bundle
+    identifiers / Team IDs.
+  - Admin scripts that clear quarantine on internally-built, trusted tools.
+  - Developer workflows launching freshly-built apps from mounted build volumes.
+level: medium
+tags:
+  - attack.execution
+  - attack.defense_evasion
+  - attack.t1204.002
+  - attack.t1553.001

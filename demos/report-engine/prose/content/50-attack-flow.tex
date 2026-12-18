@@ -1,0 +1,55 @@
+\section{Attack Flow}
+\label{sec:attackflow}
+
+The figure below is the engagement's attack flow as authored in the console's
+Attack Flow designer: each node is a step, its ring colour is the step's
+outcome, and an arrow is a transition that was actually available --- not one
+that is merely plausible. The illustration is generated; a Sync after a change
+to the flow updates it here.
+
+\input{generated/attackflow}
+
+\subsection{Objectives}
+
+\begin{description}
+  \item[Objective 1 --- foothold without a malware alert]
+        \textbf{Demonstrate:} that access to a workstation can be obtained
+        without triggering a detection.
+        \textbf{Actions:} two phishing waves, the second through the internal
+        mail relay to financial accounting; loader execution on
+        \texttt{FIBU-W041}; beacon at a 45~s interval with 30~\% jitter.
+        \textbf{Outcome:} achieved. No alert until the endpoint event on
+        day~2. The first wave, to IT-adjacent roles, produced no click --- a
+        partial success for the defence, which belongs here too.
+  \item[Objective 2 --- domain dominance]
+        \textbf{Demonstrate:} that an adversary can reach Tier-0 rights from a
+        workstation.
+        \textbf{Actions:} SPN query and offline cracking of
+        \texttt{svc\_t24\_batch}; cleartext credentials from a
+        \texttt{NETLOGON} script; forced authentication against \texttt{DC02}
+        via unconstrained delegation on \texttt{PRINT-01}.
+        \textbf{Outcome:} achieved, but deliberately not developed further. The
+        Tier-0 position was evidenced; a full domain takeover was not needed for
+        the engagement objective and is therefore marked \emph{in progress} in
+        the flow.
+  \item[Objective 3 --- demonstrate access to the SWIFT release process]
+        \textbf{Demonstrate:} that the release process is accessible from the
+        position held.
+        \textbf{Actions:} reachability and visibility of the process verified.
+        No transaction, no change.
+        \textbf{Outcome:} demonstrated, not used. The boundary was agreed and
+        was respected; it is not a control that held.
+\end{description}
+
+\subsection{Not tested}
+
+Two things a reader would otherwise take as tested:
+
+\begin{itemize}
+  \item \textbf{Payment traffic itself.} Whether a triggered transaction would
+        have been noticed --- by four-eyes approval, a limit check or fraud
+        detection --- is unknown. Those controls were not touched and are not
+        assessed here.
+  \item \textbf{The M365 tenant.} It was in scope but was not needed for the
+        objective, and was not touched beyond enumeration.
+\end{itemize}

@@ -1,0 +1,66 @@
+title: Inbound Request Rotation From Cloud Serverless Egress Ranges (Web/Proxy)
+id: a17c5e30-9f42-4b6d-8c19-3d0e7a2f6b84
+status: experimental
+description: |
+  Detects the VICTIM-SIDE signature of an egress-IP rotator (fireprox/tmt-style;
+  pkg/egress) hitting a defended web application: a burst of requests to the same
+  target whose SOURCE IPs all fall inside a single cloud provider's PUBLISHED
+  serverless egress ranges (AWS API Gateway / Lambda, GCP Cloud Run / Cloud Functions,
+  Azure Container Apps / Functions). This is the defence the tool's own honesty note
+  points at — cloud egress ranges are PUBLISHED, so blocking / alerting on the whole
+  serverless netblock defeats the technique.
+
+  THE SIGNAL (stateless, what this rule keys on):
+    Requests to a sensitive endpoint (login / API / auth) whose client IP is within
+    a cloud serverless egress CIDR. One such request is benign; the tool's tell is
+    MANY distinct such IPs against the same endpoint in a short window (credential
+    stuffing / scraping / rate-limit evasion from rotating cloud IPs).
+
+  THE STRONGER SIGNAL (NOT expressible in stateless Sigma — called out honestly):
+    N distinct cloud-range source IPs hitting one endpoint within T minutes, or the
+    same session/JA3/user-agent arriving from many cloud IPs. That count-distinct
+    over a window is a BEHAVIORAL correlation — implement it in your SIEM (e.g.
+    `count(distinct src_ip) by uri, cloud_provider > threshold`).
+
+  DEPLOYMENT NOTE:
+    Populate the c-ip lists from each provider's published ranges:
+      AWS:   https://ip-ranges.amazonaws.com/ip-ranges.json  (filter service=API_GATEWAY / EC2 by region for the Lambda Function-URL egress)
+      GCP:   https://www.gstatic.com/ipranges/cloud.json  (filter Cloud Run / Functions scopes)
+      Azure: the ServiceTags JSON (AzureCloud.<region>, and the App/ContainerApps tags)
+    Prefer an enrichment field (network.provider / asn) if your pipeline adds one;
+    the placeholder CIDRs below are illustrative, NOT a complete range list.
+references:
+  - pkg/egress/proxy.go
+  - pkg/egress/proxyfn/handler.go
+  - https://attack.mitre.org/techniques/T1090/003/   # Proxy: Multi-hop Proxy
+  - https://attack.mitre.org/techniques/T1583/003/
+author: raccoons-den (paired detection)
+date: 2026/09/11
+logsource:
+  category: proxy
+detection:
+  sensitive_endpoint:
+    cs-uri-stem|contains:
+      - '/login'
+      - '/api/'
+      - '/oauth'
+      - '/token'
+  cloud_source_ip:
+    # Illustrative placeholders — replace with the published ranges (see note).
+    c-ip|cidr:
+      - '3.0.0.0/8'       # AWS (illustrative subset — see ip-ranges.json)
+      - '18.128.0.0/9'    # AWS (illustrative subset)
+      - '34.0.0.0/9'      # GCP (illustrative subset)
+      - '35.192.0.0/12'   # GCP (illustrative subset)
+      - '20.0.0.0/8'      # Azure (illustrative subset)
+      - '4.144.0.0/12'    # Azure (illustrative subset)
+  condition: sensitive_endpoint and cloud_source_ip
+falsepositives:
+  - Legitimate integrations / partners that call your API from cloud-hosted workloads.
+  - Corporate egress that transits a cloud NAT (baseline expected cloud callers).
+level: low
+tags:
+  - attack.command_and_control
+  - attack.t1090.003
+  - attack.credential_access
+  - attack.t1110

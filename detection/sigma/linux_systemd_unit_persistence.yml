@@ -1,0 +1,185 @@
+title: Linux systemd Persistence — User/System Unit Drop + systemctl enable --now
+id: 206080ff-51cf-4349-8dca-748485b70a01
+status: experimental
+description: |
+  Detects systemd-unit persistence as installed by Raccoon's Den (the
+  systemd-user/systemd-system techniques, pkg/persist/technique.go; executed by
+  pkg/command/persist_apply_linux.go's systemdUnitFamily): a .service unit file
+  is written into a systemd search directory and then activated with systemctl.
+
+  Two scopes, same mechanism:
+    * user   — unit in $HOME/.config/systemd/user/<name>.service,
+               `systemctl --user daemon-reload` then
+               `systemctl --user enable --now <name>`. No root required; the
+               implant also best-effort runs `loginctl enable-linger <user>`
+               so the unit survives logout, which is not itself selected on
+               below (loginctl succeeding or failing changes nothing the unit
+               file or systemctl calls did not already show).
+    * system — unit in /etc/systemd/system/<name>.service, the same two
+               systemctl calls with `--system` passed EXPLICITLY (never
+               flagless): systemctlArgsForScope (persist_apply_linux.go:24-29)
+               returns exactly one of {"--user"} or {"--system"} for every
+               call either family mechanism makes. Needs root.
+
+  Measured on a real host (Ubuntu, aarch64, systemd 259) via a full
+  apply -> systemctl is-enabled -> revert -> not-found cycle. The unit body
+  this family actually writes:
+
+    [Unit]
+    Description=<description, almost always the SAME fixed sentence — see HONEST SCOPE> <16 hex>
+    After=network-online.target
+    Wants=network-online.target
+
+    [Service]
+    Type=simple
+    ExecStart="<payload>"
+    Restart=always
+    RestartSec=30
+
+    [Install]
+    WantedBy=default.target
+
+  Load-bearing IOCs, paired:
+
+  1) FILE: a *.service unit created in a systemd search directory by a
+     non-package-manager process:
+       * /etc/systemd/system/                 (system scope, root)
+       * $HOME/.config/systemd/user/           (user scope)
+     Legitimate units arrive via dpkg/apt/snap inside a package transaction, or
+     via a configuration-management tool (Ansible, Puppet, cloud-init) acting
+     under its own agent process — a unit file written directly by a shell,
+     script, or downloaded binary outside either of those is the anomaly.
+
+  2) PROCESS: systemctl ACTIVATING the unit — `enable --now <name>`, with
+     `--user` for user scope or `--system` for system scope (never neither;
+     see the scopes above). This selector deliberately does NOT key on a
+     bare `daemon-reload`: every package transaction, every interactive
+     admin session, AND this family's own `revert` path all produce one.
+     Revert's own sequence (systemdUnitFamily.revert, persist_apply_linux.go
+     ~100-130) is `systemctl stop` -> `systemctl disable` ->
+     `systemctl daemon-reload` — cleanup, never `enable --now` — so narrowing
+     to `enable --now` alone also means this arm does not fire on this
+     family's own teardown. Benign in isolation even once narrowed (any
+     admin or installer can run `enable --now`); strongly corroborating when
+     it follows arm 1 for the SAME unit name within a short window. A
+     `daemon-reload` immediately preceding `enable --now` for that same name
+     is additional, real corroboration an analyst can look for by hand; it
+     is not itself selected on, for the reason above.
+
+  TECHNIQUE COVERAGE (pkg/persist.Catalogue, family "systemd-unit").
+  Convention — read by pkg/persist/detection_pairing_test.go, not just by a
+  human: a line below starting with a LITERAL HYPHEN "-" bullet, naming one
+  catalogue technique ID, immediately followed by the word COVERED or
+  NOT COVERED, is a machine-checked claim; that test fails if any catalogue
+  technique in this family is missing such a line, or if a line here names a
+  technique outside this family. Every OTHER bullet in this file (the "*"
+  bullets above and in HONEST SCOPE below) is ordinary prose and is not
+  parsed.
+    - systemd-user COVERED by arm 1 ($HOME/.config/systemd/user/ unit drop)
+      and arm 2 (systemctl --user enable --now).
+    - systemd-system COVERED by arm 1 (/etc/systemd/system/ unit drop) and
+      arm 2 (systemctl --system enable --now; needs root).
+
+  HONEST SCOPE / what this does NOT catch:
+    * The unit NAME is randomised per engagement (pkg/persist/technique.go's
+      "name" param has Randomize: true) specifically so there is nothing
+      stable to key on — a rule that matched a fixed unit name would be a
+      cross-engagement correlation IOC, the opposite of this tool's own
+      design, and would also miss every OTHER tool's unit name. Arms 1-2
+      deliberately key on the DIRECTORY and the systemctl VERB, not on any
+      name.
+    * The implant carries an engagement marker — an HMAC of the engagement
+      key — inside Description= as a bare 16-hex-character token (not a
+      fixed bracketed label; a fixed label would itself be a correlatable
+      signature independent of the hex value inside it). Marking is
+      currently ALWAYS ON for a console-driven install — the catalogue
+      declares no opt-out, Install always calls withMarker, and Resolve
+      refuses an empty EngagementKey — so the only unmarked systemd-unit
+      artefact today is one written by a raw `persist apply` that bypassed
+      the console's Resolve step entirely. An operator-settable opt-out
+      (the spec's D2 calls this "`persist config marker off`") is a named
+      rest-gap: there is no `persist config` verb anywhere in this
+      codebase today. Per the spec the marker "only matters once the
+      defender has already found the artefact" — i.e. it is a
+      corroborating residual an analyst can grep for AFTER arms 1-2 already
+      flagged a unit, never a primary selector. Keying detection on the
+      marker would mean (a) detecting this tool's own bookkeeping rather
+      than the systemd-unit mechanism every tool that uses it shares, and
+      (b) handing any defender a single grep that correlates
+      every engagement that left the marker on — the fixed-name correlation
+      IOC this project removed from the unit NAME is not something this rule
+      reintroduces through the back door of the marker. It is absent entirely
+      for a unit installed via the raw `apply` verb with no marker param,
+      and arms 1-2 do not depend on it either way. The cost of that unmarked
+      path (Ruling R68): `persist discover` can only ever REPORT such a
+      unit, never CLAIM or remove it — the defender side of the SAME
+      tradeoff this bullet describes.
+    * <description> is NOT free text this rule should expect to vary: the
+      catalogue's own "description" param (pkg/persist/technique.go,
+      KindText) lets an operator set a fresh sentence per engagement, but
+      it carries no Default and is deliberately NOT Randomize (a random
+      string in a Description= field is itself a signature; plausible
+      PROSE is the point, and only a human can supply that) — so an
+      install where the operator leaves it unset writes the SAME literal
+      sentence every time: pkg/command/persist_apply.go's
+      systemdUnitDefaultDescription, "background helper service".
+      `^Description=background helper service [0-9a-f]{16}$` is one grep
+      that finds every such unit across every engagement and every
+      deployment that left the param blank — the exact cross-deployment
+      correlation IOC this project's own spec opens by naming as its
+      reason to exist (I-7, final review) — closable only by an operator
+      who actually types a value. Arms 1-2 above do not key on
+      Description= at all, so this is not a gap either arm carries; it is
+      named here so a reader of this file's own "Measured on a real host"
+      box above does not read `Description=<description>` as "this varies
+      between engagements" without also reading this bullet.
+    * ExecStart="<payload>" is quoted unconditionally by this family — load-
+      bearing for the IMPLEMENT (it neutralises a leading -/@/+/!/: systemd
+      ExecStart= prefix character and a space in the path) but NOT a
+      detection signal: quoting ExecStart= is completely ordinary and most
+      hand-written and packaged units do it too. Do not read "quoted
+      ExecStart" as suspicious on its own.
+    * Revert removes the unit file and disables the unit; it does NOT delete
+      the payload binary. A defender who finds and removes a unit via arms
+      1-2 should separately hunt for the ExecStart= target itself.
+    * A pure file/process rule cannot evaluate the ExecStart= target's code
+      signature or provenance — out of band here, the same limitation the
+      paired macOS launchd rule states for its own target binary.
+references:
+  - pkg/command/persist_apply_linux.go
+  - pkg/command/persist_apply.go
+  - pkg/persist/technique.go
+  - https://attack.mitre.org/techniques/T1543/002/   # Systemd Service
+author: raccoons-den (paired detection)
+date: 2026/11/03
+logsource:
+  product: linux
+detection:
+  # Arm 1 — unit file written into a systemd search directory (category: file_event).
+  systemd_unit_drop:
+    TargetFilename|contains:
+      - '/etc/systemd/system/'
+      - '/.config/systemd/user/'
+    TargetFilename|endswith: '.service'
+  # Arm 2 — systemctl ACTIVATING the unit (category: process_creation).
+  # Scoped to `enable --now` only, not a bare `daemon-reload` — see Arm 2's
+  # prose above for why: daemon-reload alone is produced by ordinary
+  # administration, package installs, AND this family's own revert path.
+  systemctl_enable:
+    Image|endswith: '/systemctl'
+    CommandLine|contains: 'enable --now'
+  condition: systemd_unit_drop or systemctl_enable
+falsepositives:
+  - Package manager installs (dpkg, apt, snap) writing and enabling a unit as
+    part of a normal install transaction — baseline by correlating the file
+    write with the package manager's own process ancestry.
+  - Configuration-management agents (Ansible, Puppet, cloud-init, Terraform's
+    systemd provisioners) writing and enabling units as part of declared
+    system state — baseline the same way, by the writer's process identity.
+  - Container tooling that generates and enables systemd units for its own
+    workloads (for example podman generate systemd), and developer tooling
+    that registers a user-scope daemon via systemctl --user enable --now.
+level: medium
+tags:
+  - attack.persistence
+  - attack.t1543.002

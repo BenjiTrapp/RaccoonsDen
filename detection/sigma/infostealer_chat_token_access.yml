@@ -1,0 +1,69 @@
+title: Chat/App Session-Token Store Access by a Foreign Process (Infostealer Collection)
+id: 7b3e9f42-1c58-4d0a-8e6b-2f9a4c71d365
+status: experimental
+description: |
+  Detects the on-host footprint of the chat/app token-grab stage of the
+  Raccoon's Den infostealer-TTP emulation (`harvest tokens` / `harvest stealer`,
+  pkg/harvest/tokens.go) — the adversary-emulation counterpart to a commodity
+  stealer's Discord/Telegram token theft.
+
+  THE SIGNAL:
+    A process that is NOT the owning app opening its Electron/desktop session
+    store:
+      * Discord/Canary/PTB:  ...\discord*\Local Storage\leveldb\  (+ "Local State"
+        wrapping key)
+      * Slack:               ...\Slack\Local Storage\leveldb\      (+ "Local State")
+      * Telegram Desktop:    ...\Telegram Desktop\tdata\           (key_datas, map*)
+      * Signal:              ...\Signal\config.json | ...\Signal\sql\
+
+  HONEST SCOPE:
+    The emulation LOCATES the store and exfiltrates raw bytes for OFFLINE
+    decryption — it does NOT scrape the token out of memory or DPAPI-unwrap it
+    on-host. So the load-bearing IOC is the FILE-ACCESS primitive. A stolen
+    session token bypasses MFA until the session is revoked (T1539/T1528), which
+    is why token stores are prime stealer targets.
+  PREREQUISITES:
+    Sysmon FileAccess/file-open telemetry scoped to the app data paths; baseline
+    the owning apps as expected readers.
+references:
+  - pkg/harvest/tokens.go
+  - https://attack.mitre.org/techniques/T1528/          # Steal Application Access Token
+  - https://attack.mitre.org/techniques/T1539/          # Steal Web Session Cookie
+author: raccoons-den (paired detection)
+date: 2026/09/22
+logsource:
+  product: windows
+  category: file_event
+detection:
+  token_store:
+    TargetFilename|contains:
+      - '\discord\Local Storage\leveldb'
+      - '\discordcanary\Local Storage\leveldb'
+      - '\discordptb\Local Storage\leveldb'
+      - '\Slack\Local Storage\leveldb'
+      - '\Telegram Desktop\tdata'
+      - '\Signal\config.json'
+      - '\Signal\sql\'
+  store_owner:
+    Image|endswith:
+      - '\Discord.exe'
+      - '\DiscordCanary.exe'
+      - '\DiscordPTB.exe'
+      - '\slack.exe'
+      - '\Telegram.exe'
+      - '\Signal.exe'
+  condition: token_store and not store_owner
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - Backup/sync agents and endpoint tooling. Baseline expected readers; the
+    strong tell is a foreign, unsigned binary reading several different apps'
+    token stores in one window.
+level: high
+tags:
+  - attack.credential_access
+  - attack.collection
+  - attack.t1528
+  - attack.t1539

@@ -1,0 +1,51 @@
+% main.tex — the master document.
+%
+% This file is YOURS. The console never rewrites it, so reorder chapters,
+% comment an \input out, or add your own freely.
+%
+% Three kinds of file live in this project:
+%
+%   authored   this file and content/*.tex — your prose, never touched by a sync
+%   generated  config.tex and generated/*.tex — rebuilt from the engagement's
+%              settings and encrypted store every time you press Sync, so an
+%              edit there is lost by design (the editor marks them read-only)
+%   assets     assets/* — images, including screenshots pulled from the notepad
+%
+% The \rd… macros come from config.tex (identity, palette, switches) and
+% preamble.tex (document macros). Nothing below hardcodes a client name.
+
+\documentclass[@@FONTSIZE@@,@@PAPER@@]{article}
+
+\input{preamble}
+\input{config}
+% The cover is its own template. It comes after config.tex because everything it
+% prints is an identity macro from there.
+\input{cover}
+
+\addbibresource{bib/mitre_ttps.bib}
+
+\begin{document}
+
+\rdTitlePage
+
+% ── front matter ────────────────────────────────────────────────────────
+\thispagestyle{fancy}
+\begin{flushright}\itshape\rdReportDate\end{flushright}
+\vspace{0.6cm}
+\tableofcontents
+\newpage
+
+% ── body ────────────────────────────────────────────────────────────────
+% Each \input is guarded by its switch in Report ▸ Settings ▸ Sections.
+
+\ifnum\rdShowIntroduction=1     \input{content/00-introduction}      \fi
+\ifnum\rdShowMethodology=1      \input{content/10-methodology}       \fi
+\ifnum\rdShowTimeline=1         \input{content/20-timeline}          \fi
+\ifnum\rdShowExecutiveSummary=1 \input{content/30-executive-summary} \fi
+\ifnum\rdShowNarrative=1        \input{content/40-narrative}         \fi
+\ifnum\rdShowAttackFlow=1       \input{content/50-attack-flow}       \fi
+\ifnum\rdShowTtps=1             \input{content/60-ttps}              \fi
+\ifnum\rdShowFindings=1         \input{content/70-findings}          \fi
+\ifnum\rdShowAppendix=1         \input{content/90-appendix}          \fi
+
+\end{document}

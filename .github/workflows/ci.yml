@@ -1,0 +1,1258 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  # Weekly, so a garble/Go bump that breaks the obfuscated build is caught within
+  # a week instead of at the next release.
+  schedule:
+    - cron: "17 4 * * 1"
+  # A dispatch does NOT drag the garble matrix along any more. MEASURED over 40
+  # runs: workflow_dispatch accounted for 483 billed minutes, almost all of it
+  # garble, because every "let me just check CI" dispatch ran the obfuscated
+  # build too. With this input defaulting to false a dispatch costs roughly 13
+  # billed minutes instead of ~76.
+  workflow_dispatch:
+    inputs:
+      garble:
+        description: "also run the obfuscated-build matrix (expensive: ~60 billed minutes)"
+        type: boolean
+        default: false
+
+# Cancel an in-flight run for the same ref when a new push/PR-update arrives, so
+# runs don't stack and a hung job can't keep billing while newer commits queue.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── per-push: compile + vet on both platforms, PLAIN builds ────────────────
+  # The obfuscated (garble) build moved to the `garble` job below, which runs on
+  # tags, on a weekly schedule and on demand. Rationale: a plain build catches
+  # every compile and vet error — the things a commit actually breaks — in ~2
+  # minutes, while `garble -literals` took ~24 minutes on Windows and breaks for
+  # reasons that change with the garble/Go release, not with this commit.
+  build:
+    strategy:
+      # Diagnostic matrix: a Windows failure must not cancel the Ubuntu job and
+      # hide a second, different fault. The last red run did exactly that.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # 25, RAISED FROM 15 BECAUSE BOTH LEGS HAD REACHED IT. One timeout-minutes
+    # covers the matrix, so it has to cover the slower leg.
+    #
+    # MEASURED per configuration, from the "Vet every shipped build
+    # configuration" step's own echo timestamps in run 44511152025:
+    #
+    #   ubuntu    ~31 s each, very even, 19 of 19 done, 9.5 min for the step
+    #   windows   48-99 s each (median ~53 s), and it got through only 12 of
+    #             the 19 before the cap cut it mid-sweep at "only privesc
+    #             gated", with six capability gates plus meshalt and relayalt
+    #             still to go
+    #
+    # So the windows leg needs ~16.4 min for that step alone and 20.9 min for
+    # the job — MEASURED in run 44520956929, the first run that ever finished
+    # it, and replacing the ~17.4/~21 min this comment carried as an
+    # extrapolation from 12 of 19 configurations. The extrapolation was within
+    # a minute of the truth, which is recorded because it is the reason to
+    # trust the method and not the reason to skip the measurement. Its own
+    # slowest entries differ run to run ("only bof gated" at 96 s here against
+    # a 53 s median before), so the median was the right statistic and the
+    # worst case is not pinned by one run either.
+    #
+    # The ubuntu leg genuinely needed more than 15 too, which the flipping had
+    # already suggested: 15.7 min for the job, 11.1 min for the step, green.
+    #
+    # WHERE THE TIME GOES, so the next person has the lever without
+    # re-measuring. Summed per configuration from run 44520956929's own echo
+    # timestamps: the 15 `nocap_$c` vets are 11.0 of the windows leg's 15.3
+    # measured minutes between the first echo and the last, and 7.6 of
+    # ubuntu's 10.4 — roughly 72% either way, because each one re-vets the
+    # whole package list. Everything else together (three profiles, nosqlite,
+    # meshalt, relayalt) is 4.2 min on windows and 2.8 on ubuntu.
+    #
+    # THE COST, STATED: windows bills at 2x, so this cap's worst case is 50
+    # billed minutes for that leg instead of 30. Two cheaper options were
+    # weighed and rejected rather than overlooked. Running the capability loop
+    # on ubuntu only would save ~13 min of the windows leg, but `nocap_*` over
+    # the windows-only files in this tree would then never be vetted at all,
+    # and a capability gate that breaks a `//go:build windows` file is exactly
+    # what this sweep exists to catch. Splitting the sweep into its own job
+    # keeps the coverage and halves the wall time at the same billed minutes,
+    # but it needs $pkgs defined in two places, and a duplicated package list
+    # that can drift is a worse trade than ten minutes of cap.
+    #
+    # 25 rather than 30: the job measures 20.9 min on the windows leg, so 25
+    # leaves ~4 min of headroom, and 30 would buy 60 billed windows minutes of
+    # headroom no measurement asks for. That margin is thinner than it looks,
+    # because the per-configuration spread is real — "only bof gated" was 51 s
+    # in one run and 96 s in the next — so a slow run could land near 23. If
+    # one exceeds 25, the honest answer is the split rejected above rather
+    # than a third raise: at that point the sweep has outgrown a single job.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # THE TWO EXCLUSIONS ARE NOT THE SAME DECISION, measured 2026-11-22.
+      #
+      # /bof is excluded because it has KNOWN FINDINGS: `go vet ./pkg/bof/`
+      # reports "possible misuse of unsafe.Pointer" at loader_darwin.go:371 and
+      # :583. Those are the loader's deliberate pointer arithmetic; including
+      # the package would make this step permanently red.
+      #
+      # /kitgen was excluded because it could not COMPILE without its
+      # gitignored archives, and that stopped being true in 671ff0dd (the embed
+      # moved to a directory pattern). It is back in, measured clean here
+      # untagged and under -tags nosqlite, meshalt and relayalt, and it costs
+      # ~0.5 s against this step's 2.2-2.9 min — one package out of 192.
+      #
+      # It stays OUT of "Vet every shipped build configuration" below, and that
+      # asymmetry is deliberate rather than an oversight: see the comment
+      # there.
+      - name: Vet
+        run: go vet $(go list -e ./... | grep -v /bof)
+        shell: bash
+
+      - name: Build controller, rascal, demo
+        run: |
+          go build -ldflags="-s -w" -o bin/controller ./controller
+          go build -ldflags="-s -w" -o bin/rascal ./rascal
+          go build -ldflags="-s -w" -o bin/demo ./cmd/demo
+          go build -tags meshalt -ldflags="-s -w" -o bin/rascal-meshalt ./rascal
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+
+      # ── THE OTHER BUILD CONFIGURATIONS, which until now were built NOWHERE ──
+      #
+      # This repo ships more than one binary shape: `nosqlite` drops the
+      # embedded SQLite/WASM engine (6.2 MB smaller controller, no wazero), four
+      # capability profiles gate whole feature groups out, and `--caps a,b,c`
+      # builds an arbitrary combination. CI compiled none of them, and that was
+      # not free — three defects were sitting in main:
+      #
+      #   * controller/storeapi_test.go is !nosqlite because it opens a real
+      #     database; three untagged files called its withStore helper. Under
+      #     the tag that is a compile error, and one broken test file fails the
+      #     whole test binary — ALL 311 controller tests silently stopped
+      #     existing in that configuration, not the 12 needing persistence.
+      #   * pkg/command/commands_test.go called the BOF constructors while
+      #     untagged, so the `sleeper` profile — a SHIPPED profile — could not
+      #     build pkg/command's tests: 123 tests, zero of them running.
+      #   * `--caps tap` did not COMPILE AT ALL. intercept.go (!nocap_tap)
+      #     reached into bofCache (!nocap_bof), i.e. the tap capability depended
+      #     on the bof capability without declaring it.
+      #
+      # VET RATHER THAN BUILD, and that distinction is the whole point: the
+      # first two are invisible to `go build`, which never looks at a _test.go
+      # file. A build-only check is exactly what let them survive.
+      #
+      # WHY SINGLE CAPABILITIES AND NOT JUST THE PROFILES. The third defect is
+      # invisible to all four profiles, because every one of them gates tap and
+      # bof together. Gating ONE capability at a time is not a sample of the
+      # 2^13 combinations — it is complete for the class that actually bites:
+      # if capability X uses something from Y, then the build with only Y gated
+      # keeps X and breaks, so the 13 runs below catch EVERY pairwise
+      # cross-capability dependency. That is how the tap→bof case was found.
+      #
+      # ~90 s locally, because the configurations share most of their
+      # compilation; the profiles alone are ~35 s of that.
+      #
+      # KITGEN STAYS OUT OF THIS SWEEP WHILE BEING IN THE PLAIN `Vet` STEP
+      # ABOVE, and the asymmetry is a measured cost decision rather than a
+      # leftover.
+      #
+      # It CAN be vetted now (671ff0dd fixed the embed), and the plain step
+      # does it for ~0.5 s. Here the same package would be vetted 19 times,
+      # once per configuration. MEASURED 2026-11-22: kitgen's marginal vet
+      # with warm dependencies and a cold tag is 490 and 527 ms on an
+      # 18-core darwin console, where one whole configuration of 192
+      # packages is 5.7 s. This step measures ~31 s per configuration on
+      # ubuntu and a ~53 s median on windows, so scaling by what the runner
+      # actually costs puts kitgen at roughly 0.9 min across the 19 on
+      # ubuntu and 1.5 min on windows.
+      #
+      # The windows leg has measured 19.3, 21.5 and 22.9 min against a
+      # 25-minute cap. Spending 1.5 of its 2.1 worst-case minutes would put
+      # it back in the margin the test job was just pulled out of — and for
+      # a package that is OPERATOR-SIDE and never reaches a target, so a
+      # capability gate breaking it is a build-time annoyance rather than a
+      # live agent defect. The plain Vet step answers "does kitgen vet", 19
+      # tag combinations answer a question nobody has asked about it.
+      #
+      # If that trade changes — the cap raised, the sweep split into its own
+      # job, or kitgen gaining tagged code — drop this grep and the figures
+      # above are what to re-measure against.
+      - name: Vet every shipped build configuration
+        run: |
+          set -e
+          pkgs=$(go list -e ./... | grep -v /bof | grep -v /kitgen)
+          caps="bof cloud creds ioring lateral mail media netintel privesc recon relay tap vmloot"
+
+          echo "── nosqlite (no embedded SQLite engine)"
+          go vet -tags nosqlite $pkgs
+
+          # The four capability profiles, mirroring pkg/capset. scripts/
+          # check-profiles.sh owns the size and no-leak budgets; this only has
+          # to prove they COMPILE, tests included.
+          std="nocap_media,nocap_tap,nocap_relay,nocap_cloud,nocap_vmloot,nocap_mail,nocap_netintel,nocap_ioring,nocap_privesc"
+          min="nocap_recon,nocap_lateral,$std,nocap_creds"
+          slp="nocap_bof,$min"
+          for cfg in "standard:$std" "minimal:$min" "sleeper:$slp"; do
+            echo "── profile ${cfg%%:*}"
+            go vet -tags "${cfg#*:}" $pkgs
+          done
+
+          # One capability gated at a time: complete for pairwise dependencies.
+          for c in $caps; do
+            echo "── only $c gated"
+            go vet -tags "nocap_$c" $pkgs
+          done
+
+          # The nosqlite binary is also linked, because its reason for existing
+          # is its size and a vet does not prove it links.
+          go build -tags nosqlite -ldflags="-s -w" -o bin/controller-nosqlite ./controller
+
+          # The meshalt overlay transport tag: vet the whole package tree so a
+          # cross-capability dependency (e.g. a pkg that uses yggmesh but also
+          # touches a capset-gated API) is caught in CI, not at release.
+          echo "── meshalt (overlay transport)"
+          go vet -tags meshalt $pkgs
+
+          # The relayalt relay transport tag, for the same reason, and with one
+          # of its own: relayalt gives NINE packages a different compiled file
+          # set. MEASURED, not recalled — `go list -e -f '{{.GoFiles}}
+          # {{.TestGoFiles}} {{.XTestGoFiles}}' ./...` with and without the
+          # tag, differenced per package for windows, linux and darwin:
+          #
+          #   SPLIT (a tagged and an untagged half) — 7: pkg/rlymesh,
+          #     pkg/rlysig, pkg/transport, pkg/node, pkg/command,
+          #     pkg/discovery, rascal
+          #   TAGGED ONLY (no untagged files at all) — 2: pkg/rlyback,
+          #     pkg/rlycreds
+          #
+          # The "Test the relayalt configuration" step in the test job lists
+          # the same set plus kitgen, and says there why that one is in its
+          # scope; these numbers and that list are derived from the same
+          # difference, so if one moves the other is wrong. It listed
+          # controller too until that step's cost was first measured in CI —
+          # see its own comment for why it came out.
+          #
+          # A vet is what notices that a half has drifted — a _test.go file that
+          # calls a symbol only the other half declares is invisible to
+          # `go build`, which never reads test files, and that is exactly the
+          # class of defect the three findings documented above belong to.
+          #
+          # MEASURED on ec10382: 0 findings, and 1.3 s on a fully warm vet
+          # cache. The first run in that worktree was not timed, so the cold
+          # cost is unmeasured; the step it joins is ~90 s for every other
+          # configuration together, so it is not the expensive part either way.
+          echo "── relayalt (relay transport)"
+          go vet -tags relayalt $pkgs
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+
+  # ── obfuscated build: tags, weekly, or on demand ───────────────────────────
+  # Verifies that garble still produces binaries that START, which is a property
+  # of the toolchain more than of any single commit — so it runs where that
+  # matters (a release) and on a schedule that catches a garble/Go bump within a
+  # week.
+  #
+  # "START", not "work": this job builds and then runs `--help` on each binary.
+  # That proves the image links, the Go runtime initialises and flag parsing is
+  # reached. It does NOT prove the mesh comes up. The previous comment here
+  # claimed it verified "working binaries" while the job executed nothing at all.
+  #
+  # IT BUILDS THE DEFAULT PATH, which it previously did not. `kitgen --garble`
+  # ships `-tiny -seed=random`; `-literals` is opt-in behind --garble-literals
+  # because it roughly triples the image. CI used to build ONLY the opt-in path,
+  # so the configuration operators actually get was never compiled here.
+  garble:
+    # A SCHEDULE, A TAG, OR AN EXPLICIT REQUEST — not every dispatch.
+    #
+    # MEASURED over the last 40 runs: this job alone was 442 of 911 billed
+    # minutes (49%) — ~38 billed for the windows leg and ~25 for ubuntu, across
+    # only 7 runs of each. It is the most expensive thing in this repository and
+    # it used to run on every workflow_dispatch, which is how the Actions budget
+    # was exhausted.
+    if: >-
+      github.event_name == 'schedule'
+      || startsWith(github.ref, 'refs/tags/')
+      || (github.event_name == 'workflow_dispatch' && inputs.garble)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # 60, and the number comes from two measured runs rather than from padding.
+    #
+    # WHAT THE DEFAULT PATH COSTS, measured in a golang:1.26.6 container:
+    #   controller, GOGARBLE, -tiny        25 s
+    #   rascal, full tree, -tiny           36 s
+    # So the steps that now always run are a rounding error.
+    #
+    # WHAT -literals COSTS, from runs 38577655261 and 38584823104:
+    #   windows  rascal -literals full tree   11.7 min and 14.2 min
+    #   ubuntu   rascal -literals full tree   >37.6 min and >79 min, BOTH CANCELLED
+    #
+    # A PREVIOUS COMMENT HERE WAS WRONG and is corrected rather than deleted: it
+    # said "the ubuntu leg is three times slower than windows for the SAME
+    # command". That was one run read as a platform property. In run 2 the
+    # controller step took 36.2 min on WINDOWS against 9.7 on ubuntu — so ubuntu
+    # is the FASTER leg for that step, and the windows step varied 10.4 → 36.2
+    # min for an identical command 48 minutes apart. Runner variance alone is
+    # ~3.5x. The only claim that holds across both runs is narrow: the full-tree
+    # `-literals` build is 3–5x slower on ubuntu, and I cannot explain why.
+    #
+    # 40, DOWN FROM 60, because a timeout is also a spending cap: a hung windows
+    # job bills at 2x, so 60 minutes of hang costs 120 billed minutes. The worst
+    # case of what this job now runs is the windows -literals leg at 14.2 min
+    # plus about a minute for everything else, so 40 is roughly double the
+    # measured maximum — headroom for the runner variance above, and a much
+    # smaller hole to fall into.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # garble is pinned, so its binary is cacheable across runs — `go install`
+      # of it was costing every build job a compile of garble itself.
+      - name: Cache garble
+        id: garble-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin/garble*
+          key: garble-v0.18.0-${{ runner.os }}-${{ hashFiles('go.mod') }}
+
+      - name: Install garble
+        if: steps.garble-cache.outputs.cache-hit != 'true'
+        run: go install mvdan.cc/garble@v0.18.0
+
+      # THE CONTROLLER NEEDS GOGARBLE, AND THE REASON IS NOT "garble renames
+      # things". MEASURED by reproducing the failure in a golang:1.26.6
+      # container:
+      #
+      #   go-sqlite3/internal/sqlite3_wrap reaches into go-sqlite3/vfs with
+      #   //go:linkname and WITHOUT importing it — that is the whole purpose of
+      #   linkname. garble resolves a linkname target relative to the package
+      #   being compiled, gets ErrNotDependency, and leaves the reference
+      #   unobfuscated; it then obfuscates the vfs package anyway, so every one
+      #   of those references dangles:
+      #
+      #     relocation target github.com/ncruces/go-sqlite3/vfs.vfsFetch not defined
+      #     /root/.cache/garble/tool/link: too many errors
+      #
+      # AND IT IS INDEPENDENT OF -literals: `-tiny` alone, without GOGARBLE,
+      # fails after 50 s with the same relocation errors. The cause is symbol
+      # renaming, not literal encryption.
+      #
+      # garble has GOGARBLE to SELECT what to obfuscate and, per its own README,
+      # "no supported way to exclude" a package. So the controller obfuscates
+      # this module only, and `go list -deps` shows ZERO ncruces packages in
+      # ./rascal and ./cmd/demo — only the controller is affected.
+      #
+      # WHAT THAT COSTS, measured on the controller: GOGARBLE leaves 7 strings
+      # with our module path (a plain build has 3127) and 3227 libp2p paths. The
+      # dependency names stay readable. That is an attribution surface and it is
+      # the price of a dependency that uses cross-package linkname.
+      #
+      # AND WHY THIS STEP DOES NOT USE -literals, measured on the controller:
+      #
+      #   GOGARBLE -tiny       50.1 MB   100361 strings of 20+ chars    25 s
+      #   GOGARBLE -literals   92.8 MB    97071 strings of 20+ chars   144 s
+      #
+      # 3.3% fewer readable strings for +85% size and 5.8x the build. That is
+      # structural, not a tuning accident: GOGARBLE confines obfuscation to this
+      # module, and the overwhelming majority of strings live in dependencies
+      # that -literals is therefore not allowed to touch. On the windows runner
+      # this one step cost 36.2 minutes in run 38584823104.
+      - name: Build controller (garble, this module only)
+        run: |
+          GOGARBLE=internal/sync-mesh garble -tiny -seed=random build -ldflags="-s -w" -o bin/controller ./controller
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+
+      # THE DEFAULT PATH, full tree — this is what `kitgen --garble` produces.
+      # No GOGARBLE: the rascal has no ncruces dependency, so the whole tree
+      # including libp2p is obfuscated. Measured in a container on the rascal:
+      #
+      #   go build -s -w   3079 strings with our module path,  8009 libp2p,  38.7 MB
+      #   garble -tiny        2 strings with our module path,    56 libp2p,  36.4 MB, 36 s
+      #
+      # Full-tree -tiny beats GOGARBLE -literals on dependency names by two
+      # orders of magnitude (56 against 4807), which is why the implant is NOT
+      # given GOGARBLE for tidiness.
+      - name: Build rascal, demo (garble, default path)
+        run: |
+          garble -tiny -seed=random build -ldflags="-s -w" -o bin/rascal ./rascal
+          garble -tiny -seed=random build -ldflags="-s -w" -o bin/demo ./cmd/demo
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+
+      # RUN THEM. Until now this job built three binaries and executed none,
+      # while its own comment claimed it verified "working binaries".
+      #
+      # `--help` exits 0 and prints the flag table, so it proves the image
+      # links, the Go runtime initialises, package init runs and flag parsing is
+      # reached. The grep is for a flag NAME, so a binary that starts and prints
+      # nothing useful still fails. It does not prove the mesh comes up — that
+      # needs a live peer and belongs to the demo, not here.
+      - name: Smoke-test the obfuscated binaries
+        run: |
+          set -euo pipefail
+          ext=""
+          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
+          check() {
+            bin="$1"; needle="$2"
+            "./bin/${bin}${ext}" --help > "${bin}.help" 2>&1
+            if ! grep -q -- "$needle" "${bin}.help"; then
+              echo "::error::${bin} --help does not mention ${needle}; it starts but its flag table is wrong"
+              head -5 "${bin}.help"
+              exit 1
+            fi
+            echo "ok ${bin}: starts, prints ${needle}"
+          }
+          check controller -audit
+          check rascal -bootstrap
+          check demo -key
+        shell: bash
+
+      # THE OPT-IN PATH, windows only, and the asymmetry is the reason.
+      #
+      # `--garble-literals` is a real choice an operator can make, so leaving it
+      # entirely uncovered would mean shipping a flag nobody compiles. But the
+      # full-tree -literals build was CANCELLED on ubuntu in both runs that
+      # reached it (>37.6 min and >79 min) while windows completed it in 11.7 and
+      # 14.2 min. Raising the budget further would be guessing: there is no
+      # measured upper bound for the ubuntu leg, only two timeouts.
+      #
+      # So the opt-in path is verified where it demonstrably completes, and the
+      # gap is stated instead of hidden behind a bigger number.
+      #
+      # REST-GAP: what -literals actually removes from the RASCAL is unmeasured.
+      # kitgen tells the operator it removes "the residual x/sys Win32 API-name
+      # strings a capset cannot drop" — that claim concerns the full tree and was
+      # NOT tested by the controller numbers above, which are a GOGARBLE build
+      # where dependency literals are out of scope by construction.
+      - name: Build rascal (garble, -literals opt-in path)
+        if: runner.os == 'Windows'
+        run: |
+          garble -literals -tiny -seed=random build -ldflags="-s -w" -o bin/rascal-literals.exe ./rascal
+          ./bin/rascal-literals.exe --help > rascal-lit.help 2>&1
+          grep -q -- "-bootstrap" rascal-lit.help
+          echo "ok rascal -literals: starts, prints -bootstrap"
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+
+  # ── the single test run ────────────────────────────────────────────────────
+  # ONE run per push, producing BOTH the gate and the HTML report. Before this
+  # the same suite ran three times per push: here, in Security/race-vuln
+  # (`go test -race -short ./pkg/...`, character for character the same command)
+  # and again in the Test Report workflow. Two of those were pure duplication.
+  #
+  # -json is captured for the report; the exit status still gates, because the
+  # tee keeps it (pipefail) rather than the old `|| true` that hid failures from
+  # the reporting job entirely.
+  test:
+    runs-on: ubuntu-latest
+    # 30, RAISED FROM 20 BECAUSE THE JOB HAD NEVER ONCE COMPLETED. Measured,
+    # not estimated: "Test (race, short)" alone — `go test -race -short
+    # ./pkg/...`, which carried -cover until run 44757076361 — took 10.7 min in
+    # run 44498131996 and 17.9 min in run 44511152025, on identical code. That
+    # 7.2-minute spread is larger than
+    # every duplicated step in this job put together, so trimming could not
+    # fix it: run ...96 died on the timeout at step 13 of 19, and run ...25 at
+    # step 9. Before those two, the job had been dying at step 11 on a
+    # truncated shell script, which is why nobody had seen it run out of time.
+    #
+    # A TIMEOUT IS A SPENDING CAP, and this one was raised rather than the job
+    # cut, so the cost is stated: a run that times out already burns the full
+    # cap and produces NOTHING — no gofmt check, no doc/script tests, and no
+    # "Fail if tests failed" report, which is how three pre-existing failures
+    # (pkg/bof, pkg/capmod, kitgen) stayed unreported for weeks. 30 converts
+    # up to 10 extra ubuntu minutes, on runs that were already being wasted,
+    # into a gate that finishes and says what broke. This is ubuntu-hosted, so
+    # it bills 1x; the windows legs' 2x is why build's cap is a separate
+    # question.
+    #
+    # CONFIRMED, and the margin stated: in run 44520956929 the job finished
+    # for the first time at 27.4 min, reaching step 19 and reporting the two
+    # pre-existing failures it had never been able to name. That leaves only
+    # 2.6 min of headroom, because step 7 landed at 17.4 min — near the worst
+    # of its three measurements (10.2, 17.4, 17.9). A run at 17.9 with step
+    # 9's 6.0 min would be ~27.9. So 30 holds for everything measured and
+    # nothing more; if a run exceeds it, the number to change is step 7's
+    # scope or its parallelism, not this cap again.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # ZIG, FOR pkg/proxylib's OWN BUILD-AND-VERIFY SUITE, which until now
+      # executed NOWHERE.
+      #
+      # The proxy-library generator cross-compiles its Windows half with
+      # `zig cc` (pkg/proxylib/windows.go), and every test that actually
+      # BUILDS a proxy skips by name when zig is absent — the repo's own rule
+      # that a missing build tool is an environment limit, not a content
+      # failure. With zig off PATH that is TEN tests, including
+      # TestBuildWindowsRefusesWhenTheEmittedLibraryForwardsNothing, which is
+      # the measured anti-goal the whole package exists to refuse (design
+      # §5.1's zero-forwarder shape). `grep -rn zig .github/workflows/*.yml`
+      # was empty: this lane is ubuntu-latest with no zig, test-windows below
+      # does not include ./pkg/proxylib/, and there is no macOS runner at all.
+      # That is standard rulings R21 and R25 — applied to pkg/command and
+      # pkg/dllhunt, and never applied to the plan's own flagship package.
+      #
+      # A PINNED TARBALL WITH A CHECKSUM, not a third-party action: the
+      # shasum is ziglang.org's own, from download/index.json, and verifying
+      # it is what makes this step's failure mode "the download changed"
+      # rather than "a marketplace action changed". ~55 MB, cached by version.
+      #
+      # THE DARWIN HALF STAYS A STATED GAP. pkg/proxylib's macOS pipeline
+      # needs clang/codesign/install_name_tool on a real macOS host
+      # (BuildDarwin refuses by name anywhere else — there is deliberately no
+      # cross-build path, design §8.1), and this repo has no macOS runner.
+      # Those tests run on the darwin console that writes them and nowhere
+      # else; the proof step below covers the Windows half only, and says so.
+      - name: Cache zig
+        id: zig-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/zig
+          key: zig-0.16.0-${{ runner.os }}
+
+      - name: Install zig
+        if: steps.zig-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          ver=0.16.0
+          sha=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+          tarball="zig-x86_64-linux-${ver}.tar.xz"
+          curl -fsSL -o "/tmp/${tarball}" "https://ziglang.org/download/${ver}/${tarball}"
+          echo "${sha}  /tmp/${tarball}" | sha256sum -c -
+          mkdir -p ~/.local/zig
+          tar -xJf "/tmp/${tarball}" -C ~/.local/zig --strip-components=1
+        shell: bash
+
+      - name: Put zig on PATH and prove it runs
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/zig" >> "$GITHUB_PATH"
+          "$HOME/.local/zig/zig" version
+        shell: bash
+
+      # BUILD THE BusyBOF OBJECTS, because pkg/bof's own test fails without
+      # them and nothing in CI was producing them.
+      #
+      # pkg/bof/busybof embeds pkg/bof/busybof/bofs/{x64,arm64}/*.o, which are
+      # gitignored (.gitignore:112) and build-on-demand. With the directories
+      # holding only .gitkeep, TestGoCodeContributesNoBeaconLiterals fails
+      # here — and its own message says it previously "passed for the wrong
+      # reason" while the set was incomplete, so the failure is correct
+      # behaviour and the gap is that nothing built them.
+      #
+      # --zig IS EXPLICIT, not a default. The script auto-detects native
+      # cross-gcc, then docker, then zig; ubuntu-latest has docker but not
+      # aarch64-linux-gnu-gcc, so without this flag it would take the docker
+      # path — which pulls debian:bookworm-slim and apt-installs two cross
+      # toolchains inside it on every run. The three steps above already put
+      # zig 0.16.0 on PATH for pkg/proxylib, so the zig backend is free here.
+      #
+      # MEASURED IN CI at 9 s, run 44725697386 — the first run that executed
+      # it, replacing the "unmeasured" this comment carried. That is FASTER
+      # than the 10.3-12.4 s measured on an 18-core darwin/arm64 console, so
+      # the worry below was misplaced: 128 `zig cc` compilations of small
+      # objects are dominated by process startup rather than by cores, and
+      # zig's libc caching cost did not show up at all. For scale, 64 objects
+      # per architecture, two architectures, plus a 0.7 s shallow fetch of the
+      # pinned commit.
+      #
+      # THE HEADROOM IT SPENDS, kept because the reasoning is the part worth
+      # keeping: this job was measured at 27.4 min against its 30-min cap, so
+      # an unmeasured step went into 2.6 min of slack and that was worth
+      # naming. With the step in, the job measured 23.0 min (7.0 min left) in
+      # that same run — step 7's own 10.2-17.9 min spread remains the thing
+      # that decides this job's duration, not this step.
+      - name: Build the BusyBOF objects pkg/bof embeds
+        run: ./scripts/build/build-busybof.sh --zig
+        shell: bash
+
+      - name: Test (race, short) + capture for the report
+        run: |
+          # -json feeds tools/genreport. The exit status is remembered rather than
+          # swallowed: the old reporting job ran the same suite with `|| true`, so a
+          # red suite still produced a green job and the report was the only place
+          # the failure appeared.
+          #
+          # NO -cover, AND THE MEASUREMENT IS WHY. This step is what decides the
+          # job's duration — measured at 10.2, 14.4, 16.8, 17.4 and 17.9 min
+          # across runs — and the job reached 29.4 min of its 30-min cap in run
+          # 44757076361, 0.6 min from a timeout, on a slow runner that also took
+          # 2.3 min to install zig against a usual 0.1-0.4.
+          #
+          # MEASURED locally, darwin/arm64, `-race -short ./pkg/...`, two runs
+          # each: 135 s and 116 s WITH -cover, 98 s and 99 s without. ~21% off
+          # the median, and the runs without it are far steadier (98/99 against
+          # 135/116) — coverage instrumentation under -race is the variance as
+          # well as the cost. On this step's 16.8 min that is about 3.5 min, so
+          # the 29.4-min run would have landed near 26.
+          #
+          # WHAT IT COSTS, named rather than discovered later: tools/genreport
+          # parses `coverage: NN.N% of statements` out of this output
+          # (tools/genreport/main.go:95) to fill the report's per-package
+          # coverage column. Without -cover that regex never matches and the
+          # column reads empty. Nothing in the tree asserts it is populated, so
+          # nothing fails — the data simply stops being collected.
+          #
+          # THE OPTION NOT TAKEN, so it does not have to be rediscovered: a
+          # scheduled coverage run would keep the figures at the price of their
+          # freshness, and would not touch this step at all. Not built, because
+          # nobody asked for the figures and the cap was the problem.
+          if go test -json -count=1 -race -short ./pkg/... > test-output.json; then
+            echo "all packages passed"
+          else
+            echo "TESTS_FAILED=1" >> "$GITHUB_ENV"
+          fi
+        shell: bash
+
+      # PROVE THE GENERATOR'S BUILD TESTS RAN, rather than skipped.
+      #
+      # The step above would stay green with zig absent: those ten tests skip
+      # by design, and a skip is not a failure. That is exactly how they came
+      # to execute nowhere, so the zig step is worth nothing without this —
+      # the same `$required` discipline test-windows below applies to the
+      # Windows-only tests, done against the -json stream because this lane
+      # captures JSON rather than -v text.
+      #
+      # Windows half only. The darwin half needs a macOS runner this repo does
+      # not have (see the zig step's own comment); those tests are stated as
+      # running on the implementer's console and nowhere else, which is a real
+      # gap and is named rather than papered over with a skip-tolerant check.
+      - name: Prove pkg/proxylib's build-and-verify tests ran, not skipped
+        run: |
+          python3 - <<'EOF'
+          import json, sys
+          required = [
+              "TestBuildWindowsForwardsEveryExportOnAmd64",
+              "TestBuildWindowsForwardsEveryExportOnArm64",
+              "TestBuildWindowsStubModeExportsTheImportersNamesAndForwardsNothing",
+              "TestBuildWindowsRefusesWhenTheEmittedLibraryForwardsNothing",
+              "TestBuildWindowsDerivesTheMachineFromTheHostBinary",
+              "TestBuildWindowsStampsTheEngagementMarkerIntoItsOwnSection",
+              "TestBuildWindowsRefusesWhenTheOrdinalOnlyExportsOwnOrdinalDoesNotMatchTheForward",
+              "TestBuildWindowsLeavesOnlyTheLibraryInOutDir",
+              "TestBuildWindowsStripsTheScratchPathAndDebugInfoFromTheEmittedLibrary",
+              "TestStubSourceFailsToCompileWithoutRequiredDefines",
+          ]
+          actions = {}
+          for line in open("test-output.json", encoding="utf-8", errors="replace"):
+              try:
+                  ev = json.loads(line)
+              except ValueError:
+                  continue
+              if ev.get("Test") in required and ev.get("Action") in ("pass", "fail", "skip"):
+                  actions[ev["Test"]] = ev["Action"]
+          bad = [(t, actions.get(t, "never ran")) for t in required if actions.get(t) != "pass"]
+          if bad:
+              for t, a in bad:
+                  print(f"::error::{t}: {a} — wanted pass. A SKIP here means zig was not on "
+                        f"PATH and the generator's own build-and-verify suite executed nowhere.")
+              sys.exit(1)
+          print(f"all {len(required)} pkg/proxylib build tests ran and passed")
+          EOF
+        shell: bash
+
+      # THE PACKAGES ./pkg/... DOES NOT COVER, which until now ran NOWHERE.
+      #
+      # The step above is the whole test gate, and it is scoped to ./pkg/...,
+      # so ./static/, ./controller/ and ./kitgen/ were never executed by CI —
+      # nor by scripts/ci-local.sh, which deliberately mirrors CI's command
+      # character for character. That is every UI guard (WCAG contrast,
+      # reachability of the routes, Log Explorer render budget, builder tabs),
+      # every controller endpoint test, and the Sigma/YARA corpus guards.
+      #
+      # MEASURED CONSEQUENCE, not a hypothetical: a Sigma correlation rule added
+      # on 2026-10-13 broke TestSigmaCorpusIsValidYAML, which required a
+      # `detection` key of every document while a correlation rule has
+      # `correlation` by specification. It sat red on main for two days and
+      # nothing noticed, because nothing ran it.
+      #
+      # NO -race HERE, and that is the trade: ./static/ alone takes 31 s, the
+      # three together 39 s, and -race on the HTML-parsing tests would multiply
+      # that for little return — they are parsers and string assertions, not
+      # concurrent code. The concurrent code lives in ./pkg/... and keeps -race
+      # above.
+      #
+      # -short skips exactly three things here, all of them tool-gated: two
+      # real-browser tests and one nim+mingw cross-compile. 480 tests still run.
+      #
+      # Appending to the same JSONL keeps these packages in the HTML report.
+      - name: Test the packages the pkg suite does not cover
+        run: |
+          if go test -json -count=1 -short ./static/ ./controller/ ./kitgen/ >> test-output.json; then
+            echo "static, controller and kitgen passed"
+          else
+            echo "TESTS_FAILED=1" >> "$GITHUB_ENV"
+          fi
+        shell: bash
+
+      # THE SAME SUITE IN THE OTHER BUILD CONFIGURATION.
+      #
+      # Scoped to the three packages that have nosqlite-tagged source, because
+      # they are the only ones whose BEHAVIOUR changes: everything else compiles
+      # to identical code and re-running it would buy nothing for the time. It
+      # costs ~5 s.
+      #
+      # 236 tests run here, 12 skip with a stated reason (no persistence in this
+      # build, so there is no store-backed behaviour to assert) and 63 live in
+      # !nosqlite-tagged files and are excluded by design — 311 in total, which
+      # is the same number the default build runs. The arithmetic is the point:
+      # before this, that figure was zero and nothing said so.
+      - name: Test the nosqlite configuration
+        run: |
+          if go test -json -tags nosqlite -count=1 -short \
+              ./controller/ ./pkg/intelfeed/ ./pkg/store/ >> test-output.json; then
+            echo "the nosqlite configuration passed"
+          else
+            echo "TESTS_FAILED=1" >> "$GITHUB_ENV"
+          fi
+        shell: bash
+
+      # THE RELAYALT CONFIGURATION — which until this commit ran NOWHERE.
+      #
+      # The relay transport's behaviour lives behind `-tags relayalt` and no
+      # workflow ran `go test` with any build tag, so every tagged test written
+      # for this feature was unverified on every push: pkg/rlyback and
+      # pkg/rlycreds have NO untagged files at all, so their test binaries did
+      # not exist in CI, and the tagged halves of pkg/rlymesh, pkg/rlysig,
+      # pkg/transport, pkg/node, pkg/command, pkg/discovery, rascal, controller
+      # and kitgen were compiled by the vet step above but never executed. That
+      # is the same shape of hole the nosqlite step below was added to close.
+      #
+      # SCOPED TO THE PACKAGES WITH relayalt-TAGGED SOURCE, for the reason the
+      # nosqlite step below gives: everything else compiles to identical code
+      # and re-running it would buy nothing for the time.
+      #
+      # TEN PACKAGES BELOW, NINE OF WHICH HAVE A relayalt CONSTRAINT, and
+      # the difference is worth stating because the scope was first derived
+      # with `grep -rl 'go:build.*relayalt'` and that grep over-matches: it
+      # also hits the tag name inside test string literals, which is why
+      # kitgen (rly_test.go's fixture files begin "//go:build relayalt") is
+      # listed. MEASURED by differencing `go list -e` GoFiles+TestGoFiles+
+      # XTestGoFiles with and without the tag, for all three platforms:
+      # kitgen's compiled file set is IDENTICAL under relayalt, so it is
+      # re-run here rather than newly covered. It is kept because it is a
+      # test of the relayalt BUILD PLUMBING and running it under the tag it
+      # describes costs 3.7 s; but ten is not ten tagged halves, and the vet
+      # step's comment carries the same nine/seven/two figures.
+      #
+      # CONTROLLER WAS THE ELEVENTH AND CAME OUT, and the reason is this
+      # step's own history rather than a change of mind. Its file set is
+      # IDENTICAL under relayalt by the same measurement, so running it here
+      # covered nothing the untagged "Test the packages the pkg suite does
+      # not cover" step above does not already cover — and it was the single
+      # most expensive entry in the list at 74.4 s of a 20-minute job
+      # budget. That was invisible while this step could not run at all: the
+      # `if` below was truncated, bash refused it, and the step cost ~0 s on
+      # every commit. The first run that actually executed it (44498131996)
+      # put the job at 20.1 minutes and GitHub cancelled it on the timeout,
+      # three steps from the end. "Running them under the tag they describe
+      # is cheap" was the sentence that carried controller, and it was true
+      # only of a step that never ran.
+      #
+      # NO -race, and that is a deliberate trade rather than an oversight. The
+      # untagged ./pkg/... leg above runs these same packages' concurrent code
+      # under -race; what is new here is the tagged half.
+      #
+      # WHAT IT DOES NOT COVER, stated because -short is load-bearing:
+      # pkg/rlymesh/artefact_test.go's binary-level string test skips under
+      # -short (it links two rascals), so on a push the artefact claim is
+      # proved at the level of "no compiled FILE carries the string", not "no
+      # byte of the image does". scripts/check-profiles.sh §7b makes the
+      # binary-level claim, and it is not run by any workflow.
+      #
+      # MEASURED on 17c91d15, darwin/arm64, 18 cores, `-count=1` each time:
+      # these ten are 19 s and 18 s WALL across two runs; the eleven
+      # including controller were 80 s. Controller alone is 73-74 s under the
+      # tag and 74 s untagged — it is not the tag that costs, it is the
+      # package. The figures are wall clock, not the sum of the per-package
+      # times `go test` prints: those sum to ~66 s for the ten here because
+      # go runs packages in parallel, and an earlier draft of this very
+      # comment reported that sum AS the wall time. A 2-core GitHub runner
+      # will not reproduce these absolute numbers; what carries over is which
+      # entry dominates.
+      #
+      # ONE OUTLIER, recorded because it bears on the decision rather than
+      # being averaged away: one standalone controller run took 604 s, ten
+      # times the others, and printed a persist check-in "no callback
+      # observed in the window" notice — so something in that package can
+      # wait on a real timer. Observed once, not reproduced in three later
+      # runs. A 20-minute job cannot absorb that from a step that covers
+      # nothing new.
+      #
+      # An earlier comment here recorded 57 s for the eleven on ec10382 —
+      # kept rather than overwritten, since it was a real measurement on
+      # another commit and host, though whether it was wall or a sum is not
+      # stated there.
+      #
+      # THE CI COST IS STILL UNMEASURED ON A JOB THAT COMPLETES, because this
+      # job never has: before the fix it died at this step's syntax error,
+      # and after the fix it hit the 20-minute timeout three steps from the
+      # end. The next run is the first that can measure it.
+      - name: Test the relayalt configuration
+        run: |
+          if go test -json -tags relayalt -count=1 -short \
+              ./pkg/rlymesh/ ./pkg/rlysig/ ./pkg/rlyback/ ./pkg/rlycreds/ \
+              ./pkg/transport/ ./pkg/node/ ./pkg/command/ ./pkg/discovery/ \
+              ./rascal/ ./kitgen/ >> test-output.json; then
+            echo "the relayalt configuration passed"
+          else
+            echo "TESTS_FAILED=1" >> "$GITHUB_ENV"
+          fi
+        shell: bash
+      # THE FOUR PACKAGE TREES NO CI JOB RAN AT ALL, until this line.
+      #
+      # ./docs/ carries this repo's own doc-contract guard
+      # (TestFeaturesDocListsEveryToolInTheMenu), ./scripts/... carries the
+      # CI-cost and demo-contract guards (ci_cost_test.go, demo_contract_test.go)
+      # plus scripts/wiki-tour's manifest guard, and ./cmd/... carries
+      # per-binary unit tests (banditprobe, scanengine, stub, stubpack,
+      # uifilm, uishot). ./tools/... is included for the same reason as the
+      # other three — not because it carries tests today. It does not:
+      # tools/armory-server, tools/genreport and tools/loginclone have no
+      # _test.go files. Named here rather than silently assumed, so the day a
+      # test lands there it runs on the first push.
+      #
+      # MEASURED CONSEQUENCE, not a hypothetical: TestFeaturesDocListsEveryToolInTheMenu
+      # went red at the start of this commit range and stayed red for 41
+      # commits and a whole subsequent plan, because nothing ran it — the
+      # plan's own baseline (./pkg/... ./controller/... ./rascal/...
+      # ./static/...) excluded these four trees too, so no seat could see the
+      # failure either. ~0.5 s total; there is no cost argument for leaving
+      # them unrun.
+      - name: Test docs, scripts, cmd and tools packages
+        run: |
+          if go test -json -count=1 -short ./docs/ ./scripts/... ./cmd/... ./tools/... >> test-output.json; then
+            echo "docs, scripts, cmd and tools passed"
+          else
+            echo "TESTS_FAILED=1" >> "$GITHUB_ENV"
+          fi
+        shell: bash
+
+      # gofmt was enforced by nothing at all, which is the same hole as the
+      # four unrun test trees above: a standard whose violation no guard sees.
+      # Found by hand during a fix wave — two files had drifted inside that
+      # very wave and a third predated it.
+      #
+      # The list comes from `git ls-files`, NOT from walking the filesystem:
+      # vendor/ is untracked here and carries 153 unformatted files of its own,
+      # so a filesystem walk would be permanently red and get switched off.
+      #
+      # Fails when the file list is empty rather than passing on it — a check
+      # over zero files exits 0 and reports nothing, the guard-that-cannot-fail
+      # shape this file already guards against twice above.
+      - name: Check gofmt on tracked Go files
+        run: |
+          files=$(git ls-files '*.go')
+          count=$(printf '%s\n' "$files" | grep -c '\.go$' || true)
+          if [ "$count" -eq 0 ]; then
+            echo "::error::gofmt check found zero tracked .go files — this check is blind, not clean"
+            exit 1
+          fi
+          echo "gofmt: checking $count tracked .go files"
+          unformatted=$(printf '%s\n' "$files" | xargs gofmt -l)
+          if [ -n "$unformatted" ]; then
+            echo "::error::these tracked files are not gofmt-clean:"
+            echo "$unformatted"
+            echo "TESTS_FAILED=1" >> "$GITHUB_ENV"
+          else
+            echo "gofmt clean"
+          fi
+        shell: bash
+
+      # PROVE THE FOUR PATTERNS ABOVE ACTUALLY MATCHED SOMETHING AND RAN IT.
+      #
+      # A `go test` invocation over a pattern that resolves to zero packages,
+      # or over a future `-run` filter that matches zero tests, still exits 0
+      # — a guard that cannot fail, the exact shape this project has been
+      # caught with four times (a test step that cannot fail is as good as no
+      # test step). One canary per package that currently carries tests,
+      # checked by (package, test) PAIR rather than by name alone, because two
+      # of them share a name across packages: cmd/uifilm and cmd/uishot both
+      # define TestAScreenshotReplyWithNoImageDataIsRefused.
+      - name: Prove the docs/scripts/cmd packages actually matched and ran
+        run: |
+          python3 - <<'EOF'
+          import json, sys
+          required = [
+              ("internal/sync-mesh/docs", "TestFeaturesDocListsEveryToolInTheMenu"),
+              ("internal/sync-mesh/scripts", "TestNoWorkflowUsesAMacOSRunner"),
+              ("internal/sync-mesh/scripts", "TestDemoOnlyCallsEndpointsThatExist"),
+              ("internal/sync-mesh/scripts/wiki-tour", "TestEveryDocumentedCommandIsInTheTour"),
+              ("internal/sync-mesh/cmd/banditprobe", "TestWhatIsWrittenCanBeRead"),
+              ("internal/sync-mesh/cmd/scanengine", "TestCollectWalksDirectoriesAndFiltersExtensions"),
+              ("internal/sync-mesh/cmd/stub", "TestBuildConfig_FromEnv"),
+              ("internal/sync-mesh/cmd/stubpack", "TestConfigLayoutMatchesC"),
+              ("internal/sync-mesh/cmd/uifilm", "TestAScreenshotReplyWithNoImageDataIsRefused"),
+              ("internal/sync-mesh/cmd/uishot", "TestAScreenshotReplyWithNoImageDataIsRefused"),
+          ]
+          actions = {}
+          for line in open("test-output.json", encoding="utf-8", errors="replace"):
+              try:
+                  ev = json.loads(line)
+              except ValueError:
+                  continue
+              key = (ev.get("Package"), ev.get("Test"))
+              if key in required and ev.get("Action") in ("pass", "fail", "skip"):
+                  actions[key] = ev["Action"]
+          bad = [(p, t, actions.get((p, t), "never ran")) for p, t in required if actions.get((p, t)) != "pass"]
+          if bad:
+              for p, t, a in bad:
+                  print(f"::error::{p} {t}: {a} — wanted pass. Either the package pattern "
+                        f"stopped matching, or the canary test was renamed/removed without "
+                        f"updating this guard.")
+              sys.exit(1)
+          print(f"all {len(required)} docs/scripts/cmd canaries ran and passed")
+          EOF
+        shell: bash
+
+      # -json is unreadable in a log, so the failures are printed back as text.
+      # This is what a human looks at first when the pipeline goes red.
+      - name: Failing tests
+        if: env.TESTS_FAILED == '1'
+        run: |
+          python3 - <<'EOF'
+          import json
+          fails, out = {}, []
+          for line in open("test-output.json", encoding="utf-8", errors="replace"):
+              try:
+                  ev = json.loads(line)
+              except ValueError:
+                  continue
+              key = (ev.get("Package", ""), ev.get("Test", ""))
+              if ev.get("Action") == "output" and ev.get("Test"):
+                  fails.setdefault(key, []).append(ev.get("Output", ""))
+              if ev.get("Action") == "fail" and ev.get("Test"):
+                  out.append((key, "".join(fails.get(key, []))[-1500:]))
+          print(f"{len(out)} failing test(s)\n")
+          for (pkg, test), body in out:
+              print(f"::error::{pkg} {test}")
+              print(body.rstrip())
+          EOF
+        shell: bash
+
+      - name: Test (timeout path, not -short)
+        run: go test -v -count=1 -run TestExecute_Timeout ./pkg/command/
+
+      - name: Generate test report
+        if: always()
+        run: |
+          mkdir -p _site
+          go run ./tools/genreport \
+            -json test-output.json \
+            -template static/test-report.html \
+            -branch "${GITHUB_REF_NAME}" \
+            -commit "$(git rev-parse --short HEAD)" \
+            -o _site/index.html
+
+      # NON-FATAL on purpose. Artifact storage is an ACCOUNT-wide quota and GitHub
+      # recalculates usage only every 6-12 hours, so freeing space does not take
+      # effect immediately — the first run after the cleanup still failed here with
+      # a green test suite behind it. A convenience upload must not decide whether
+      # the code is good.
+      - name: Upload test report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: _site/
+          # Short on purpose: the report is read right after a run, and artifact
+          # storage is an account-wide quota that a release's binaries already
+          # compete for. 90-day defaults are what filled it.
+          retention-days: 7
+
+      # The gate, after the report is uploaded — so a red run still publishes the
+      # report that explains WHY it is red.
+      - name: Fail if tests failed
+        if: env.TESTS_FAILED == '1'
+        run: |
+          echo "::error::tests failed — see the test-report artifact"
+          exit 1
+
+  # THE WINDOWS TEST RUN, WHICH UNTIL NOW DID NOT EXIST.
+  #
+  # The matrix in `build` and `garble` already includes windows-latest, so
+  # Windows compiled and vetted — but the `test` job above is ubuntu-only, so
+  # NOTHING was ever EXECUTED there. Ruling R73 asked for "a green
+  # windows-latest run on the record" as one of four conditions before the
+  # persistence ledger's cross-process lock could stop being called unix-only,
+  # and that condition was unsatisfiable by the existing CI for precisely this
+  # reason: a green Windows build is not a Windows test run.
+  #
+  # MEASURED CONSEQUENCE, not a hypothetical (Ruling R89). The first time this
+  # suite ran on a real Windows host, three of its tests were red, and two were
+  # genuine defects that had survived eighteen review seats:
+  #
+  #   - lockFileBySpin classified only os.ErrExist as "another holder has it,
+  #     retry". On Windows a delete-pending name answers ERROR_ACCESS_DENIED and
+  #     a foreign holder answers ERROR_SHARING_VIOLATION, and both were treated
+  #     as fatal — so a Windows console FAILED a ledger write where a unix
+  #     console waits 20ms and succeeds. Mutual exclusion itself was never
+  #     broken; the error classification was.
+  #   - the stale-lock-whose-removal-fails test built its premise with
+  #     chmod 0500 on a directory, which is a no-op on Windows, so it ran there
+  #     with its premise silently absent — a red test that said nothing about
+  #     the bound it was written to guard.
+  #
+  # SCOPED, and the scope is the argument. Only the packages whose BEHAVIOUR is
+  # platform-dependent run here: pkg/persist carries a non-unix lock
+  # implementation (filelock_other.go, filelock_spin.go, filelock_retry_*.go)
+  # plus platform-split tests, pkg/persistwire is its wire format, pkg/command
+  # carries the dll-proxy executor family (persist_apply_dllproxy_windows.go),
+  # whose apply/artefactKind exist ONLY under GOOS=windows and were — until
+  # this line — compiled and vetted on windows-latest above but never actually
+  # EXECUTED anywhere, including on the darwin sandbox that wrote them
+  # (cross-compiling a windows test binary there builds it; it cannot run
+  # it), and pkg/dllhunt carries the registry/task-XML trigger enumeration
+  # (hunt_windows.go) that pkg/command's own dll-proxy scan now depends on
+  # (TriggerDirectories) — a windows-only test that nothing ever executes
+  # reports a guard that does not exist, which is exactly what
+  # TestTriggerDirectoriesReturnsTheParentOfATargetWithNoMatchingTrigger was
+  # before this line, the same reasoning that added pkg/command itself here.
+  # The rest of ./pkg/... compiles to identical code on both platforms and
+  # re-running it would buy minutes for nothing — the same argument the
+  # nosqlite step above makes for its own scope. Widen this the moment another
+  # package grows a platform-specific path.
+  #
+  # THE RISK THIS LINE ACCEPTS, KNOWINGLY: pkg/dllhunt carries a large body of
+  # windows-only code (the whole registry/task/service/AppInit/AppCert/IFEO/
+  # .local/PATH enumeration in hunt_windows.go, acl_windows.go, probe_windows.go)
+  # whose tests have apparently never been executed by any CI before this
+  # line — only compiled and vetted, the exact gap R89 measured for pkg/command
+  # and pkg/persist above. The first run here is therefore not guaranteed
+  # green on account of THIS task's own change; it may surface pre-existing
+  # failures elsewhere in the package. That is information this project needs
+  # rather than damage this task did, and $required below still proves
+  # specifically that THIS task's own new test ran and passed, independent of
+  # whatever else the wider run turns up.
+  #
+  # NO -race: the race detector needs a gcc toolchain on windows-latest, which
+  # this job deliberately does not install. The concurrency in these packages is
+  # exercised under -race on ubuntu in the `test` job above; what is new HERE is
+  # the platform, not the concurrency.
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # -v so the run is PROVEN rather than merely exited zero: the
+      # windows-only tests must be visible by name in the log, because a
+      # build-tag mistake would silently compile them out and `go test` would
+      # still exit 0 with nothing to show it had happened. The grep below turns
+      # that from something a reader has to notice into something the job
+      # enforces.
+      - name: Test the platform-dependent packages on Windows
+        run: go test -v -count=1 ./pkg/persist/ ./pkg/persistwire/ ./pkg/command/ ./pkg/dllhunt/ 2>&1 | Tee-Object -FilePath win-test.log
+        shell: pwsh
+
+      - name: Prove the Windows-only tests actually ran
+        run: |
+          # Task 1 (2026-11-11 pre-merge remediation): the required-test
+          # names used to live only here, as a hand-maintained $required
+          # array — the second copy of a list scripts/test/run-windows-
+          # tests.sh (the local runner that actually executes this job's
+          # own tests against a real lab host, since no GitHub Action can
+          # run on this repository at present) would otherwise have had to
+          # carry independently. Both now read the SAME file,
+          # scripts/test/windows-required-tests.txt, guarded against
+          # drifting apart by scripts/test/windows_required_test.go's
+          # TestWindowsRequiredListIsTheOnlyCopy.
+          $required = Get-Content scripts/test/windows-required-tests.txt |
+            ForEach-Object { ($_ -replace '#.*$', '').Trim() } |
+            Where-Object { $_ -ne '' }
+          $log = Get-Content win-test.log -Raw
+          # I-1 (review round 2): an UNANCHORED substring match is satisfied
+          # by a SUBTEST's own "    --- PASS: Name/row (...)" line even when
+          # the PARENT itself reports "--- FAIL: Name" — several required
+          # names are subtest parents (TestSlotVerifyUsesTheRecordedGenuine-
+          # Hash alone has ten rows), so a single failing row could leave
+          # this gate green. (?m)^ anchors to the start of a LINE (multiline
+          # mode), and the trailing " \(" requires the duration that only a
+          # top-level "--- PASS: Name (0.00s)" line carries — a subtest's own
+          # line is indented and never matches at column 0.
+          # [regex]::Escape guards the (today harmless, since every name is
+          # [A-Za-z0-9_]) difference between -notmatch's regex semantics and
+          # a literal match — one less place this reader and the shell
+          # reader's `grep -E` could silently diverge.
+          $missing = $required | Where-Object { $log -notmatch "(?m)^--- PASS: $([regex]::Escape($_)) \(" }
+          if ($missing) {
+            Write-Output "::error::these Windows-only tests did not run or did not pass: $($missing -join ', ')"
+            exit 1
+          }
+          Write-Output "all $($required.Count) Windows-only tests ran and passed"
+        shell: pwsh
+
+  build-kitgen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build kitgen
+        run: make kitgen
+
+      - name: Verify kitgen
+        run: |
+          ./bin/linux/kitgen version
+          ./bin/linux/kitgen list
+
+  # ── the Rust core: build, test, fmt, and the cross links ───────────────────
+  #
+  # THIS BRANCH ADDED A SECOND LANGUAGE AND NO LANE FOR IT. Until this job, the
+  # workflow had ZERO cargo or rustup steps: every one of the Rust tests, the
+  # formatting, and both cross-target links were verified only on whichever
+  # machine the author happened to be using. A second distributed binary family
+  # with no automated check is the same gap this repository already closed for Go
+  # — `go test ./docs/ ./scripts/...` is the line above that catches the guards
+  # this remediation added — and it is why a reviewer could find thirty-two
+  # findings in a branch whose author believed it green.
+  #
+  # ON THE TRIGGER. The workflow's `pull_request.branches` filter names the TARGET
+  # branch, so a pull request from any branch into main or master runs this job.
+  # Pushes to a feature branch do not, which is the existing cost trade for every
+  # other job here and is left alone deliberately.
+  #
+  # ON THE TARGET. One musl target, aarch64-unknown-linux-musl: it is the lab's
+  # own target, it is what `core-rs/.cargo/config.toml` is written for, and a
+  # second target would roughly double the minutes for a link that has never
+  # failed independently of the first. The Windows target is linked too, because
+  # it is the one that catches a `cfg(unix)`-only dependency being used
+  # unconditionally — the exact mistake docs/rustmanifest_test.go exists for.
+  #
+  # ON clippy: MEASURED, THEN TURNED ON. This lane deliberately shipped without
+  # it, because nobody had measured the warning count and a lane that is red on
+  # arrival is a lane someone switches off — and a `continue-on-error` clippy
+  # step would have been a check that cannot fail, the defect class the whole
+  # remediation was about.
+  #
+  # MEASURED 2026-11-26 on Hackepeter-2.local with clippy 0.1.99: SIXTY-EIGHT
+  # warnings across fourteen lints, of which 38 were `bool_assert_comparison`
+  # (`assert_eq!(x, true)`). `cargo clippy --fix` took it to 8 distinct sites,
+  # and those were fixed by hand. The count is 0, so the step runs with
+  # `-D warnings` and can fail for a reason.
+  #
+  # IT FOUND A REAL DEFECT, not only style. `assertions_on_constants` named
+  # tests/scan.rs's `assert!(MAX_SWEEP_THREADS >= 1 && <= 4096)` — a comparison
+  # between two literals, in a test called "the sweep thread count is capped".
+  # The clamp lived inline in a private function where nothing could observe it;
+  # `scan::sweep_worker_count` exists now, and each of its three clamps is
+  # individually falsifiable.
+  core-rs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # The repo pins no toolchain file, so the lane names stable explicitly
+      # rather than inheriting whatever the runner image ships this month.
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup target add aarch64-unknown-linux-musl --toolchain stable
+          rustup target add x86_64-pc-windows-gnu --toolchain stable
+          rustup default stable
+          rustc --version && cargo --version
+
+      # A 236-crate tree, so the cache is the difference between 3 minutes and
+      # 20. Keyed on the lockfile: a dependency change invalidates it, a source
+      # change does not.
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core-rs/target
+          key: core-rs-${{ runner.os }}-${{ hashFiles('core-rs/Cargo.lock') }}
+          restore-keys: core-rs-${{ runner.os }}-
+
+      # EVERY STEP RUNS FROM core-rs, not with --manifest-path. Cargo discovers
+      # config from the CURRENT DIRECTORY upward, so `--manifest-path` from the
+      # repository root does not read core-rs/.cargo/config.toml and the musl
+      # link fails on a wall of linker options that says nothing about the cause.
+      # That file says so in its own header; this is the same trap in CI.
+      - name: cargo fmt --check
+        working-directory: core-rs
+        run: cargo fmt --all -- --check
+
+      # `-D warnings` AND `--all-targets`: the tests are where 46 of the
+      # original 68 lived, so a lint pass over src/ alone would have missed most
+      # of them.
+      - name: cargo clippy
+        working-directory: core-rs
+        run: cargo clippy --all-targets -- -D warnings
+
+      # `cargo test`, NOT `cargo test --all-targets`.
+      #
+      # THE DIFFERENCE IS THE DOC-TESTS, and that is the load-bearing half:
+      # --all-targets adds benches and DROPS them, so the lane would run fewer
+      # tests than the author's own command — the quietest way for a lane to be
+      # weaker than the thing it replaces.
+      #
+      # MEASURED on Hackepeter-2.local (darwin/arm64) 2026-12-09, both exit 0
+      # with nothing failing:
+      #
+      #     cargo test                 678 across 56 result lines, 14 of them doc-tests
+      #     cargo test --all-targets   664 across 55, and NO Doc-tests section
+      #
+      # The absolutes move with every commit and are dated for that reason; the
+      # 14 is the number this decision rests on. The figures here read "622 and
+      # 608" until 2026-12-09, undated and from an earlier tree (review F-M2).
+      - name: cargo test
+        working-directory: core-rs
+        run: cargo test
+
+      # LINKED, NOT RUN. A musl or Windows test binary cannot execute on this
+      # runner; what these catch is a dependency or a cfg that does not survive
+      # the target, which is the failure mode that has actually happened here.
+      - name: cargo test --no-run (aarch64-unknown-linux-musl)
+        working-directory: core-rs
+        run: cargo test --no-run --target aarch64-unknown-linux-musl
+
+      - name: cargo test --no-run (x86_64-pc-windows-gnu)
+        working-directory: core-rs
+        run: cargo test --no-run --target x86_64-pc-windows-gnu

@@ -1,0 +1,39 @@
+\section{Introduction}
+
+This document reports the conduct and the outcome of the \rdTitle{} performed
+for \rdCompany{}. It is written for two audiences at once, and is structured so
+that neither has to read the other's chapters: management will find the business
+picture in the executive summary, and the engineers who have to fix what is
+described will find reproducible detail in the findings chapter.
+
+% A COLON, NOT A FULL STOP AFTER THE VALUE. The subtitle is operator text and
+% may already end in one — "Offensive Roots. Defensive Mission." read
+% "Mission.." in the deliverable. A colon carries both inputs.
+\rdIfSet{\rdSubtitle}{The engagement covered: \rdSubtitle\par}{}
+
+\subsection{Scope and authorisation}
+
+The work described here was authorised in advance and bounded by a written
+scope. Everything outside that boundary was treated as out of bounds for the
+duration, including systems that would have been reachable from a position the
+team already held. Where the team stopped short of an action it could have
+taken, that decision is recorded in the narrative rather than omitted --- a
+boundary the report does not mention looks, to a reader, like a control that
+held.
+
+% Replace the rows below, or let Sync fill them from the engagement's scope
+% allowlist (generated/engagement.tex carries the authoritative table).
+\input{generated/engagement}
+
+\subsection{How to read this report}
+
+Findings carry a severity, a measurable impact statement, the MITRE ATT\&CK
+techniques they correspond to, and a remediation recommendation. Severity
+describes what the issue \emph{is}; it is not a prediction of what it is worth
+in every environment. The remediation text proposes a direction, not a change
+ticket: the team reporting a weakness is rarely the team best placed to decide
+how it is closed in a given estate.
+
+A finding identifier (\rdAssessment-001 and onward) is stable. Use it when
+corresponding about this report, and it will still mean the same finding after
+the document has been revised.

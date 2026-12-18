@@ -1,0 +1,127 @@
+title: WSL Command Execution via LxssUserSession COM (no wsl.exe)
+id: 2f7b1c96-4a08-4d3e-9b21-6c5e0f8a3d47
+status: experimental
+description: |
+  Detects the `wsl` BOF (bof-src/wsl): an implant driving the WSL user-session
+  COM service (LxssUserSession, CLSID {A9B7A1B9-0671-405C-95F1-E0612CB4CE7E})
+  directly to run a command inside a WSL2 distribution WITHOUT spawning wsl.exe
+  or wslhost.exe. The Linux process is created by the WSL service
+  (wslservice.exe) via CreateLxProcess, so it is NOT parented to a wsl.exe in
+  the beacon's process tree — the usual load-bearing IOC for WSL abuse is absent
+  (MITRE T1559.001 IPC:COM + T1202 / T1059.004 Unix Shell).
+
+  Two independent tells are modelled: (1) a NON-WSL host process activating the
+  LxssUserSession COM class — dllhost.exe spawned as the DCOM surrogate for the
+  Lxss AppID, or a foreign process registering the class in the RPC/COM activation
+  path; and (2) wslservice.exe / wslhost.exe becoming the parent of a shell
+  (bash/sh/dash) or init while there is NO wsl.exe anywhere in the ancestry — i.e.
+  a distro process started programmatically, not by the user running wsl.exe.
+references:
+  - bof-src/wsl/wsl.c
+  - bof-src/wsl/README.md
+  - https://attack.mitre.org/techniques/T1559/001/
+  - https://attack.mitre.org/techniques/T1202/
+  - https://github.com/MayerDaniel/the-one-wsl-bof
+author: raccoons-den (paired detection)
+date: 2026/09/29
+# SCHEMA / FIDELITY CAVEAT: the raw COM call to wslservice.exe is inherently
+# low-footprint — the client loads only combase/ole32/rpcrt4 (which nearly every
+# process loads), so there is NO high-fidelity image-load signature on the client
+# side. The reliable arms are BEHAVIOURAL: an anomalous COM activation of the
+# Lxss class (EventID 1/7 + the CLSID/AppID in the DCOM activation) and the
+# ancestry anomaly on the spawned Linux side (wslservice.exe parenting a shell
+# with no wsl.exe ancestor). High-confidence coverage needs an EDR/ETW consumer
+# that sees the CreateLxProcess RPC or the Microsoft-Windows-Subsystem-Linux
+# provider — this process_creation view is a strong-but-not-complete proxy.
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  # A Linux-side entrypoint (init / a shell) created by the WSL service.
+  wsl_spawned_child:
+    ParentImage|endswith:
+      - '\wslservice.exe'
+      - '\wslhost.exe'
+    Image|endswith:
+      - '\init'
+      - '\bash'
+      - '\sh'
+      - '\dash'
+      - '\bin\bash'
+  # Normal interactive use launches the distro via wsl.exe / wt.exe / the shell.
+  interactive_launcher:
+    ParentImage|endswith:
+      - '\wsl.exe'
+      - '\wslg.exe'
+      - '\wt.exe'
+  condition: wsl_spawned_child and not interactive_launcher
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - User
+  - ProcessId
+falsepositives:
+  - Terminal/IDE integrations and scheduled tasks that start a distro through the
+    WSL service without a visible wsl.exe (e.g. VS Code Remote-WSL, wslg GUI apps).
+    Baseline the responsible automation host and scope it out.
+  - Docker Desktop's WSL2 backend and other products that manage distros via the
+    LxssUserSession service programmatically.
+level: medium
+tags:
+  - attack.execution
+  - attack.defense_evasion
+  - attack.t1559.001
+  - attack.t1202
+  - attack.t1059.004
+---
+title: LxssUserSession COM Class Activated by a Foreign Host Process
+id: 8a3c0d51-72e9-4b6f-a1d8-4e9b2c7f5061
+status: experimental
+description: |
+  Companion view for wsl_com_execution: activation of the WSL user-session COM
+  class (CLSID {A9B7A1B9-0671-405C-95F1-E0612CB4CE7E}) by a process that is not a
+  known WSL binary. When an implant calls CoCreateInstance(CLSTX_LOCAL_SERVER) for
+  this class, DCOM launches the local server (wslservice.exe) and, for a surrogate
+  activation, dllhost.exe /Processid:{...} with the Lxss AppID — driven by an
+  ancestor that is not wsl.exe / a WSL component. Keys on the CLSID/AppID appearing
+  on a dllhost.exe surrogate command line with an anomalous parent.
+references:
+  - bof-src/wsl/wsl.c
+  - https://attack.mitre.org/techniques/T1559/001/
+author: raccoons-den (paired detection)
+date: 2026/09/29
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  dcom_surrogate:
+    Image|endswith: '\dllhost.exe'
+    CommandLine|contains:
+      - 'A9B7A1B9-0671-405C-95F1-E0612CB4CE7E'
+  suspicious_parent:
+    ParentImage|contains:
+      - '\Temp\'
+      - '\AppData\Local\Temp\'
+      - '\Users\Public\'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\rundll32.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\mshta.exe'
+  condition: dcom_surrogate and suspicious_parent
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - User
+falsepositives:
+  - Legitimate management tooling that activates the WSL session class out of
+    process; baseline sanctioned automation hosts.
+level: medium
+tags:
+  - attack.execution
+  - attack.t1559.001

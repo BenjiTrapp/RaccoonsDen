@@ -1,0 +1,148 @@
+title: Shellcode Executed via a kernel32 Enumeration Callback (loader/sc callback_enum)
+id: 5a05d67d-824b-4f81-bdb5-268af4bf32f4
+status: experimental
+description: |
+  Detects loader/sc's `callback_enum` injection technique
+  (`-d:technique:callback_enum`): the loader hands the address of its staged
+  payload to `kernel32!EnumUILanguagesW` as that API's enumeration callback, and
+  kernel32's localisation loop makes the call into it. Written from the
+  implementation at loader/sc/inject.nim:385-412, whose primitive chain is
+  VirtualAlloc(PAGE_READWRITE) -> copyMem -> VirtualProtect(PAGE_EXECUTE_READ) ->
+  CreateThread(thunk, payload) -> EnumUILanguagesW(payload, 0, 0).
+
+  What is distinctive, and what this rule keys on: the **call initiator** of the
+  payload is a kernel32 localisation frame, and the **callback target** is a
+  PRIVATE, non-image region at PAGE_EXECUTE_READ. The region is never RWX — the
+  loader writes it RW and flips it to RX before the OS calls it — so a rule
+  requiring RWX is blind to this by construction.
+
+  WHY TWO EXISTING RULES CANNOT COVER IT, which is the argument for a separate
+  file rather than a wider condition elsewhere:
+    - poolparty_injection.yml selects the same callback-region shape but pins the
+      discriminator to `StartFunction|contains: TppWorkerThread`. StartFunction is
+      a THREAD-START field, and for this technique it holds the loader's own
+      image-backed `callbackEnumThunk` (inject.nim:412) — the payload travels as
+      that thread's PARAMETER and is never a thread start address. So a
+      start-address selection sees an ordinary module-backed thread and this rule
+      must key on the CALL INITIATOR instead.
+    - office_addin_shellcode_loader_windows.yml's correlation document requires
+      NtMapViewOfSection, or NtQueueApcThread / QueueUserAPC / CreateRemoteThread
+      / SetThreadContext. `callback_enum` calls none of them.
+
+  The honest residual: a thread whose start address is the loader's own module,
+  one private RX region, and one call to an ordinary MUI API. Without a sensor
+  that attributes the call into the region to its initiator, nothing above is
+  visible, and the corresponding host hunt is at the bottom of this file.
+references:
+  - loader/sc/inject.nim
+  - loader/sc/README.md
+  - detection/yara/office_addin_loader.yar
+  - detection/sigma/poolparty_injection.yml
+  - detection/sigma/office_addin_shellcode_loader_windows.yml
+  - https://attack.mitre.org/techniques/T1620/
+  - https://attack.mitre.org/techniques/T1055/
+author: raccoons-den (paired detection)
+date: 2026/12/10
+# SCHEMA CAVEAT: the fields below model an EDR + ETW-Threat-Intelligence
+# call-initiator / memory-region schema and are ILLUSTRATIVE — map them to your
+# sensor (Elastic call_stack + memory_protection, MDE DeviceEvents, an ETW-TI
+# consumer). CallInitiatorFunction / CallbackRegionType / CallbackRegionProtect
+# are the names etwti_proxied_dll_load_windows.yml and poolparty_injection.yml
+# already use, deliberately, so the kinship is readable. Stock Sysmon has NO
+# call-initiator, callback-region or call-stack telemetry and will NOT fire
+# against this as written: it is an ETW-TI / EDR-backed hunt, not a Sysmon rule.
+#
+# VERIFICATION TIER — read this before trusting it (playbook 03 step 5):
+#   written from the implementation:  YES — loader/sc/inject.nim:385-412
+#   matches the artefact's shape:     by construction, field by field
+#   FIRED, EVER:                      NO. Not once, against no telemetry.
+#   false-positive rate:              UNMEASURED. There is no ETW-TI consumer
+#                                     and no EDR in this project's lab, the one
+#                                     Windows host that has run this loader
+#                                     (Server 2019) carries no Sysmon/Fibratus
+#                                     trail, and the build host is darwin/arm64.
+# So the claim is "compiles and matches the artefact", NEVER "detected". What
+# would close that is a detonation with an ETW-TI or EDR sensor in the path — the
+# same prerequisite as measuring the kernel32 stack frame itself, which
+# docs/wiki/Verification-Status.md carries as UNMEASURED.
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  # The ETW-TI shape: the call into the executable region is attributed to
+  # kernel32's localisation enumeration, and the region it lands in is private
+  # rather than image-backed. EXECUTE_READ is listed FIRST because it is what
+  # this technique actually produces; the louder protections are kept so a
+  # variant that does go RWX is not missed.
+  etwti_enum_callback_private_rx:
+    CallInitiatorFunction|contains:
+      - 'EnumUILanguagesW'
+      - 'EnumUILanguages'
+    CallbackRegionType:
+      - 'PRIVATE'
+      - 'MEM_PRIVATE'
+    CallbackRegionProtect|contains:
+      - 'EXECUTE_READ'
+      - 'EXECUTE_READWRITE'
+      - 'RWX'
+  # The call-stack form, for a sensor that gives a frame list rather than an
+  # initiator field (the shape callstack_spoof.yml reads): the frame directly
+  # above the executing region belongs to kernel32 localisation code.
+  enum_callback_from_localisation_frame:
+    CallTrace|contains:
+      - 'kernel32.dll!EnumUILanguagesW'
+      - 'KERNEL32.DLL!EnumUILanguagesW'
+      - 'kernelbase.dll!EnumUILanguagesW'
+    CallbackRegionProtect|contains:
+      - 'EXECUTE_READ'
+      - 'EXECUTE_READWRITE'
+      - 'RWX'
+  condition: etwti_enum_callback_private_rx or enum_callback_from_localisation_frame
+fields:
+  - CallInitiatorFunction
+  - CallbackRegionType
+  - CallbackRegionProtect
+  - CallTrace
+  - StartFunction
+  - Image
+  - ProcessId
+falsepositives:
+  - Calling EnumUILanguagesW is entirely ordinary — it is a Multilingual User
+    Interface API, and localisation-aware software, installers and setup paths
+    call it legitimately. The API alone is NOT the signal and must never be
+    selected on by itself; the discriminator is the callback target sitting in a
+    PRIVATE, non-image region.
+  - JIT engines (.NET/CLR, browsers, Java) hold large private RX regions as a
+    matter of course. They do not pass one to a localisation enumeration API as
+    its callback. If your sensor reports the region without the initiator, this
+    degrades to "a process has private RX", which is not a detection.
+  - UNMEASURED against any corpus. See the verification tier above — this rule has
+    never been run against telemetry, so there is no false-positive count to
+    quote and none should be inferred from its absence.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
+  - attack.t1055
+# ---------------------------------------------------------------------------
+# HOST HUNT — the part no stateless Sigma selection can express
+#
+# The two selections above need a sensor that joins a call to the region it
+# lands in. Where there is none, the recoverable facts are static and belong to
+# a scanner rather than to a rule:
+#
+#   1. The artefact's import table. `callback_enum` resolves EnumUILanguagesW as
+#      a STATIC import, so `kernel32!EnumUILanguagesW` is in the IAT of every
+#      build of this technique and of none of the other six — measured over 28
+#      artefacts (seven techniques x four formats) in docs/E2E_TESTLOG.md
+#      Test 176. That is detection/yara/office_addin_loader.yar's
+#      `loader_sc_callback_enum_technique` rule, and resolving the API through
+#      GetProcAddress instead would delete it.
+#
+#   2. A live process holding a PRIVATE PAGE_EXECUTE_READ region whose address
+#      was passed as the callback argument of a localisation API. That is a
+#      memory-vs-disk question — enumerate private executable regions and
+#      compare against the module list — not an event, and the same answer
+#      phantom_dll_hollowing.yml gives for its own primary signal.
+# ---------------------------------------------------------------------------

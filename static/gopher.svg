@@ -1,0 +1,36 @@
+<!--
+  The Go artefact's mark: the Go gopher, drawn here in this console's flat
+  style at the size the tab marks already use.
+
+  NOT THE GO LOGO, and that is a legal choice rather than an aesthetic one. The
+  Go wordmark and the blue-gopher logo are Google's trademarks; this repository
+  has already made the same call for `ad.svg`, whose own comment says "a vendor
+  logo is a trademark". The gopher CHARACTER is Renée French's, released under
+  CC-BY — so a drawing of it is a derivative work and attribution is a
+  CONDITION of the licence, not a courtesy. See THIRD-PARTY-NOTICES.md, which
+  carries the entry; static/langselector_test.go fails if it does not.
+
+  Original character: Renée French, https://go.dev/blog/gopher
+  Licence: CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+
+  `currentColor` on the outline so the mark takes the console's own foreground,
+  the way ad.svg does: the selector shows it next to text and a hard-coded grey
+  would read as disabled in one theme and as emphasis in another.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- ears -->
+  <ellipse cx="10.5" cy="6.5" rx="2.6" ry="3.4" fill="#7fd3e6" stroke="currentColor" stroke-width="1.1"/>
+  <ellipse cx="21.5" cy="6.5" rx="2.6" ry="3.4" fill="#7fd3e6" stroke="currentColor" stroke-width="1.1"/>
+  <!-- head and body as one rounded form, which is what reads at 16px -->
+  <path d="M16 4c6.1 0 10 3.9 10 9.4 0 2.3-.6 4.2-1.7 5.7.9 1.4 1.4 3 1.4 4.7 0 3.4-2 5.2-4.6 5.2-1.6 0-3-.6-3.9-1.6h-2.4c-.9 1-2.3 1.6-3.9 1.6C8.3 29 6.3 27.2 6.3 23.8c0-1.7.5-3.3 1.4-4.7C6.6 17.6 6 15.7 6 13.4C6 7.9 9.9 4 16 4z"
+        fill="#7fd3e6" stroke="currentColor" stroke-width="1.2"/>
+  <!-- the eyes: the gopher's one unmistakable feature -->
+  <circle cx="12.2" cy="12.4" r="3.5" fill="#ffffff" stroke="currentColor" stroke-width="1"/>
+  <circle cx="19.8" cy="12.4" r="3.5" fill="#ffffff" stroke="currentColor" stroke-width="1"/>
+  <circle cx="13.3" cy="12.4" r="1.5" fill="#1b1b1f"/>
+  <circle cx="18.7" cy="12.4" r="1.5" fill="#1b1b1f"/>
+  <!-- muzzle and the two teeth -->
+  <ellipse cx="16" cy="18.2" rx="2.9" ry="2.1" fill="#f6d9b8" stroke="currentColor" stroke-width=".9"/>
+  <path d="M14.7 17.3h2.6v1.9h-2.6z" fill="#ffffff" stroke="currentColor" stroke-width=".7"/>
+  <path d="M16 17.3v1.9" stroke="currentColor" stroke-width=".7"/>
+</svg>

@@ -1,0 +1,89 @@
+title: Interactive SMB Client — Share Enumeration + File Read (Stateful smbclient-style)
+id: 8a3f2c17-4e6b-4d90-b1a7-2c9e5f0d3b64
+status: experimental
+description: |
+  Detects the file-server-side footprint of the Raccoon's Den `smb` peer command
+  and its "SMB Browser" web card (pkg/command/smb.go, pkg/lateral/shares.go): a
+  stateful, smbclient-style client that authenticates over NTLMv2 (or NT-hash
+  pass-the-hash), enumerates shares, then browses directories and reads/copies
+  files. The client is low-footprint on the READER host (a normal SMB2 session);
+  the observable side is the SERVER hosting the share.
+
+  THE SIGNAL (on the file server hosting the share):
+    A single remote client, within a short window, authenticates and then (a)
+    enumerates shares (SMB2 tree-connect to IPC$ / repeated tree-connects across
+    many shares) and (b) opens and ReadData's a spread of files it does not
+    normally touch — the interactive "connect → shares → use → ls → get" loop.
+
+  HONEST SCOPE (load-bearing caveats):
+    * A read over SMB looks like an ORDINARY SMB2 READ; there is nothing malicious
+      about any single request. Fidelity comes from CONTEXT and VOLUME: an unusual
+      account/host tree-connecting to many shares and reading files broadly in one
+      session, not from any single event. Tune the thresholds to your baseline.
+    * Pass-the-hash is not distinguishable at the file-server layer from a normal
+      NTLM logon (same NTLMv2 exchange) — pair with an authentication-side rule
+      (4624/4776 anomalies, logon from an atypical host) for PtH context.
+    * Windows 5140 (share access) and 5145 (detailed file share) require the
+      "File Share" / "Detailed File Share" audit subcategories. Absent those, use
+      EDR/NAS file-access telemetry mapped to the same fields.
+  PREREQUISITES:
+    Windows Security "File Share" (5140) and "Detailed File Share" (5145) auditing
+    on the file server, or equivalent EDR/NAS telemetry. Baseline normal per-user
+    share breadth so the many-shares-one-session pattern stands out.
+references:
+  - pkg/command/smb.go
+  - pkg/lateral/shares.go
+  - controller/smbrepl.go
+  - controller/smbweb.go
+  - https://attack.mitre.org/techniques/T1021/002/      # Remote Services: SMB/Windows Admin Shares
+  - https://attack.mitre.org/techniques/T1135/          # Network Share Discovery
+  - https://attack.mitre.org/techniques/T1039/          # Data from Network Shared Drive
+author: raccoons-den (paired detection)
+date: 2026/09/29
+logsource:
+  product: windows
+  service: security
+detection:
+  share_access:
+    EventID:
+      - 5140      # A network share object was accessed
+      - 5145      # A network share object was checked (detailed file share)
+  # Share enumeration tell: tree-connect to the hidden IPC$ pipe share, used to
+  # list shares (NetShareEnumAll / SRVSVC), plus admin/hidden shares.
+  share_enum:
+    ShareName|endswith:
+      - '\IPC$'
+  read_access:
+    AccessMask|contains:
+      - '0x1'      # ReadData / ListDirectory
+    AccessList|contains:
+      - '%%4416'   # ReadData (or ListDirectory)
+  # Baseline the service accounts that legitimately fan out across shares.
+  expected_infra:
+    SubjectUserName|endswith:
+      - '$'          # machine accounts — tune per env
+    SubjectUserName|contains:
+      - 'backup'
+      - 'svc_'
+      - 'veeam'
+  condition: share_access and (share_enum or read_access) and not expected_infra
+fields:
+  - SubjectUserName
+  - SubjectDomainName
+  - IpAddress
+  - ShareName
+  - RelativeTargetName
+  - AccessList
+falsepositives:
+  - Backup / DLP / indexing / AV service accounts that legitimately enumerate and
+    read across many shares (allow-list them)
+  - Administrators interactively browsing file shares (context: host + account)
+  - Login scripts / GPO drive mapping touching IPC$ and multiple shares at logon
+level: low
+tags:
+  - attack.lateral-movement
+  - attack.discovery
+  - attack.collection
+  - attack.t1021.002
+  - attack.t1135
+  - attack.t1039

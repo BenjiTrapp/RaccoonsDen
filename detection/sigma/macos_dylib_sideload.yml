@@ -1,0 +1,99 @@
+title: macOS Dylib Sideload / Hijack — Planted Dylib in a Writable Search Directory
+id: 6d2f1a94-8c53-4e7b-a1d0-2f9b7c4e05a6
+status: experimental
+description: |
+  Detects macOS dylib-sideloading (dylib hijacking) — the macOS analogue of
+  Windows DLL search-order hijacking (T1574.001), tracked here as T1574.004
+  (Dylib Hijacking).
+
+  The Raccoon's Den `dylibscan` command (mac-8, pkg/recon/dylib.go) only ENUMERATES
+  candidates read-only; the *attack* it points at is the plant + load:
+
+    1. An attacker writes an unsigned/attacker dylib into a directory that a
+       target Mach-O searches — a resolved @rpath, an @loader_path/
+       @executable_path-relative dir, or the path of a MISSING LC_LOAD_WEAK_DYLIB
+       (dyld tolerates a weak dylib's absence, so planting one gets it loaded).
+    2. The victim binary is launched; dyld loads the planted dylib.
+
+  Load-bearing telemetry, paired:
+
+  1) FILE: creation of a *.dylib inside a user-writable directory that a nearby
+     Mach-O uses as a search path — most tellingly INSIDE an application bundle
+     (Contents/Frameworks, Contents/MacOS, Contents/Resources, Contents/PlugIns)
+     or a per-user Application Support / Library path, written by a shell,
+     curl/osascript, or an unsigned process rather than by Installer/pkg/MDM.
+
+  2) LOAD/PROCESS (EDR with dyld image-load or ES ES_EVENT_TYPE_NOTIFY_MMAP /
+     dlopen visibility): an application loads a dylib from within its own bundle
+     or a user-writable path whose code-signing Team ID does NOT match the main
+     executable's — the definitive dylib-hijack signal. (Emitted here as a
+     ProcessImageLoad-style arm; field names vary by product.)
+
+  HONEST SCOPE / what this does NOT catch:
+    * The pure file arm cannot verify signatures — a legitimately co-signed
+      plug-in dylib dropped by an app updater looks similar. The Team-ID-mismatch
+      arm (2) is what separates a hijack from a normal bundled dylib; prefer it
+      where the sensor provides signing identity on image load.
+    * Hardened-runtime + Library-Validation binaries REJECT an unsigned/foreign
+      planted dylib at load — those attempts surface instead as a gatekeeper/
+      codesign FAILURE (AMFI "code signature invalid" / "Library Validation
+      failed" in the unified log), which is a complementary, higher-confidence
+      signal worth its own rule.
+    * `dylibscan` itself is a read-only PARSE and drops NO artifact — there is
+      nothing to detect from enumeration; this rule targets the subsequent plant
+      + load, which is the observable, malicious step.
+references:
+  - pkg/recon/dylib.go
+  - https://attack.mitre.org/techniques/T1574/004/   # Dylib Hijacking
+  - https://www.virusbulletin.com/virusbulletin/2015/03/dylib-hijacking-os-x   # Wardle, classic dylib hijacking
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+detection:
+  # Arm 1 — a .dylib written into an app bundle or user-writable search dir
+  # (category: file_event).
+  dylib_written:
+    TargetFilename|endswith: '.dylib'
+  in_hijack_path:
+    TargetFilename|contains:
+      - '.app/Contents/Frameworks/'
+      - '.app/Contents/MacOS/'
+      - '.app/Contents/Resources/'
+      - '.app/Contents/PlugIns/'
+      - '/Library/Application Support/'
+      - '/Users/'
+  by_non_installer:
+    # Written by an interactive/tooling process rather than a package installer.
+    Image|endswith:
+      - '/bash'
+      - '/zsh'
+      - '/sh'
+      - '/curl'
+      - '/osascript'
+      - '/python3'
+      - '/ditto'
+      - '/cp'
+      - '/mv'
+  # Arm 2 — an app loads a dylib whose signing Team ID differs from its own
+  # (category: image_load; field availability is product-dependent).
+  teamid_mismatch_load:
+    ImageLoaded|endswith: '.dylib'
+    SignatureStatus:
+      - 'unsigned'
+      - 'adhoc'
+      - 'invalid'
+      - 'teamid_mismatch'
+  condition: (dylib_written and in_hijack_path and by_non_installer) or teamid_mismatch_load
+falsepositives:
+  - Application updaters, pkg postinstall scripts, and MDM that legitimately drop
+    co-signed bundled dylibs (baseline by installer receipt / matching Team ID).
+  - Developer toolchains building/copying dylibs into local build or app dirs.
+  - Homebrew/MacPorts and other package managers writing dylibs under /usr/local
+    or /opt (tune in_hijack_path to your environment).
+level: medium
+tags:
+  - attack.persistence
+  - attack.privilege_escalation
+  - attack.defense_evasion
+  - attack.t1574.004

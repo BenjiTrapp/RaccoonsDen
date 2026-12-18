@@ -1,0 +1,381 @@
+title: Page Assembles AES-GCM Sealed Beacons Through WebCrypto (Browser Hook)
+id: c7e40a19-3b52-4f86-9d13-8a0f2e5c6b74
+status: experimental
+description: |
+  Detects the JavaScript payload of a man-in-the-browser hook — BeEF-class
+  tradecraft, and specifically pkg/browserhook (T1185 Browser Session Hijacking,
+  T1059.007 JavaScript).
+
+  READ THIS BEFORE DEPLOYING IT. This matches a FILE, so it only fires where
+  JavaScript is inspected: a web proxy with content inspection, a WAF on the
+  response path, a file scan of a compromised web root, or a browser-extension
+  telemetry feed that captures injected script. It will not fire on endpoint or
+  network metadata, and a hook delivered over TLS to a browser with no inspecting
+  proxy in the path is invisible to it.
+
+  WHAT IT ANCHORS ON. Not identifiers — the payload's variable names are generic
+  and a one-line rename would defeat a name-based rule. It anchors on the
+  combination that the technique cannot do without:
+
+    * crypto.subtle.importKey with a hex-decoded key literal in the same file —
+      a page that uses WebCrypto normally derives or fetches a key, it does not
+      carry 32 bytes of hex inline
+    * crypto.subtle.encrypt AND decrypt with AES-GCM — bidirectional sealing,
+      which an ordinary page has no reason to do against itself
+    * a self-rescheduling setTimeout loop with Math.random() in the delay — a
+      jittered beacon, not a fixed poll
+    * document.cookie or documentElement.outerHTML read into that loop's payload
+
+  A page that legitimately does all four is rare enough to be worth looking at.
+
+  HONEST CEILING. An operator who moves the key out of the payload (fetching it
+  first), swaps AES-GCM for a hand-rolled stream cipher, or replaces the timer
+  loop with a WebSocket defeats this rule. The behavioural rules in this file are
+  the backstop, and the file's final rule says plainly what none of them catch.
+references:
+  - pkg/browserhook/hookjs.go
+  - https://attack.mitre.org/techniques/T1185/
+  - https://attack.mitre.org/techniques/T1059/007/
+author: raccoons-den (paired detection)
+date: 2026/10/07
+logsource:
+  category: file_analysis
+  product: javascript
+detection:
+  webcrypto_key_inline:
+    content|contains|all:
+      - 'crypto.subtle.importKey'
+      - 'AES-GCM'
+  bidirectional_sealing:
+    content|contains|all:
+      - 'crypto.subtle.encrypt'
+      - 'crypto.subtle.decrypt'
+  jittered_loop:
+    content|contains|all:
+      - 'setTimeout'
+      - 'Math.random()'
+  reads_session_state:
+    content|contains:
+      - 'document.cookie'
+      - 'documentElement.outerHTML'
+      - 'sessionStorage'
+  condition: webcrypto_key_inline and bidirectional_sealing and jittered_loop and reads_session_state
+fields:
+  - file_name
+  - source_url
+  - referer
+falsepositives:
+  - End-to-end-encrypted web applications (a browser-based password manager, a
+    secure-messaging web client) legitimately do WebCrypto AES-GCM in both
+    directions. They do not normally carry the key as an inline hex literal, so
+    make that term mandatory before enabling estate-wide.
+  - Obfuscated but legitimate analytics bundles that happen to jitter their polls.
+level: high
+tags:
+  - attack.collection
+  - attack.execution
+  - attack.t1185
+  - attack.t1059.007
+---
+title: Browser Fetches Many Same-Origin Pages Without Navigating (Session Mirroring)
+id: d8a15c62-4e07-49b3-bf25-1c6e3a0d7f98
+status: experimental
+description: |
+  Detects the `mirror` capability — the part of a browser hook that matters most
+  and the hardest to defend against. Script in the page fetches other pages of the
+  SAME application with the victim's session attached, so the operator reads
+  authenticated content without ever holding the cookie. HttpOnly does not help;
+  it is why the technique exists.
+
+  THE SIGNAL IS THE SHAPE, NOT THE REQUEST. Each individual request is
+  indistinguishable from the application's own: same origin, same cookie, valid
+  session. What is anomalous is the pattern around it:
+
+    * a burst of GETs for full HTML documents (`Accept: text/html`) that are NOT
+      accompanied by the sub-resource requests a real page load triggers — no CSS,
+      no images, no fonts following them
+    * `Sec-Fetch-Mode: cors` or `empty` with `Sec-Fetch-Dest: empty` on a request
+      for an HTML page: a real navigation sends `Sec-Fetch-Mode: navigate` and
+      `Sec-Fetch-Dest: document`. This is the single strongest field available
+    * no Referer progression — a user clicking through an app leaves a referer
+      chain, a scripted mirror often does not
+    * paths a given role never normally visits, in an order no human produces
+
+  `Sec-Fetch-Dest: empty` on an HTML document request is the term to build on.
+  It is set by the browser and script cannot forge it.
+
+  PREREQUISITES (honest):
+    * Application or reverse-proxy access logs that record the Sec-Fetch-* headers
+      and the Accept header. Most default log formats record NEITHER, which is the
+      main reason this technique goes unseen — fixing the log format is the single
+      highest-value action here.
+    * Grouping by session id, not by source IP: the victim's own IP is the source.
+  A WALKING PATTERN IS THE STRONGER VERSION OF THIS SIGNAL. The operator-side viewer
+  (controller/mirrorapi.go) extracts the links out of each mirrored response and
+  offers them as the next fetch, because a sandboxed frame cannot navigate itself.
+  An operator exploring an application therefore produces a readable shape: fetch,
+  a pause of a few seconds while a human reads, then a fetch of a URL that APPEARED
+  IN THE PREVIOUS RESPONSE — all with `Sec-Fetch-Dest: empty`, all from one session,
+  none of it accompanied by the subresource requests a real navigation drags along.
+  A page a user actually visits pulls its stylesheet, its fonts and its images; these
+  fetches pull nothing, because the viewer deliberately loads no subresources.
+
+  That absence of subresources is the most useful column in this rule: it separates a
+  programmatic page walk from a human clicking around, and it does not depend on
+  recognising the tool.
+references:
+  - pkg/browserhook/modules.go
+  - https://attack.mitre.org/techniques/T1185/
+  - https://attack.mitre.org/techniques/T1539/
+author: raccoons-den (paired detection)
+date: 2026/10/07
+logsource:
+  category: webserver
+detection:
+  html_document_request:
+    cs-method: 'GET'
+    cs-accept|contains: 'text/html'
+  fetched_by_script:
+    sec-fetch-dest: 'empty'
+  real_navigation:
+    sec-fetch-mode: 'navigate'
+  condition: html_document_request and fetched_by_script and not real_navigation
+fields:
+  - cs-uri
+  - cs-referer
+  - sec-fetch-dest
+  - sec-fetch-mode
+  - session_id
+  - src_ip
+  - cs-user-agent
+falsepositives:
+  - Single-page applications that prefetch or client-side-render HTML fragments —
+    common, and the reason this needs a per-application baseline rather than a
+    global threshold. Count DISTINCT paths per session per minute and alert on the
+    tail, not on any single request.
+  - Link prefetching and speculation rules, which set the `Sec-Purpose`
+    header to `prefetch` — exclude those explicitly.
+level: medium
+tags:
+  - attack.collection
+  - attack.t1185
+  - attack.t1539
+---
+title: Periodic Jittered POST From a Page to a Foreign Origin (Hook Beacon)
+id: e21b7f84-5c93-4a06-8e71-3f0d9c2a6b15
+status: experimental
+description: |
+  The network half: a hooked page beacons to the operator on a jittered interval,
+  carrying sealed loot. Shaped deliberately like ordinary telemetry — a POST with
+  `Content-Type: text/plain`, which keeps it a CORS-"simple" request so no OPTIONS
+  preflight ever appears in the logs.
+
+  THAT ABSENCE IS ITSELF THE TELL, and it is the most useful idea in this rule.
+  Legitimate cross-origin APIs send JSON, which is NOT a safelisted content type,
+  so the browser preflights them and the logs show an OPTIONS before the POST. A
+  cross-origin POST carrying `text/plain` with **no preceding OPTIONS** to the same
+  path is unusual: it means somebody chose a content type specifically to avoid the
+  preflight.
+
+  Supporting signals:
+    * a base64-looking body of broadly stable size, repeating on a 3-10 s period
+      with a few tens of percent of jitter
+    * `Sec-Fetch-Mode: cors` / `Sec-Fetch-Dest: empty` from a page whose origin is
+      not the destination
+    * in `lots` transport the destination is reached with `mode: no-cors`, so no
+      response is read at all — a one-way POST stream with no correlated response
+      body size
+
+  PREREQUISITES (honest):
+    * Proxy or TLS-inspecting logs with the request content type, body size and
+      the Sec-Fetch-* headers. Without inspection you see a hostname and a byte
+      count, which is not enough to separate this from analytics.
+    * Per-origin baselining. Every modern site beacons somewhere; the question is
+      whether THIS page has a reason to beacon THERE.
+references:
+  - pkg/browserhook/hookjs.go
+  - https://attack.mitre.org/techniques/T1185/
+author: raccoons-den (paired detection)
+date: 2026/10/07
+logsource:
+  category: proxy
+detection:
+  simple_post:
+    cs-method: 'POST'
+    cs-content-type|startswith: 'text/plain'
+  from_a_page:
+    sec-fetch-mode:
+      - 'cors'
+      - 'no-cors'
+    sec-fetch-dest: 'empty'
+  condition: simple_post and from_a_page
+fields:
+  - cs-host
+  - cs-uri
+  - cs-referer
+  - cs-bytes
+  - sec-fetch-mode
+  - src_ip
+falsepositives:
+  - The sendBeacon API and some analytics SDKs legitimately POST text/plain
+    cross-origin without a preflight. This is the dominant false positive, and the
+    reason the rule is only medium — allowlist your known telemetry destinations
+    first, then look at what is left.
+  - Error-reporting SDKs (Sentry-style) that use a text/plain envelope.
+level: medium
+tags:
+  - attack.collection
+  - attack.command_and_control
+  - attack.t1185
+---
+title: CSP Violation Burst From One Page (In-Page Credential Overlay)
+id: 4b7a1e38-62d5-4c09-9fa3-0e8c5d2b7a61
+status: experimental
+description: |
+  An in-page credential overlay has to STYLE itself, and the markup it injects
+  carries inline styles — the overlay container, the backdrop, and the lure
+  fragment's own `<style>` block. On a page served with a Content-Security-Policy
+  that pins `style-src` without `'unsafe-inline'`, every one of those is a
+  violation, and a page with `report-to`/`report-uri` configured will report them.
+
+  THAT IS THE WHOLE RULE, and it is worth being blunt about what it means: the
+  overlay still mounts. CSP blocks the STYLES, not the injection, so the victim
+  sees an unstyled form rather than no form — and the inputs still work, so the
+  credential is still harvested. This rule tells you it happened. It does not
+  prevent it. What prevents it is `script-src` strict enough that the hook never
+  executes in the first place.
+
+  The shape to look for is a BURST: several `style-src-elem` /
+  `style-src-attr` violations from one `document-uri` within a second or two,
+  on a page that normally reports none. A page that violates its own policy
+  does so constantly and from every visitor; an injected overlay does it once,
+  from one session, at the moment it is deployed.
+
+  WHY THERE IS NOTHING ELSE SERVER-SIDE. A credential typed into an overlay never
+  reaches the identity provider. There is no failed sign-in, no new-device
+  notice, no impossible travel, no authentication event of any kind — the secret
+  goes out on the hook's own beacon, which the beacon rule above covers and which
+  looks like telemetry. If the page has no CSP reporting, this technique leaves no
+  server-side trace at all, and the detection moves to the response-body and DOM
+  rules in detection/yara/browser_hook_overlay.yar.
+
+  PREREQUISITES (honest):
+    * A CSP with a reporting endpoint, in enforce OR report-only mode, on the page
+      that got hooked. In practice this is the minority of internal applications,
+      which is exactly where a hook is most useful to an operator.
+    * The reports have to be shipped somewhere a SIEM can read. Many deployments
+      collect them into a web-app log nobody queries.
+    * A per-page baseline of normal violation volume, or the burst is invisible.
+references:
+  - pkg/browserhook/modules.go
+  - detection/yara/browser_hook_overlay.yar
+  - https://attack.mitre.org/techniques/T1056.003/
+author: raccoons-den (paired detection)
+date: 2026/10/07
+logsource:
+  product: csp_report
+  service: webapp
+detection:
+  style_violation:
+    violated-directive|startswith:
+      - 'style-src'
+      - 'script-src-attr'
+  inline_source:
+    blocked-uri:
+      - 'inline'
+      - 'eval'
+  condition: style_violation and inline_source
+fields:
+  - document-uri
+  - violated-directive
+  - blocked-uri
+  - source-file
+  - referrer
+  - user_agent
+  - src_ip
+falsepositives:
+  - A page whose own code violates its own policy. This is the dominant false
+    positive by a wide margin, and it is also easy to separate — it reports from
+    every visitor continuously, not once from one session.
+  - Browser extensions injecting styles into the page. Common, and indistinguishable
+    from an overlay in the report itself — the `source-file` field is the only hint,
+    and extensions are frequently reported as inline.
+  - A/B testing and session-replay tools that inject styled widgets.
+level: low
+tags:
+  - attack.credential_access
+  - attack.collection
+  - attack.t1056.003
+  - attack.t1185
+---
+title: What None of the Hook Rules Catch (Coverage Statement)
+id: f93c2057-8b41-4de6-a712-6d0e4f1b8c23
+status: experimental
+description: |
+  Not a detection. This document records, in the same place as the rules, what a
+  browser hook can do that the three rules above do NOT see — so a coverage
+  heatmap built from this directory does not overstate what is covered.
+
+  1. **Delivery is out of scope.** The hook must already be executing. How it got
+     there — a stored XSS in a support queue, an admin page rendering untrusted
+     text, a malicious browser extension, an AI agent rendering tool output — is a
+     different detection problem entirely, and nothing here addresses it.
+
+  2. **TLS without inspection defeats the network rules.** If no proxy inspects
+     the response body, the file rule never sees the payload; if none inspects the
+     request, the beacon rule sees a hostname and a byte count.
+
+  3. **A WebSocket transport is not covered.** The beacon rule keys on a periodic
+     text/plain POST. BeEF and WRAITH use a WebSocket, which produces one long
+     connection and no repeating POSTs; a hook built that way needs a rule keyed
+     on WS upgrade patterns, which this file does not contain.
+
+  4. **The `lots` transport splits the traffic across two unrelated hosts.**
+     Tasking is READ from a CORS-enabled trusted host (an avatar CDN, a raw-content
+     host), which looks exactly like a page loading an asset. Nothing in these
+     rules correlates that read with the write that follows it.
+
+  5. **Loot exfiltration is bounded only by the page.** `storage` returns whatever
+     the single-page application parked in localStorage, which in practice is often
+     a bearer token — and a stolen bearer token is used from the attacker's own
+     host, where none of these rules are looking.
+
+  6. **An overlay credential never touches the identity provider.** The `overlay`
+     module harvests what the victim TYPES, on the real origin, inside a closed
+     shadow root. There is no failed sign-in to alert on, no new-device notice, no
+     impossible travel — the authentication logs stay silent because no
+     authentication was attempted. The CSP rule above only fires where CSP
+     reporting is deployed, and it fires AFTER the fact. The honest position is
+     that the host-side evidence is a response body or a DOM dump, which is why
+     this technique's main detection content is YARA
+     (detection/yara/browser_hook_overlay.yar) and not Sigma.
+
+  7. **What the overlay does NOT do is the part worth telling a defender.** A typed
+     credential is a static secret. It does not survive a FIDO2/WebAuthn/passkey
+     deployment, and it does not beat MFA — `mirror`, which rides the live session,
+     is the module that does, and it is covered by rule 2 above. An
+     origin-bound-credential rollout makes this entire module close to worthless,
+     which is a stronger statement than any rule in this file.
+
+  8. **The strongest defences are not detections.** A strict CSP that pins
+     `script-src` and `connect-src` stops the hook from loading or from calling
+     home. HttpOnly on session cookies does not stop `mirror`, which is the point:
+     the defence that works there is short session lifetimes, re-authentication for
+     sensitive pages, and binding sessions to a client certificate or a device.
+references:
+  - pkg/browserhook/browserhook.go
+  - https://attack.mitre.org/techniques/T1185/
+author: raccoons-den (paired detection)
+date: 2026/10/07
+logsource:
+  category: coverage_statement
+detection:
+  never_fires:
+    coverage_statement: 'browserhook'
+  condition: never_fires
+falsepositives:
+  - This rule is documentation and is not intended to fire.
+level: informational
+tags:
+  - attack.collection
+  - attack.t1185

@@ -1,0 +1,164 @@
+title: Outlook COM Automation by a Non-Outlook Process (Internal Spear-Phish)
+id: 9c4d7e02-1a63-4f8b-b5e1-7d0c8a2f6b13
+status: experimental
+description: |
+  Detects the `outlook-send` primitive (bof-src/outlook + pkg/bof/outlookbof):
+  an implant driving the logged-on user's own Outlook profile through the OLE
+  Automation / COM object model to compose and Send() a mail as that user
+  (MITRE T1534). CoCreateInstance("Outlook.Application") on a machine where
+  Outlook is not already running makes DCOM launch outlook.exe as a COM local
+  server with the "-Embedding" switch, parented to the DCOM launcher
+  (svchost.exe -k DcomLaunch) rather than explorer.exe — and the automating
+  process itself loads the Outlook object-model / MAPI DLLs into an image that
+  is not part of Office.
+  Two independent tells are modelled: (1) outlook.exe started with -Embedding
+  by an anomalous chain, and (2) a NON-Office process loading the Outlook
+  object model (MSOUTL.OLB / OLMAPI32.DLL / MAPI32.DLL / EMSMDB32.DLL) — the
+  fingerprint of programmatic access from a foreign host process.
+references:
+  - bof-src/outlook/outlook-send.c
+  - bof-src/outlook/README.md
+  - pkg/bof/outlookbof/outlookbof.go
+  - controller/outlooksend.go
+  - https://attack.mitre.org/techniques/T1534/
+author: raccoons-den (paired detection)
+date: 2026/09/22
+# SCHEMA CAVEAT: image_load keys on Sysmon EventID 7 (ImageLoaded) and
+# process_creation on EventID 1. Some Office add-in hosts and integration tools
+# legitimately automate Outlook — baseline your estate's automation clients and
+# exclude them. -Embedding launched by DcomLaunch is normal for USER-initiated
+# COM; the fidelity comes from the FOREIGN loader image, not -Embedding alone.
+logsource:
+  product: windows
+  category: image_load
+detection:
+  # A process that is NOT part of Office loading the Outlook object model / MAPI.
+  outlook_object_model:
+    ImageLoaded|endswith:
+      - '\MSOUTL.OLB'
+      - '\OLMAPI32.DLL'
+      - '\MAPI32.DLL'
+      - '\EMSMDB32.DLL'
+      - '\MSMAPI32.DLL'
+  office_hosts:
+    Image|contains:
+      - '\Microsoft Office\'
+      - '\Microsoft\Office\'
+    Image|endswith:
+      - '\outlook.exe'
+      - '\OSPPSVC.EXE'
+      - '\MSOSYNC.EXE'
+  condition: outlook_object_model and not office_hosts
+fields:
+  - Image
+  - ImageLoaded
+  - ParentImage
+  - CommandLine
+  - User
+  - ProcessId
+falsepositives:
+  - Sanctioned Outlook add-in hosts and mail-integration/automation tooling
+  - Backup/archival and e-discovery agents that bind the Outlook object model
+level: high
+tags:
+  - attack.t1534
+  - attack.lateral_movement
+---
+title: Outlook COM Local Server Launched with -Embedding by Anomalous Parent
+id: 5b8f1a37-6e2c-45d9-9a04-3c7e6b1d820f
+status: experimental
+description: |
+  Companion process_creation view for outlook_com_automation: outlook.exe
+  started as a COM local server ("-Embedding") when the parent is NOT the DCOM
+  launcher or the interactive shell — i.e. programmatic activation driven by a
+  suspicious ancestor rather than the user opening Outlook.
+references:
+  - bof-src/outlook/outlook-send.c
+  - https://attack.mitre.org/techniques/T1534/
+author: raccoons-den (paired detection)
+date: 2026/09/22
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  outlook_embedding:
+    Image|endswith: '\outlook.exe'
+    CommandLine|contains: '-Embedding'
+  normal_launcher:
+    ParentImage|endswith:
+      - '\svchost.exe'      # DcomLaunch (expected for USER-initiated COM too)
+      - '\explorer.exe'
+  suspicious_parent:
+    ParentImage|contains:
+      - '\Temp\'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\rundll32.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\mshta.exe'
+  condition: outlook_embedding and (suspicious_parent or not normal_launcher)
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - User
+falsepositives:
+  - User-initiated COM automation from sanctioned tooling launched via DcomLaunch
+level: medium
+tags:
+  - attack.t1534
+  - attack.lateral_movement
+---
+title: Outlook object model loaded by a script host or temp-directory binary (high fidelity)
+id: c58d7142-93b6-4e20-8a71-6f0d3e49b5c7
+status: experimental
+description: |
+  The narrow half of the Outlook-COM detection: MAPI / the Outlook object model
+  loaded into a script host, a LOLBIN or a binary running out of a temp/public
+  directory. That is the `outlook-send` BOF's shape (bof-src/outlook), where the
+  send happens through IDispatch late-binding inside whatever process the
+  operator already has.
+
+  Split out because the selection sat unreferenced in the sibling rule, so the
+  distinction it encodes was never actually applied.
+references:
+  - bof-src/outlook/README.md
+  - https://attack.mitre.org/techniques/T1534/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.lateral_movement
+  - attack.t1534
+logsource:
+  category: image_load
+  product: windows
+detection:
+  outlook_object_model:
+    ImageLoaded|endswith:
+      - '\MSOUTL.OLB'
+      - '\OLMAPI32.DLL'
+      - '\MAPI32.DLL'
+      - '\EMSMDB32.DLL'
+      - '\MSMAPI32.DLL'
+  foreign_host:
+    Image|contains:
+      - '\Temp\'
+      - '\AppData\Local\Temp\'
+      - '\Users\Public\'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\rundll32.exe'
+      - '\dllhost.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\mshta.exe'
+  condition: outlook_object_model and foreign_host
+fields:
+  - Image
+  - ImageLoaded
+  - User
+falsepositives:
+  - Mail-enabled line-of-business tooling hosted in dllhost or a script host; allowlist the specific image
+level: high

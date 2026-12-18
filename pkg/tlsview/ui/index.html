@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TLS Intercept</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <span class="brand"><span id="link-dot" class="dot"></span>TLS&nbsp;Intercept</span>
+  <input id="filter" type="search" placeholder="Filter&hellip;" autocomplete="off" spellcheck="false">
+  <button id="btn-pause" type="button">Pause</button>
+  <button id="btn-clear" type="button">Clear</button>
+  <button id="btn-all" type="button" class="active">All Sessions</button>
+  <button id="btn-rules" type="button">Rules</button>
+  <span id="status" class="status"></span>
+</header>
+
+<main class="layout">
+
+  <aside class="sessions" aria-label="Sessions">
+    <h2>Sessions</h2>
+    <ul id="session-list"></ul>
+  </aside>
+
+  <section class="center">
+    <div class="table-wrap" id="table-wrap">
+      <table class="rows">
+        <thead>
+          <tr>
+            <th class="c-time">Time</th>
+            <th class="c-pid">PID</th>
+            <th class="c-conn">Conn</th>
+            <th class="c-dir">Dir</th>
+            <th class="c-proto">Proto</th>
+            <th class="c-host">Host</th>
+            <th class="c-size">Size</th>
+            <th class="c-summary">Summary</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty-hint" class="hint">
+        Waiting for an agent. Start a process with
+        <code>LD_PRELOAD=/path/libtlscapture.so</code> and its TLS plaintext appears here.
+      </p>
+    </div>
+
+    <div id="detail" class="detail hidden">
+      <div class="detail-bar">
+        <span id="detail-meta" class="meta"></span>
+        <span class="spacer"></span>
+        <button id="tab-parsed" type="button" class="tab active">Parsed</button>
+        <button id="tab-text" type="button" class="tab">Text</button>
+        <button id="tab-hex" type="button" class="tab">Hex</button>
+        <button id="detail-close" type="button" class="icon" title="Close">&times;</button>
+      </div>
+      <div id="detail-body" class="detail-body"></div>
+    </div>
+  </section>
+
+  <aside id="rules-panel" class="rules hidden" aria-label="Tamper rules">
+    <h2>
+      Tamper Rules
+      <button id="rules-close" type="button" class="icon" title="Close">&times;</button>
+    </h2>
+    <ul id="rule-list"></ul>
+    <button id="rule-add" type="button" class="wide">+ Add Rule</button>
+
+    <form id="rule-form" class="rule-form hidden">
+      <h3 id="rule-form-title">Edit Rule</h3>
+      <input type="hidden" id="rule-id">
+      <label>Name<input id="rule-name" type="text" placeholder="IP replace demo"></label>
+      <label>Direction
+        <select id="rule-direction">
+          <option value="in">Inbound (process reads)</option>
+          <option value="out">Outbound (process writes)</option>
+        </select>
+      </label>
+      <label>Action
+        <select id="rule-action">
+          <option value="modify">Modify</option>
+          <option value="drop">Drop</option>
+          <option value="delay">Delay</option>
+        </select>
+      </label>
+      <label>Target
+        <input id="rule-target" type="text" placeholder="host:port regex, optional">
+      </label>
+      <label>Pattern
+        <input id="rule-pattern" type="text" placeholder="(\d+\.\d+\.\d+\.\d+)" spellcheck="false">
+      </label>
+      <label id="wrap-replace">Replace
+        <input id="rule-replace" type="text" placeholder="1337 injected :D" spellcheck="false">
+      </label>
+      <label id="wrap-delay" class="hidden">Delay (ms)
+        <input id="rule-delay" type="number" min="1" max="60000" value="250">
+      </label>
+      <label>Limit
+        <input id="rule-limit" type="number" min="0" value="0">
+        <small>0 means unlimited</small>
+      </label>
+      <p id="rule-error" class="error hidden"></p>
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="rule-cancel">Cancel</button>
+      </div>
+      <p class="note">
+        Patterns use PCRE shorthands such as <code>\d</code>; the viewer
+        translates them to POSIX classes before sending them to the agent.
+        A rule that changes the length of an HTTP body has its
+        <code>Content-Length</code> corrected automatically.
+      </p>
+    </form>
+  </aside>
+
+</main>
+
+<script src="app.js"></script>
+<script src="highlight.js"></script>
+<script src="diff.js"></script>
+<script src="detail.js"></script>
+<script src="rules.js"></script>
+</body>
+</html>

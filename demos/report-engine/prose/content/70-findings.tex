@@ -1,0 +1,32 @@
+\section{Findings}
+\label{sec:findings}
+
+Findings are generated from the engagement's findings register, ordered by
+severity. Each carries the identifier the register assigned it, so this chapter
+and the register can never disagree --- a finding is edited in
+Report~\textbf{>}~Findings and then taken over by Sync, not in the text below.
+
+Two notes for reading them: a severity describes the weakness, not its worth in
+every environment; and a finding with severity \emph{Info} is not necessarily a
+weakness in this report --- \rdAssessment-005 is a control that worked, and it
+is here because a report naming only defects withholds from the defending side
+what it needs to keep.
+
+\input{generated/findings}
+
+\finding{}{medium}{Process: service accounts have no owner}
+  {This is a process observation and does not come from the technical register.
+   For none of the three service accounts touched during the engagement was it
+   possible to establish which team owns the lifecycle --- who sets the
+   password, who decides on group membership, and who notices when the account
+   is no longer needed. \rdAssessment-001 is technically fixed in an hour;
+   without an owner the same weakness reappears at the next rollout.}
+  {\item Three of three service accounts examined had no named owner.
+   \item The password of \texttt{svc\_t24\_batch} had, according to the white
+   cell, been unchanged for more than four years at the time of the engagement.}
+  {\item \textbf{T1078} --- Valid Accounts (as the cause, not as a technique of
+   the engagement)}
+  {\item Record an accountable owner in configuration management for every
+   account with a service principal name.
+   \item Fold rotation and group membership into the existing access
+   recertification rather than tracking them separately.}

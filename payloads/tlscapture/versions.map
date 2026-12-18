@@ -1,0 +1,43 @@
+#
+# Symbol version + export control for the capture library (Linux / GNU ld).
+#
+# Two jobs:
+#
+#  1. GnuTLS versions its exported symbols, so a client binds
+#     gnutls_record_recv@GNUTLS_3_4 rather than the bare name. An unversioned
+#     definition in a preloaded object does not satisfy that reference, so the
+#     loader quietly binds to libgnutls and the hook never runs. The .symver
+#     directives in the source, combined with the GNUTLS_3_4 node here, give our
+#     definitions the matching version so they win. These stay @@ (default), so
+#     unversioned GnuTLS builds keep working too.
+#
+#  2. Everything that is NOT a public interposer is forced local. Only the real
+#     library symbol names the dynamic linker must see to bind host callers to
+#     our hooks stay global; the internal implementation (its helpers, the frame
+#     and rule engine, the transport) never appears in the delivered object's
+#     dynamic symbol table. This keeps the artifact free of any internal symbol
+#     names a defender could fingerprint. "local: *;" catches every symbol not
+#     named in a global list, in any node.
+#
+
+GNUTLS_3_4 {
+  global:
+    gnutls_record_recv;
+    gnutls_record_send;
+    gnutls_bye;
+};
+
+BASE {
+  global:
+    # OpenSSL / LibreSSL
+    SSL_read; SSL_write; SSL_read_ex; SSL_write_ex; SSL_peek;
+    SSL_shutdown; SSL_free;
+    # NSS / NSPR
+    PR_Read; PR_Write; PR_Close; PR_Send; PR_Recv; SSL_ImportFD;
+    # mbedTLS
+    mbedtls_ssl_read; mbedtls_ssl_write; mbedtls_ssl_close_notify; mbedtls_ssl_free;
+    # wolfSSL
+    wolfSSL_read; wolfSSL_write; wolfSSL_shutdown; wolfSSL_free;
+  local:
+    *;
+};

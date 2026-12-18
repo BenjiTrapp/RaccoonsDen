@@ -1,0 +1,328 @@
+{
+  "note": "Conformance vectors for the Linux families' PURE decisions and operator-facing strings (pkg/command/persist_apply_linux.go, persist_verdict.go). NORMATIVE: an implementation is correct when it folds every `combined_verdicts` pair the same way, reads every `occupancy_from_systemctl_cat` outcome to the same two facts, joins every `occupancy_details` pair the same way, applies the same `parameter_defaults`, and produces the `error_strings`. The `scan_rules` are prose and are checked by the families' own tests. WHAT IS PINNED AND WHAT IS NOT: these two families are mostly I/O over the pure layer persist-apply-vectors.json already covers. What is NOT I/O is the handful of DECISIONS those calls feed, and every one returns a plausible answer when it is wrong — nothing crashes, an operator simply reads a verdict that is not true. PRESENT AND ABSENT TOGETHER IS UNKNOWN, not \"mostly there\": one install can leave several artefacts, and either single verdict would tell the operator a cleanup finished or never started. A FAILED OCCUPANCY PROBE REPORTS OCCUPIED, not free. If `systemctl cat` fails with anything other than systemd's own \"No files found for \u003cname\u003e.service.\" sentence, the search that would let anybody say the name is free never ran. A false \"occupied\" costs the operator a rename; a false \"free\" means installing over somebody else's unit and then deleting it during cleanup. THE SENTINEL IS THE EXACT SENTENCE FOR THIS NAME, trailing full stop included — two rows prove an unanchored check would fall through to the stat fallback, which is the unsafe direction. systemctl's STDERR IS COLLAPSED TO ONE LINE, measured rather than tidy: systemd's \"Failed to connect to bus\" prints TWICE, because it retries once internally, and that interior newline would otherwise reach a single-line locate reply. THE OCCUPANCY DETAIL IS NOT RUN THROUGH withOccupiedLocator: that generic \"; occupied by X\" would assert a collision AT the fallback path even in the could-not-ask case. EVERY PARAMETER HAS A FALLBACK, because `persist apply` is directly invocable — and scope defaults to USER, so a bare invocation installs something that works rather than something that fails on privilege. AN UNMARKED FILE IS STILL A SCAN HIT in both families: a third party's unit or profile is reported as present-and-unmarked, which is what lets the console tell our artefacts from theirs. Dropping it would hide the collision. WHAT THIS FILE DOES NOT DEFINE: whether any file exists, which is host state; the renderers and refusals, which are persist-apply-vectors.json's; and the wire encodings, which are persistwire's. Regenerate with: go test ./pkg/command/ -run TestLinuxFamilyVectorsFileIsCurrent -update-linuxfam",
+  "constants": {
+    "empty_descriptor_verdict": "unknown",
+    "failed_probe_reports": "occupied",
+    "name_default": "dbus-session-bridge",
+    "no_such_unit_sentinel": "No files found for \u003cname\u003e.service.",
+    "payload_default": "/var/lib/.dbus/dbus-broker",
+    "profile_default": "bashrc",
+    "profile_file_mode": "0644",
+    "profile_kind": "slot",
+    "sentinel_is_anchored": true,
+    "stderr_whitespace_collapsed": true,
+    "systemd_kind": "discrete",
+    "systemd_scope_default": "user",
+    "unit_dir_mode": "0755",
+    "unit_file_mode": "0644",
+    "unmarked_file_is_a_hit": true
+  },
+  "systemctl_scope_args": [
+    {
+      "scope": "user",
+      "args": [
+        "--user"
+      ],
+      "why": "the per-user instance, which needs no root"
+    },
+    {
+      "scope": "system",
+      "args": [
+        "--system"
+      ],
+      "why": "the system instance"
+    },
+    {
+      "scope": "",
+      "args": [
+        "--system"
+      ],
+      "why": "ANYTHING THAT IS NOT \"user\" IS SYSTEM, including the empty string. Recorded because it looks like a default and is a FALLTHROUGH: the callers default scope to \"user\" before they get here, so this branch is reachable only from a scope the path builder would already have refused"
+    },
+    {
+      "scope": "nonsense",
+      "args": [
+        "--system"
+      ],
+      "why": "the same fallthrough"
+    }
+  ],
+  "combined_verdicts": [
+    {
+      "saw_present": true,
+      "saw_absent": false,
+      "verdict": "present",
+      "why": "every artefact is still there"
+    },
+    {
+      "saw_present": false,
+      "saw_absent": true,
+      "verdict": "absent",
+      "why": "every artefact is gone"
+    },
+    {
+      "saw_present": true,
+      "saw_absent": true,
+      "verdict": "unknown",
+      "why": "PARTIALLY THERE IS UNKNOWN, not \"mostly there\". One install can leave several artefacts, and either single verdict would tell the operator a cleanup finished or never started"
+    },
+    {
+      "saw_present": false,
+      "saw_absent": false,
+      "verdict": "absent",
+      "why": "nothing seen at all reads as ABSENT, reachable only from an empty loop — the callers refuse an empty descriptor before they get here, so this is the shape of the fallthrough rather than a reachable answer"
+    }
+  ],
+  "occupancy_from_systemctl_cat": [
+    {
+      "name": "dbus-session-bridge",
+      "systemctl_ok": true,
+      "stdout": "# /etc/systemd/system/dbus-session-bridge.service\n[Unit]\nDescription=x\n",
+      "stderr": "",
+      "err_text": "",
+      "fallback_path": "",
+      "fallback_exists": false,
+      "occupied": true,
+      "detail": "occupied by /etc/systemd/system/dbus-session-bridge.service",
+      "why": "THE DETAIL IS THE FIRST `# ` LINE, which is how systemctl prints the path above a unit body — so the operator is told WHICH file occupies the name"
+    },
+    {
+      "name": "dbus-session-bridge",
+      "systemctl_ok": true,
+      "stdout": "[Unit]\nDescription=x\n",
+      "stderr": "",
+      "err_text": "",
+      "fallback_path": "",
+      "fallback_exists": false,
+      "occupied": true,
+      "detail": "occupied by dbus-session-bridge.service",
+      "why": "systemctl succeeded but printed no path header: still occupied, because it found SOMETHING, just without a path this reader can parse out"
+    },
+    {
+      "name": "dbus-session-bridge",
+      "systemctl_ok": false,
+      "stdout": "",
+      "stderr": "No files found for dbus-session-bridge.service.\n",
+      "err_text": "",
+      "fallback_path": "/home/op/.config/systemd/user/dbus-session-bridge.service",
+      "fallback_exists": false,
+      "occupied": false,
+      "detail": "",
+      "why": "THE ONE SENTENCE THAT MEANS FREE. The name is free as far as systemd is concerned and nothing sits at the path this family would write to"
+    },
+    {
+      "name": "dbus-session-bridge",
+      "systemctl_ok": false,
+      "stdout": "",
+      "stderr": "No files found for dbus-session-bridge.service.\n",
+      "err_text": "",
+      "fallback_path": "/home/op/.config/systemd/user/dbus-session-bridge.service",
+      "fallback_exists": true,
+      "occupied": true,
+      "detail": "occupied by /home/op/.config/systemd/user/dbus-session-bridge.service",
+      "why": "systemd knows nothing about the name, but a FILE is already at the path — a genuine collision systemd cannot see, because the unit was never loaded"
+    },
+    {
+      "name": "dbus-session-bridge",
+      "systemctl_ok": false,
+      "stdout": "",
+      "stderr": "Failed to connect to bus: No such file or directory\nFailed to connect to bus: No such file or directory\n",
+      "err_text": "exit status 1",
+      "fallback_path": "/home/op/.config/systemd/user/dbus-session-bridge.service",
+      "fallback_exists": false,
+      "occupied": true,
+      "detail": "could not determine occupancy, refusing conservatively (systemctl cat: Failed to connect to bus: No such file or directory Failed to connect to bus: No such file or directory)",
+      "why": "THE MEASURED DOUBLE PRINT: systemd retries once internally, so this failure arrives TWICE with a newline between the copies. It is collapsed to one line, because an interior newline would otherwise reach a single-line locate reply. And it reports OCCUPIED: the broad search never ran, so nobody may say the name is free"
+    },
+    {
+      "name": "dbus-session-bridge",
+      "systemctl_ok": false,
+      "stdout": "",
+      "stderr": "",
+      "err_text": "exec: \"systemctl\": executable file not found in $PATH",
+      "fallback_path": "/home/op/.config/systemd/user/dbus-session-bridge.service",
+      "fallback_exists": false,
+      "occupied": true,
+      "detail": "could not determine occupancy, refusing conservatively (systemctl cat: exec: \"systemctl\": executable file not found in $PATH)",
+      "why": "WITH NO STDERR AT ALL the error's own text is used, so the reason is never an empty parenthesis"
+    },
+    {
+      "name": "dbus-session-bridge",
+      "systemctl_ok": false,
+      "stdout": "",
+      "stderr": "No files found for some-other-unit.service.\n",
+      "err_text": "",
+      "fallback_path": "/home/op/.config/systemd/user/dbus-session-bridge.service",
+      "fallback_exists": false,
+      "occupied": true,
+      "detail": "could not determine occupancy, refusing conservatively (systemctl cat: No files found for some-other-unit.service.)",
+      "why": "THE ANCHOR, AND THE UNSAFE DIRECTION IT CLOSES: the phrase is there but for a DIFFERENT unit, so this is not systemd's answer about ours. An unanchored check would read it as a genuine miss and report the name free"
+    },
+    {
+      "name": "dbus-session-bridge",
+      "systemctl_ok": false,
+      "stdout": "",
+      "stderr": "No files found for dbus-session-bridge.service",
+      "err_text": "",
+      "fallback_path": "/home/op/.config/systemd/user/dbus-session-bridge.service",
+      "fallback_exists": false,
+      "occupied": true,
+      "detail": "could not determine occupancy, refusing conservatively (systemctl cat: No files found for dbus-session-bridge.service)",
+      "why": "AND THE TRAILING FULL STOP IS PART OF THE ANCHOR. Without it this does not match, so it falls into the conservative branch — which is the safe side, and is recorded so a port does not \"helpfully\" loosen it"
+    }
+  ],
+  "occupancy_details": [
+    {
+      "reason": "systemd-unit location creatable",
+      "detail": "",
+      "text": "systemd-unit location creatable",
+      "why": "with nothing to add the reason is returned unchanged"
+    },
+    {
+      "reason": "systemd-unit location creatable",
+      "detail": "occupied by /etc/x.service",
+      "text": "systemd-unit location creatable; occupied by /etc/x.service",
+      "why": "joined with \"; \", so a single-line reply carries both facts"
+    },
+    {
+      "reason": "scope=system needs root",
+      "detail": "could not determine occupancy, refusing conservatively (systemctl cat: x)",
+      "text": "scope=system needs root; could not determine occupancy, refusing conservatively (systemctl cat: x)",
+      "why": "THE CASE withOccupiedLocator WOULD GET WRONG: its generic \"; occupied by X\" would assert a collision AT the fallback path, when the honest fact is that the search allowing anybody to say that never ran"
+    }
+  ],
+  "parameter_defaults": [
+    {
+      "family": "systemd-unit",
+      "param": "payload",
+      "default": "/var/lib/.dbus/dbus-broker",
+      "why": "the console supplied nothing, so the implant copies ITSELF in rather than refusing outright. No longer the technique's identity — the catalogue carries that — only a last-resort default"
+    },
+    {
+      "family": "systemd-unit",
+      "param": "name",
+      "default": "dbus-session-bridge",
+      "why": "and the same for the unit name"
+    },
+    {
+      "family": "systemd-unit",
+      "param": "scope",
+      "default": "user",
+      "why": "USER, NOT SYSTEM: the default needs no root, so a bare `persist apply` installs something that works rather than something that fails on privilege"
+    },
+    {
+      "family": "systemd-unit",
+      "param": "description",
+      "default": "",
+      "why": "empty, and systemdUnitContent then substitutes its own plausible sentence — so the default lives in the renderer, not here"
+    },
+    {
+      "family": "systemd-unit",
+      "param": "marker",
+      "default": "",
+      "why": "empty means no marker is appended at all, which is a third party's shape"
+    },
+    {
+      "family": "shell-profile",
+      "param": "payload",
+      "default": "/var/lib/.dbus/dbus-broker",
+      "why": "the same self-copy fallback"
+    },
+    {
+      "family": "shell-profile",
+      "param": "profile",
+      "default": "bashrc",
+      "why": "bashrc, not zshrc: the reference's choice, and a port that picked the other would edit a different file for the same command"
+    },
+    {
+      "family": "shell-profile",
+      "param": "marker",
+      "default": "",
+      "why": "…"
+    }
+  ],
+  "error_strings": [
+    {
+      "name": "no-artefacts",
+      "text": "no artefacts in descriptor",
+      "why": "BOTH families refuse an empty descriptor with an error AND the UNKNOWN verdict — there is nothing to look for, which is not the same as having looked and found nothing"
+    },
+    {
+      "name": "systemd-wrong-kind",
+      "text": "/x: systemd-unit only produces discrete artefacts, got \"slot\"",
+      "why": "a descriptor claiming a kind this family never writes is refused rather than acted on: removing a discrete artefact means DELETING and removing a slot means RESTORING, so acting on the wrong one destroys the wrong thing"
+    },
+    {
+      "name": "profile-wrong-kind",
+      "text": "/x: shell-profile only produces slot artefacts, got \"discrete\"",
+      "why": "and the mirror image"
+    },
+    {
+      "name": "revert-incomplete",
+      "text": "revert incomplete: a; b",
+      "why": "a revert COLLECTS its problems and carries on to the next artefact, rather than stopping at the first — leaving as little behind as it can is the goal, and the operator gets every reason at once"
+    },
+    {
+      "name": "profile-line-moved",
+      "text": "/x: our line is not where install left it — changed since install, refusing to rewrite it",
+      "why": "THE CONSERVATIVE HALF OF revert: the file is somebody's own, so a shape the install would not have produced means \"cannot safely tell what changed\", never licence to guess"
+    },
+    {
+      "name": "profile-rest-changed",
+      "text": "/x: content besides our line no longer matches what install recorded — changed since install, refusing to rewrite it",
+      "why": "and the same refusal when the line IS where it was but the rest of the file moved — which is what the recorded hash is for"
+    },
+    {
+      "name": "unit-written-no-systemctl",
+      "text": "unit written to /x: but systemctl is not available",
+      "why": "THE FILE IS REAL FROM THAT POINT ON, so every later failure names it. A descriptor that disagrees with its own error text is one the teardown ledger cannot act on, which is worse than the activation failure itself"
+    }
+  ],
+  "scan_rules": [
+    {
+      "family": "systemd-unit",
+      "rule": "the USER directory is searched first, then /etc/systemd/system",
+      "why": "the order is the output's order, and a console showing the first hit shows the one an unprivileged install would have made"
+    },
+    {
+      "family": "systemd-unit",
+      "rule": "only *.service files, never directories",
+      "why": "that is what apply writes"
+    },
+    {
+      "family": "systemd-unit",
+      "rule": "a file with no marker is still a HIT, with an empty marker",
+      "why": "a third party's unit is reported as present-and-unmarked, which is what lets the console tell our artefacts from theirs — dropping it would hide the collision"
+    },
+    {
+      "family": "systemd-unit",
+      "rule": "a missing directory is not a problem; any other read error is",
+      "why": "an absent user unit directory is the ordinary case on a host with no units"
+    },
+    {
+      "family": "systemd-unit",
+      "rule": "with no $HOME the user directory is skipped AND reported as a problem",
+      "why": "the system directory is still searched, so the scan returns hits AND an error — a partial answer labelled as partial"
+    },
+    {
+      "family": "shell-profile",
+      "rule": "with no $HOME it refuses outright, with no hits",
+      "why": "AN ASYMMETRY WITH systemd-unit, measured: this family has no path that does not start at $HOME, so there is nothing to return a partial answer about"
+    },
+    {
+      "family": "shell-profile",
+      "rule": "EVERY marked line is its own hit, at the same locator",
+      "why": "a profile can carry several of our lines from several installs, and each marker has to reach the console separately"
+    },
+    {
+      "family": "shell-profile",
+      "rule": "a profile with NO marked line is one hit with an empty marker",
+      "why": "the file exists and is a place we would install, so the console must see it — the same reason an unmarked unit is still a hit"
+    },
+    {
+      "family": "shell-profile",
+      "rule": "a missing profile file is skipped entirely",
+      "why": "nothing at that locator to report, which is different from a file with no marker"
+    }
+  ]
+}

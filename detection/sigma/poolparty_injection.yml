@@ -1,0 +1,86 @@
+title: Thread-Pool Execution / PoolParty Injection
+id: 3e36a504-2ffe-4f2c-91e2-34209e453fb5
+status: experimental
+description: |
+  Detects thread-pool-driven code execution — the local poolexec BOF
+  (bof-src/poolexec), the remote PoolParty family (armory catalog pointer,
+  pkg/bof/armory/catalog.go), and the remote shellcode-less DLL-injection
+  variant (bof-src/dllparty: duplicate the target's TpWorkerFactory handle →
+  NtQueryInformationWorkerFactory → read the remote TP_POOL → write a crafted
+  TP_DIRECT whose .Callback is LoadLibraryA → NtSetIoCompletion so an existing
+  pool worker performs the load). All launder the payload's start address: work is
+  dispatched by an ntdll pool worker (ntdll!TppWorkerThread), so the executing
+  thread's start address is NOT the payload buffer the way CreateThread /
+  CreateRemoteThread would show it. The shared tell is a pool-worker thread
+  executing a callback that lives in PRIVATE / unbacked RWX memory. The remote
+  PoolParty variants additionally manipulate ANOTHER process's thread-pool state:
+  a duplicated worker-factory handle, NtSetInformationWorkerFactory, or a write
+  into a remote TP_IO / TP_ALPC / TP_JOB / TP_DIRECT / TP_TIMER queue.
+  CreateRemoteThread / QueueUserAPC rules are blind here by design; complements
+  bof_process_injection.yml.
+references:
+  - bof-src/poolexec/README.md
+  - bof-src/dllparty/README.md
+  - pkg/bof/armory/catalog.go
+  - https://github.com/SafeBreach-Labs/PoolParty
+  - https://attack.mitre.org/techniques/T1055/
+author: raccoons-den (paired detection)
+date: 2026/09/07
+# SCHEMA CAVEAT: the fields below model an EDR thread-start / memory-region /
+# native-API schema and are ILLUSTRATIVE — map them to your sensor. Stock Sysmon
+# has no thread-start-address-vs-region telemetry and does not log the
+# NtSetInformationWorkerFactory / worker-factory-handle path, so this will NOT
+# fire against it as written.
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  # A thread-pool worker running a callback that sits in private/unbacked RX
+  # memory (local poolexec OR remote PoolParty). StartAddress resolves into
+  # ntdll (TppWorkerThread) yet the executing callback frame is private-RX.
+  pool_worker_private_exec:
+    StartFunction|contains: 'TppWorkerThread'
+    CallbackRegionType:
+      - 'PRIVATE'
+      - 'MEM_PRIVATE'
+    CallbackRegionProtect|contains:
+      - 'RWX'
+      - 'EXECUTE_READWRITE'
+      - 'EXECUTE_READ'
+  # Remote thread-pool state manipulation (worker-factory reconfigured on a
+  # handle whose owning process differs from the caller — see description).
+  remote_worker_factory:
+    ApiName|contains:
+      - 'NtSetInformationWorkerFactory'
+      - 'NtQueryInformationWorkerFactory'
+      - 'NtSetIoCompletion'
+      - 'ZwSetIoCompletion'
+      - 'TpAllocWork'
+      - 'TpPostWork'
+    HandleIsRemote: true
+  # A worker-factory / IO-completion / ALPC handle duplicated into a remote proc.
+  remote_tp_handle:
+    ObjectType|contains:
+      - 'TpWorkerFactory'
+      - 'IoCompletion'
+      - 'ALPC Port'
+    GrantedAccess|contains:
+      - 'WORKER_FACTORY_ALL_ACCESS'
+      - '0x000f00ff'
+  condition: pool_worker_private_exec or remote_worker_factory or remote_tp_handle
+falsepositives:
+  - .NET / RPC / Winsock and many system services drive real work through the
+    thread pool from module-backed callbacks — require the private/unbacked-RX
+    callback region, not thread-pool use alone.
+  - Legitimate cross-process handle duplication by debuggers / instrumentation.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1055
+  - attack.t1055.012
+fields:
+  - StartFunction
+  - CallbackRegionType
+  - CallbackRegionProtect
+  - ApiName
+  - ProcessId

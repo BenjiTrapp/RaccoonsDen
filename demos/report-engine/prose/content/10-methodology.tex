@@ -1,0 +1,100 @@
+\section{Methodology and Approach}
+
+Two frameworks were used together, because they answer different questions. A
+process framework says \emph{how} an engagement is run, governed and closed out;
+a technique taxonomy says \emph{what} was actually done once access existed.
+Using either alone leaves a gap a reader will notice: a well-governed engagement
+with no technique mapping cannot be turned into detection work, and a long list
+of techniques with no process around it cannot be assured, scoped or repeated.
+
+\subsection{Process: threat-intelligence-based ethical red teaming}
+
+The engagement follows the phase model of the TIBER-EU framework --- a public,
+freely available framework for threat-intelligence-led red teaming. It was
+written with the financial sector in mind, but its phase structure is
+sector-neutral and is used here as the engagement's spine: a preparation phase
+that establishes scope, authorisation and the threat picture; a testing phase in
+which intelligence is turned into scenarios and the scenarios are executed; and
+a closure phase in which findings are validated, remediation is planned and the
+result is shared with the people who must act on it.
+
+The phase names below are the framework's own. The illustration is this
+console's rendering of them.
+
+\begin{figure}[H]\centering
+\rdFigure{tiberphases}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \definecolor{rdchev}{HTML}{E4E8EC}
+  \foreach \i/\lab in {0/{Threat\\landscape}, 1/{Engagement\\\& scoping},
+                       2/{Intelligence\\procurement}, 3/{Threat\\intelligence},
+                       4/{Red\\teaming}, 5/{Remediation\\planning},
+                       6/{Result\\sharing}} {
+    \begin{scope}[shift={(\i*2.3,0)}]
+      \fill[rdchev] (0,0) -- (1.85,0) -- (2.3,-0.75) -- (1.85,-1.5)
+                    -- (0,-1.5) -- (0.45,-0.75) -- cycle;
+      \node[text width=1.55cm,align=center,font=\tiny] at (1.15,-0.75)
+        {\shortstack{\lab}};
+    \end{scope}}
+  \foreach \a/\b/\name in {1/2/{Preparation phase}, 3/4/{Testing phase},
+                           5/6/{Closure phase}} {
+    \draw[rdprimary,thick]
+      (\a*2.3+0.1,0.22) -- (\a*2.3+0.1,0.45) -- (\b*2.3+2.2,0.45) -- (\b*2.3+2.2,0.22);
+    \node[font=\scriptsize\bfseries,text=rdprimary]
+      at ({(\a*2.3+0.1+\b*2.3+2.2)/2},0.78) {\name};}
+\end{tikzpicture}}
+\caption{Engagement phases, after the TIBER-EU phase model.}
+\label{fig:phases}
+\end{figure}
+
+\subsection{Techniques: MITRE ATT\&CK}
+
+Every action taken during the testing phase is mapped to the MITRE ATT\&CK
+knowledge base for enterprise --- a public catalogue of adversary tactics and
+techniques derived from observed intrusions. The mapping serves the defenders
+rather than the report: a technique identifier is the unit that detection
+engineering, threat hunting and control coverage are all expressed in, so a
+finding carrying one can be turned into a hunt or a rule without a translation
+step.
+
+Two honesty constraints apply to every mapping in this document, and they are
+the difference between a useful map and a misleading one:
+
+\begin{itemize}
+  \item A technique tag records that an action \emph{corresponds} to that
+        technique. It does not assert that the action succeeded, nor that it
+        went undetected.
+  \item Technique counts are counts of actions, not of impact. A single
+        technique used once to decisive effect outranks one used fifty times and
+        blocked every time --- the tables in this report cannot express that,
+        the narrative is where it is said.
+\end{itemize}
+
+\subsection{What a red team engagement is, and is not}
+
+A red team engagement measures an organisation's ability to prevent, detect and
+respond to a determined adversary pursuing an objective. Its subject is
+therefore the whole defensive system --- technology, process and the people
+operating both --- and not a list of vulnerable hosts.
+
+This distinguishes it from penetration testing, which is the right instrument
+for a different question. A penetration test seeks \emph{coverage}: enumerate a
+defined target set and report the weaknesses found in it, with breadth as the
+measure of quality. A red team engagement seeks a \emph{path}: reach the
+objective by whichever route is cheapest for an adversary, which usually means
+declining most of the weaknesses discovered along the way because they are not
+needed. A reader who expects coverage from this document will find it thin in
+places where nothing was tested, and that is a property of the method rather
+than an omission.
+
+Two consequences follow, and both matter when deciding what to do with this
+report:
+
+\begin{itemize}
+  \item \textbf{A quiet control is not a proven control.} Where this report says
+        an action was not detected, it describes one attempt by one team in one
+        window. Absence of an alert is evidence about that attempt, not a
+        property of the control.
+  \item \textbf{An unexercised control is not reported as working.} Controls the
+        engagement never touched are named as untested where it matters, because
+        a reader will otherwise read silence as a pass.
+\end{itemize}

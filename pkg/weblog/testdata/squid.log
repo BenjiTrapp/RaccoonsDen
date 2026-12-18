@@ -1,0 +1,9 @@
+1791717754.494     17 172.26.0.6 TCP_MISS/200 1250 GET http://wl-nginx/index.html - HIER_DIRECT/172.26.0.2 text/html
+1791717754.504      1 172.26.0.6 TCP_MISS/200 281 GET http://wl-nginx/api/items? - HIER_DIRECT/172.26.0.2 application/json
+1791717754.507      1 172.26.0.6 TCP_MISS/404 424 GET http://wl-nginx/nope.html - HIER_DIRECT/172.26.0.2 text/html
+1791717754.510      0 172.26.0.6 TCP_MEM_HIT/200 1256 GET http://wl-nginx/index.html - HIER_NONE/- text/html
+1791717754.513      1 172.26.0.6 TCP_REFRESH_MODIFIED/200 280 GET http://wl-nginx/api/items? - HIER_DIRECT/172.26.0.2 application/json
+1791717754.515      0 172.26.0.6 TCP_MISS/404 424 GET http://wl-nginx/nope.html - HIER_DIRECT/172.26.0.2 text/html
+1791717754.518      0 172.26.0.6 TCP_MEM_HIT/200 1256 GET http://wl-nginx/index.html - HIER_NONE/- text/html
+1791717754.520      0 172.26.0.6 TCP_REFRESH_MODIFIED/200 280 GET http://wl-nginx/api/items? - HIER_DIRECT/172.26.0.2 application/json
+1791717754.523      0 172.26.0.6 TCP_MISS/404 424 GET http://wl-nginx/nope.html - HIER_DIRECT/172.26.0.2 text/html

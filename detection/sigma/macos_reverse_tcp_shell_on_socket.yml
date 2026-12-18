@@ -1,0 +1,196 @@
+title: macOS Reverse Shell — /bin/sh with stdio on a socket (scgen reverse-tcp)
+id: 8c4f1a62-93d7-4b05-a1e8-2f6c0d7b5e41
+status: experimental
+description: |
+  Paired behavioural detection for pkg/scgen's darwin/arm64 reverse-tcp payload
+  (pkg/scgen/darwin_arm64_revtcp.go). The stub is 156 bytes of position-
+  independent AArch64 that does:
+
+    fd = socket(AF_INET, SOCK_STREAM, 0)
+    connect(fd, &sockaddr_in, 16)        ← and CHECKS the result
+    dup2(fd, 0); dup2(fd, 1); dup2(fd, 2)
+    execve("/bin/sh", {"/bin/sh", NULL}, NULL)
+
+  WHY THIS IS A SEPARATE FILE FROM THE EXEC RULE, and a correction. The exec
+  rule (macos_shellcode_shell_exec.yml) predicted this file would be needed and
+  said "a reverse-TCP stub makes no exec at all". That prediction was HALF
+  WRONG: this stub does exec, and the exec is the final step. What differs is
+  the shape of it — and the difference is the whole detection:
+
+    exec payload        /bin/sh -c "<operator's command>"   → command on argv
+    reverse-tcp payload /bin/sh                             → NO arguments at all
+
+  A shell with no arguments, not attached to a terminal, is the tell. An
+  interactive shell normally has a tty; this one has a SOCKET on all three
+  standard descriptors, which is what makes it usable from the far end.
+
+  THE DURABLE OBSERVATION, which no mutation of the stub changes, because it is
+  a property of the technique rather than of the encoding:
+
+    one process, within seconds: an outbound TCP connection, then an exec of a
+    shell with no arguments, whose fd 0/1/2 point at that socket
+
+  The byte signature in detection/yara/scgen_darwin_arm64_revtcp.yar is the
+  tripwire for the lazy case. It was MEASURED at 0 false positives across 964
+  files in /bin and /usr/bin, and it was ALSO measured to miss the payload
+  entirely after a single flipped bit — both rules in that file, including the
+  hunt rule, because the flip landed inside the syscall-number encoding they
+  anchor on. pkg/fritter exists in this same tree to make exactly that kind of
+  change. So the bytes are not the durable surface; this is.
+
+  WHAT THIS RULE CANNOT SEE, stated plainly:
+
+  - IT CANNOT SEE THE dup2. Nothing in process-creation or network telemetry
+    reports "fd 1 now points at a socket". Confirming that needs file-descriptor
+    visibility — EndpointSecurity ES_EVENT_TYPE_NOTIFY_DUP, or an lsof-style
+    sweep of the pid. Without it, the rule infers the redirect from the
+    coincidence of a connection and an argument-less shell, which is an
+    inference and not an observation.
+  - A SHELL WITH NO ARGUMENTS IS NORMAL on an interactive machine. Every
+    terminal window starts one. The discriminator is the absence of a
+    controlling tty together with the outbound connection — and whether the tty
+    is visible at all depends on the telemetry source.
+  - NO LISTENER, NO SHELL. connect()'s return value is checked, so a payload
+    that dials a dead listener exits 1 and never execs. That is good for the
+    operator and bad for the defender: a failed attempt leaves only a TCP SYN
+    and a dead process, with no exec event at all. Network telemetry is the only
+    place a failed attempt is visible.
+  - macOS and arm64 only. There is no darwin/amd64 stub in pkg/scgen, and the
+    Linux reverse-tcp payload does not exist yet — when it does, its syscall
+    numbers differ (socket 41/198, dup2 33, and arm64 Linux has NO dup2 at all,
+    only dup3) and this file will not cover it.
+
+references:
+  - https://attack.mitre.org/techniques/T1059/004/  # Unix Shell
+  - https://attack.mitre.org/techniques/T1571/      # Non-Standard Port
+  - https://attack.mitre.org/techniques/T1620/      # Reflective Code Loading
+  - internal:pkg/scgen/darwin_arm64_revtcp.go
+  - internal:detection/yara/scgen_darwin_arm64_revtcp.yar
+  - internal:detection/sigma/macos_shellcode_shell_exec.yml
+author: raccoons-den (paired detection)
+date: 2026/10/15
+tags:
+  - attack.execution
+  - attack.t1059.004
+  - attack.command-and-control
+  - attack.t1571
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  # A shell invoked with NO arguments. CommandLine is the image path alone,
+  # which is what argv = {"/bin/sh", NULL} produces.
+  bare_shell:
+    Image|endswith:
+      - '/bin/sh'
+      - '/bin/bash'
+      - '/bin/zsh'
+      - '/bin/dash'
+  # Anything that looks like a normal interactive or scripted invocation is NOT
+  # this payload: -c, -i, a login dash, or a script argument.
+  filter_has_arguments:
+    CommandLine|contains:
+      - ' -c'
+      - ' -i'
+      - ' -l'
+      - ' --'
+      - '.sh'
+  # A parent that has no business spawning a shell. This list is the weak part
+  # of the rule and is meant to be tuned per environment — on a developer
+  # workstation several of these are ordinary.
+  suspicious_parent:
+    ParentImage|contains:
+      - '/tmp/'
+      - '/var/folders/'
+      - '/Users/Shared/'
+      - '/private/tmp/'
+  condition: bare_shell and not filter_has_arguments and suspicious_parent
+falsepositives:
+  - A terminal emulator starting a login shell — filtered by the argument list, but only if the telemetry records the arguments faithfully
+  - Build systems and CI runners that spawn bare shells from temporary directories
+  - Anything launched out of /var/folders by a legitimate installer
+level: high
+---
+title: macOS Outbound TCP from a Process in a Temporary or User-Writable Path
+id: 2d9e7b14-5a03-4c68-b7f2-61ac8e0d9357
+status: experimental
+description: |
+  The network half of the reverse-tcp pair. On its own this is a hunt filter
+  with a high volume: plenty of legitimate software in /var/folders talks to
+  the network. It exists to be CORRELATED with the argument-less shell above,
+  which is what the third document in this file does.
+
+  A failed attempt is visible ONLY here. Because the stub checks connect()'s
+  return value, a payload that dials a listener which is not up exits without
+  ever calling execve — so there is no process-creation event to find, and the
+  only trace is the outbound SYN from a short-lived process.
+references:
+  - https://attack.mitre.org/techniques/T1571/
+  - internal:pkg/scgen/darwin_arm64_revtcp.go
+author: raccoons-den (paired detection)
+date: 2026/10/15
+tags:
+  - attack.command-and-control
+  - attack.t1571
+logsource:
+  product: macos
+  category: network_connection
+detection:
+  outbound:
+    Initiated: 'true'
+  from_writable_path:
+    Image|contains:
+      - '/tmp/'
+      - '/var/folders/'
+      - '/Users/Shared/'
+      - '/private/tmp/'
+  filter_loopback:
+    DestinationIp|startswith:
+      - '127.'
+      - '::1'
+  condition: outbound and from_writable_path and not filter_loopback
+falsepositives:
+  - Updaters, installers and package managers that unpack into a temporary directory and then fetch
+  - Developer tooling run from a build directory
+  - Anything on a developer workstation, frankly — this arm is not deployable alone
+level: low
+---
+title: macOS Reverse Shell Confirmed — outbound connection followed by a bare shell
+id: 5e8a0c37-1f94-42db-8d60-93b7fa25e1c8
+status: experimental
+description: |
+  The correlation that makes the pair usable: the same process connects out and
+  then execs a shell with no arguments, within one minute.
+
+  WHY A CORRELATION AND NOT ONE RULE. Neither half is deployable alone — the
+  bare shell is normal on an interactive machine, and outbound traffic from
+  /var/folders is constant. Together, in one process, within seconds, they are
+  the technique. This is also why the corpus test in kitgen accepts
+  `correlation:` documents without a `detection:` key: a correlation rule does
+  no matching of its own, the rules it names do.
+
+  REST-GAP: a one-minute window is a guess, not a measurement. The stub connects
+  and execs with no delay between them, so the real interval is milliseconds —
+  the window is wide to absorb clock skew between two telemetry sources, and
+  widening it is what trades precision for noise. Measure it in your environment
+  before deploying.
+references:
+  - internal:pkg/scgen/darwin_arm64_revtcp.go
+author: raccoons-den (paired detection)
+date: 2026/10/15
+tags:
+  - attack.execution
+  - attack.t1059.004
+  - attack.command-and-control
+  - attack.t1571
+correlation:
+  type: temporal
+  rules:
+    - 2d9e7b14-5a03-4c68-b7f2-61ac8e0d9357
+    - 8c4f1a62-93d7-4b05-a1e8-2f6c0d7b5e41
+  group-by:
+    - ProcessId
+  timespan: 1m
+falsepositives:
+  - An installer that fetches and then runs a bare shell from the same temporary directory
+level: critical

@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SMB Browser</title>
+    <style>
+        /* Palette = the Evasion Builder / File Browser theme (value-only remap of
+           this page's own token names, so the SMB Browser sticky card matches its
+           sibling embed cards instead of the old GitHub-dark blue scheme). Two-tone
+           brand: --primary green (#00ff88) + --secondary teal (#00ffcc). */
+        :root {
+            --bg-dark: #0a0a0f;
+            --bg-panel: #13131c;
+            --bg-medium: #111118;
+            --border: rgba(255,255,255,0.06);
+            --text: #e0e0e0;
+            --text-muted: #a0a0b8;
+            --primary: #00ff88;
+            --primary-rgb: 0, 255, 136;
+            --secondary: #00ffcc;
+            --warning: #ffaa00;
+            --danger: #ff4466;
+            --smb: #b464ff;
+            --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Monaco', monospace;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; background: var(--bg-dark); color: var(--text);
+            font-family: var(--mono);
+            font-size: 13px; height: 100vh; display: flex; flex-direction: column;
+        }
+        a { color: var(--primary); }
+        .topbar {
+            display: flex; align-items: center; gap: 12px; padding: 8px 14px;
+            background: var(--bg-panel); border-bottom: 1px solid var(--border); flex: 0 0 auto;
+        }
+        .topbar .title { font-weight: 700; font-size: 15px; }
+        .topbar .title .tag { color: var(--smb); }
+        .topbar .grow { flex: 1; }
+        .topbar .stat { color: var(--text-muted); font-size: 12px; }
+        body.embedded .topbar .title { font-size: 13px; }
+        .btn {
+            background: var(--bg-medium); color: var(--text); border: 1px solid var(--border);
+            border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px;
+        }
+        .btn:hover { border-color: var(--primary); }
+        .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--bg-dark); }
+        .btn.danger { border-color: var(--danger); color: var(--danger); }
+        .btn:disabled { opacity: .45; cursor: not-allowed; }
+        #fb-auth-btn.signed { border-color: var(--secondary); color: var(--secondary); }
+
+        .panes { flex: 1; display: flex; gap: 0; min-height: 0; }
+        .pane {
+            flex: 1; display: flex; flex-direction: column; min-width: 0;
+            border-right: 1px solid var(--border);
+        }
+        .pane:last-child { border-right: none; }
+        .pane-head {
+            padding: 8px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+            display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto;
+        }
+        .pane-title { font-weight: 700; display: flex; align-items: center; gap: 6px; }
+        .pane.smb .pane-title { color: var(--smb); }
+        .pane.fs .pane-title { color: var(--primary); }
+        .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .row.tight { gap: 4px; }
+        label.fld { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--text-muted); }
+        select, input[type=text], input[type=password] {
+            background: var(--bg-dark); color: var(--text); border: 1px solid var(--border);
+            border-radius: 5px; padding: 4px 7px; font-size: 12px; min-width: 0;
+        }
+        select.is-controller { color: gold; font-weight: 700; }
+        .controller-option { color: gold; font-weight: 700; }
+        input.grow, select.grow { flex: 1; }
+        .crumbs { padding: 6px 12px; background: var(--bg-medium); border-bottom: 1px solid var(--border);
+            font-family: var(--mono); font-size: 12px; color: var(--text-muted);
+            overflow-x: auto; white-space: nowrap; flex: 0 0 auto; }
+        .crumbs a { cursor: pointer; text-decoration: none; }
+        .crumbs a:hover { text-decoration: underline; }
+        .listing { flex: 1; overflow: auto; }
+        .entry {
+            display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer;
+            border-bottom: 1px solid var(--border);
+        }
+        .entry:hover { background: var(--bg-panel); }
+        .entry.sel { background: rgba(var(--primary-rgb), .16); }
+        .entry .ico { width: 18px; text-align: center; }
+        .entry .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .entry.dir .nm { color: var(--primary); font-weight: 600; }
+        .entry .sz { color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+        .pane-foot {
+            padding: 6px 12px; background: var(--bg-panel); border-top: 1px solid var(--border);
+            display: flex; gap: 6px; flex-wrap: wrap; flex: 0 0 auto;
+        }
+        .msg { padding: 8px 12px; font-size: 12px; }
+        .msg.err { color: var(--danger); }
+        .msg.warn { color: var(--warning); }
+        .msg.ok { color: var(--secondary); }
+        .center-strip {
+            flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center;
+            gap: 10px; padding: 0 8px; background: var(--bg-panel); border-left: 1px solid var(--border);
+            border-right: 1px solid var(--border);
+        }
+        .center-strip .btn { white-space: nowrap; }
+        .hint { color: var(--text-muted); font-size: 11px; padding: 4px 12px; }
+        .honesty {
+            background: rgba(210,153,34,.08); border-top: 1px solid var(--border);
+            color: var(--warning); font-size: 11px; padding: 6px 14px; flex: 0 0 auto;
+        }
+        /* sign-in overlay */
+        .ov { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none;
+            align-items: center; justify-content: center; z-index: 50; }
+        .ov.open { display: flex; }
+        .ov .card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px;
+            padding: 18px 20px; width: 420px; max-width: 92vw; }
+        .ov .card h3 { margin: 0 0 4px; }
+        .ov .sub { color: var(--text-muted); font-size: 12px; margin-bottom: 12px; }
+        .ov input { width: 100%; margin: 6px 0; }
+        .ov .warn { color: var(--warning); font-size: 11px; margin: 8px 0; }
+        .ov .err { color: var(--danger); font-size: 12px; min-height: 16px; }
+        .console { flex: 0 0 auto; max-height: 110px; overflow: auto; background: var(--bg-dark);
+            border-top: 1px solid var(--border); font-family: var(--mono);
+            font-size: 11px; padding: 4px 12px; }
+        .console .l { color: var(--text-muted); }
+        .console .l.error { color: var(--danger); }
+        .console .l.success { color: var(--secondary); }
+        .console .l.warn { color: var(--warning); }
+        body.embedded .console { max-height: 70px; }
+    </style>
+    <script>
+    // Adopt the operator's accent colour (chosen in the main UI Settings) so
+    // this embedded page matches instead of staying default-green. Same-origin
+    // with the parent: we read the same localStorage pref it writes and live-
+    // update when it changes (savePrefs → storage event). No pref → keep green.
+    (function () {
+        var PREFS_KEY = 'raccden-prefs';
+        function applyAccent() {
+            var accent;
+            try {
+                var s = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+                if (typeof s.accent === 'string' && /^#[0-9a-f]{6}$/i.test(s.accent)) accent = s.accent;
+            } catch (e) { return; }
+            if (!accent) return;
+            var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(accent);
+            var root = document.documentElement.style;
+            root.setProperty('--primary', accent);
+            root.setProperty('--success', accent);
+            if (m) {
+                root.setProperty('--primary-rgb',
+                    parseInt(m[1], 16) + ', ' + parseInt(m[2], 16) + ', ' + parseInt(m[3], 16));
+            }
+        }
+        applyAccent();
+        window.addEventListener('storage', function (e) {
+            if (e.key === PREFS_KEY) applyAccent();
+        });
+    })();
+    </script>
+</head>
+
+<body>
+    <div class="topbar">
+        <span class="title">&#128451; SMB <span class="tag">Browser</span></span>
+        <span class="stat" id="stat-nodes">Nodes: …</span>
+        <span class="grow"></span>
+        <button class="btn" id="fb-auth-btn" onclick="fbAuthBtnClick()" title="Operator sign-in">&#128274; Sign In</button>
+        <button class="btn" onclick="refreshAll()" title="Reload topology + both panes">&#8635; Refresh</button>
+    </div>
+
+    <div class="panes">
+        <!-- ══ LEFT: SMB pane ══ -->
+        <div class="pane smb" id="pane-smb">
+            <div class="pane-head">
+                <div class="pane-title">&#128273; SMB target</div>
+                <div class="row">
+                    <select class="peer-select grow" id="smb-node" onchange="onSmbNode(this.value)">
+                        <option value="">— select pivot node —</option>
+                    </select>
+                </div>
+                <div class="row tight">
+                    <input type="text" class="grow" id="smb-host" placeholder="host[:port]" style="flex:2">
+                    <input type="text" id="smb-user" placeholder="user" style="flex:1">
+                </div>
+                <div class="row tight">
+                    <input type="password" class="grow" id="smb-secret" placeholder="password / NT hash / blank=null" style="flex:2" autocomplete="off">
+                    <input type="text" id="smb-domain" placeholder="domain" style="flex:1">
+                </div>
+                <div class="row tight">
+                    <input type="text" class="grow" id="smb-via" placeholder="--via peer[,peer] (peer target only)">
+                    <input type="text" class="grow" id="smb-scope" placeholder="--scope cidr,host (write ops)">
+                </div>
+                <div class="row">
+                    <button class="btn primary" onclick="smbConnect()">Connect</button>
+                    <select id="smb-share" onchange="smbUseShare(this.value)" style="flex:1">
+                        <option value="">— share —</option>
+                    </select>
+                    <button class="btn" onclick="smbSizeof()" title="Recursive du of the current dir">&#931; size</button>
+                </div>
+            </div>
+            <div class="crumbs" id="smb-crumbs"></div>
+            <div class="listing" id="smb-list"><div class="hint">Connect to a host, pick a share, and browse.</div></div>
+            <div class="msg" id="smb-msg"></div>
+            <div class="pane-foot">
+                <button class="btn" onclick="smbCat()" title="Preview a text file (64 KiB)">&#128196; View</button>
+                <button class="btn" onclick="smbMkdir()">&#128193;+ mkdir</button>
+                <button class="btn" onclick="smbMv()">&#9998; rename</button>
+                <button class="btn danger" onclick="smbRm()">&#128465; rm</button>
+                <button class="btn danger" onclick="smbRmdir()">&#128465; rmdir</button>
+            </div>
+        </div>
+
+        <!-- ══ CENTRE: copy strip ══ -->
+        <div class="center-strip">
+            <button class="btn" id="copy-to-fs" disabled onclick="copySmbToFs()" title="Copy the selected SMB file to the FS pane">SMB &#8594; FS</button>
+            <button class="btn" id="copy-to-smb" disabled onclick="copyFsToSmb()" title="Copy the selected FS file into the SMB share">FS &#8594; SMB</button>
+            <button class="btn" id="dl-smb" disabled onclick="smbGetDownload()" title="Download the selected SMB file to this browser">&#8681; get</button>
+        </div>
+
+        <!-- ══ RIGHT: FS pane (operator / peer) ══ -->
+        <div class="pane fs" id="pane-fs">
+            <div class="pane-head">
+                <div class="pane-title">&#128190; Filesystem</div>
+                <div class="row">
+                    <select class="peer-select grow" id="fs-node" onchange="onFsNode(this.value)">
+                        <option value="">— select node —</option>
+                    </select>
+                </div>
+                <div class="row">
+                    <input type="text" class="grow" id="fs-path" placeholder="/path" onkeydown="if(event.key==='Enter')fsNavigate()">
+                    <button class="btn" onclick="fsNavigate()">Go</button>
+                </div>
+            </div>
+            <div class="crumbs" id="fs-crumbs"></div>
+            <div class="listing" id="fs-list"><div class="hint">Select a node to browse the operator host or a peer.</div></div>
+            <div class="msg" id="fs-msg"></div>
+            <div class="pane-foot">
+                <button class="btn" onclick="fsDownload()" title="Download the selected file">&#8681; download</button>
+                <button class="btn" onclick="document.getElementById('fs-upload').click()">&#8679; upload</button>
+                <button class="btn" onclick="fsMkdir()">&#128193;+ mkdir</button>
+                <input type="file" id="fs-upload" style="display:none" onchange="fsUpload(this.files)">
+            </div>
+        </div>
+    </div>
+
+    <div class="honesty">
+        &#9888; SMB is <b>NTLMv2 + pass-the-hash</b> only (no Kerberos). Write/destructive ops (mkdir/rm/rmdir/rename/put) are
+        <b>scope-gated</b> (default-deny once <code>--scope</code> is set; unset = a warning, not a refusal). The 👑 Controller pivot
+        dials SMB from the <b>operator host</b> (egresses from your IP; <code>--via</code> is ignored). Creds stay on loopback and are never logged.
+    </div>
+
+    <div class="console" id="console"></div>
+
+    <!-- Operator sign-in overlay (shared localStorage key with the File Browser) -->
+    <div class="ov" id="signin-ov">
+        <div class="card">
+            <h3>&#129437; Operator Sign-In</h3>
+            <div class="sub">Peer commands are Ed25519-signed. Authenticate with your operator key to drive peer pivots. (The 👑 Controller pivot needs no key.)</div>
+            <input type="password" id="signin-key" placeholder="Ed25519 private key (Base64)…" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter')doSignIn()">
+            <label style="font-size:12px;color:var(--text-muted)"><input type="checkbox" id="signin-remember" checked> Remember on this browser (auto-sign next time)</label>
+            <div class="warn">&#9888; "Remember" stores your operator <b>private key</b> in this browser localStorage in plaintext. Enable only on a trusted workstation.</div>
+            <div class="row"><button class="btn primary" onclick="doSignIn()">Sign In</button><button class="btn" onclick="hideSignin()">Cancel</button></div>
+            <div class="err" id="signin-err"></div>
+        </div>
+    </div>
+
+    <script>
+    "use strict";
+    var FB_CRED_LS = "raccden-operator-cred";
+    var FB_EMBEDDED = /[?&]embedded=1/.test(location.search);
+    try { if (FB_EMBEDDED && document.body) document.body.classList.add("embedded"); } catch (e) {}
+
+    var state = {
+        smb: { node: "", share: "", path: "", entries: [], sel: null, connected: false },
+        fs: { node: "", path: "/", entries: [], sel: null }
+    };
+
+    /* ── console ── */
+    function logc(msg, level) {
+        var box = document.getElementById("console");
+        var d = document.createElement("div");
+        d.className = "l" + (level ? " " + level : "");
+        var t = new Date().toLocaleTimeString();
+        d.textContent = "[" + t + "] " + msg;
+        box.appendChild(d);
+        box.scrollTop = box.scrollHeight;
+        while (box.childElementCount > 200) box.removeChild(box.firstChild);
+    }
+    function esc(s) {
+        return String(s == null ? "" : s)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+    function fmtSize(n, isDir) {
+        if (isDir) return "";
+        n = Number(n) || 0;
+        var u = ["B", "K", "M", "G", "T"], i = 0;
+        while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+        return (i === 0 ? n : n.toFixed(1)) + u[i];
+    }
+
+    async function apiFetch(url, options) {
+        var resp = await fetch(url, options);
+        var data;
+        try { data = await resp.json(); } catch (_) { data = {}; }
+        if (!resp.ok && !data.error) data.error = resp.statusText;
+        return data;
+    }
+
+    /* ── topology / node selectors ── */
+    async function fetchTopology() {
+        try {
+            var data = await apiFetch("/api/topology");
+            var nodes = data.nodes || [];
+            document.getElementById("stat-nodes").textContent = "Nodes: " + nodes.length;
+            document.querySelectorAll(".peer-select").forEach(function (sel) {
+                var current = sel.value;
+                while (sel.options.length > 1) sel.remove(1);
+                var ctrl = document.createElement("option");
+                ctrl.value = "__controller__";
+                ctrl.textContent = "👑 Controller (operator)";
+                ctrl.className = "controller-option";
+                sel.appendChild(ctrl);
+                nodes.forEach(function (nd) {
+                    var opt = document.createElement("option");
+                    opt.value = nd.id || nd.ID || nd.peerId || "";
+                    var label = nd.name || nd.hostname || nd.label || opt.value;
+                    opt.textContent = label + (opt.value !== label ? " (" + opt.value.substring(0, 12) + "…)" : "");
+                    sel.appendChild(opt);
+                });
+                if (current) sel.value = current;
+            });
+            logc("Topology loaded: " + nodes.length + " nodes", "success");
+        } catch (err) {
+            document.getElementById("stat-nodes").textContent = "Nodes: ERR";
+            logc("Topology failed: " + err.message, "error");
+        }
+    }
+
+    /* ═══════ SMB pane ═══════ */
+    function smbParams(extra) {
+        var p = {
+            id: state.smb.node,
+            host: document.getElementById("smb-host").value.trim(),
+            user: document.getElementById("smb-user").value.trim(),
+            secret: document.getElementById("smb-secret").value,
+            domain: document.getElementById("smb-domain").value.trim(),
+            via: document.getElementById("smb-via").value.trim(),
+            scope: document.getElementById("smb-scope").value.trim(),
+            share: state.smb.share
+        };
+        if (extra) for (var k in extra) p[k] = extra[k];
+        var q = [];
+        for (var key in p) if (p[key] !== "" && p[key] != null) q.push(encodeURIComponent(key) + "=" + encodeURIComponent(p[key]));
+        return q.join("&");
+    }
+    function smbFormData(extra) {
+        var fd = new FormData();
+        var base = {
+            id: state.smb.node,
+            host: document.getElementById("smb-host").value.trim(),
+            user: document.getElementById("smb-user").value.trim(),
+            secret: document.getElementById("smb-secret").value,
+            domain: document.getElementById("smb-domain").value.trim(),
+            via: document.getElementById("smb-via").value.trim(),
+            scope: document.getElementById("smb-scope").value.trim(),
+            share: state.smb.share
+        };
+        for (var k in base) fd.append(k, base[k]);
+        if (extra) for (var e in extra) fd.set(e, extra[e]);
+        return fd;
+    }
+
+    function onSmbNode(v) {
+        state.smb.node = v;
+        state.smb.connected = false;
+        var sel = document.getElementById("smb-node");
+        sel.classList.toggle("is-controller", v === "__controller__");
+        document.getElementById("smb-via").disabled = (v === "__controller__");
+        logc(v === "__controller__"
+            ? "👑 SMB pivot = Controller (operator host; --via ignored)"
+            : "SMB pivot = peer " + v, v === "__controller__" ? "success" : "info");
+    }
+
+    function smbMsg(res) {
+        var box = document.getElementById("smb-msg");
+        if (res && res.error) { box.className = "msg err"; box.textContent = "✖ " + res.error; return false; }
+        var parts = [];
+        if (res && res.message) parts.push(res.message);
+        if (res && res.warning) parts.push("⚠ " + res.warning);
+        box.className = "msg" + (res && res.warning ? " warn" : " ok");
+        box.textContent = parts.join("  ·  ");
+        return true;
+    }
+
+    async function smbConnect() {
+        if (!state.smb.node) { alert("Select a pivot node first"); return; }
+        document.getElementById("smb-msg").textContent = "connecting…";
+        var res = await apiFetch("/api/smb/connect?" + smbParams());
+        if (!smbMsg(res)) { logc("SMB connect failed: " + res.error, "error"); return; }
+        state.smb.connected = true;
+        state.smb.share = "";
+        state.smb.path = "";
+        populateShares(res.shares || []);
+        logc("SMB connected to " + document.getElementById("smb-host").value + " — " + (res.shares || []).length + " share(s)", "success");
+    }
+
+    function populateShares(shares) {
+        var sel = document.getElementById("smb-share");
+        while (sel.options.length > 1) sel.remove(1);
+        shares.forEach(function (sh) {
+            var o = document.createElement("option");
+            o.value = sh; o.textContent = sh;
+            sel.appendChild(o);
+        });
+        renderSmb();
+    }
+
+    function smbUseShare(v) {
+        state.smb.share = v;
+        state.smb.path = "";
+        state.smb.sel = null;
+        if (v) smbLs("");
+    }
+
+    async function smbLs(dir) {
+        if (!state.smb.share) return;
+        state.smb.path = dir || "";
+        document.getElementById("smb-list").innerHTML = '<div class="hint">loading…</div>';
+        var res = await apiFetch("/api/smb/ls?" + smbParams({ path: state.smb.path }));
+        if (res.error) { smbMsg(res); document.getElementById("smb-list").innerHTML = ""; return; }
+        state.smb.entries = res.entries || [];
+        state.smb.sel = null;
+        renderSmb();
+        updateCopyButtons();
+    }
+
+    function smbParent() {
+        var p = state.smb.path || "";
+        if (!p) return "";
+        var i = p.lastIndexOf("/");
+        return i < 0 ? "" : p.substring(0, i);
+    }
+
+    function renderSmb() {
+        var box = document.getElementById("smb-list");
+        var cr = document.getElementById("smb-crumbs");
+        if (!state.smb.share) { box.innerHTML = '<div class="hint">Pick a share to browse.</div>'; cr.innerHTML = ""; return; }
+        // breadcrumbs
+        var html = '<a onclick="smbLs(\'\')">' + esc(state.smb.share) + "</a>";
+        var acc = "";
+        (state.smb.path ? state.smb.path.split("/") : []).forEach(function (seg) {
+            if (!seg) return;
+            acc = acc ? acc + "/" + seg : seg;
+            html += " / <a onclick=\"smbLs('" + esc(acc).replace(/'/g, "%27") + "')\">" + esc(seg) + "</a>";
+        });
+        cr.innerHTML = html;
+        // listing
+        var rows = "";
+        if (state.smb.path) rows += '<div class="entry dir" onclick="smbLs(\'' + esc(smbParent()).replace(/'/g, "%27") + '\')"><span class="ico">&#8617;</span><span class="nm">..</span><span class="sz"></span></div>';
+        state.smb.entries.forEach(function (e, idx) {
+            var base = e.path.indexOf("/") >= 0 ? e.path.substring(e.path.lastIndexOf("/") + 1) : e.path;
+            rows += '<div class="entry ' + (e.dir ? "dir" : "file") + '" data-idx="' + idx + '" onclick="smbClick(' + idx + ')" ondblclick="smbDbl(' + idx + ')">' +
+                '<span class="ico">' + (e.dir ? "&#128193;" : "&#128196;") + "</span>" +
+                '<span class="nm">' + esc(base) + "</span>" +
+                '<span class="sz">' + esc(fmtSize(e.size, e.dir)) + "</span></div>";
+        });
+        box.innerHTML = rows || '<div class="hint">(empty)</div>';
+    }
+
+    function smbClick(idx) {
+        state.smb.sel = idx;
+        document.querySelectorAll("#smb-list .entry").forEach(function (el) {
+            el.classList.toggle("sel", el.getAttribute("data-idx") === String(idx));
+        });
+        updateCopyButtons();
+    }
+    function smbDbl(idx) {
+        var e = state.smb.entries[idx];
+        if (e && e.dir) smbLs(e.path);
+    }
+    function smbSelected() {
+        if (state.smb.sel == null) return null;
+        return state.smb.entries[state.smb.sel] || null;
+    }
+
+    async function smbCat() {
+        var e = smbSelected();
+        if (!e || e.dir) { alert("Select a file to view"); return; }
+        var res = await apiFetch("/api/smb/cat?" + smbParams({ path: e.path }));
+        if (res.error) { smbMsg(res); return; }
+        alert(e.path + "\n\n" + (res.content || "(no text content)"));
+    }
+    async function smbSizeof() {
+        if (!state.smb.share) { alert("Pick a share first"); return; }
+        var res = await apiFetch("/api/smb/sizeof?" + smbParams({ path: state.smb.path }));
+        if (res.error) { smbMsg(res); return; }
+        var box = document.getElementById("smb-msg");
+        box.className = "msg ok";
+        box.textContent = "Σ " + fmtSize(res.bytes) + " across " + (res.files || 0) + " file(s)";
+    }
+    async function smbMkdir() {
+        if (!state.smb.share) { alert("Pick a share first"); return; }
+        var name = prompt("New directory name (relative to current dir):");
+        if (!name) return;
+        var full = state.smb.path ? state.smb.path + "/" + name : name;
+        var res = await apiFetch("/api/smb/mkdir?" + smbParams({ path: full }), { method: "POST" });
+        if (smbMsg(res)) smbLs(state.smb.path);
+    }
+    async function smbRm() {
+        var e = smbSelected();
+        if (!e || e.dir) { alert("Select a file to remove"); return; }
+        if (!confirm("Remove file " + e.path + " ?")) return;
+        var res = await apiFetch("/api/smb/rm?" + smbParams({ path: e.path }), { method: "POST" });
+        if (smbMsg(res)) smbLs(state.smb.path);
+    }
+    async function smbRmdir() {
+        var e = smbSelected();
+        if (!e || !e.dir) { alert("Select a directory to remove"); return; }
+        var rec = confirm("Remove directory " + e.path + " recursively?\n\nOK = recursive (whole tree), Cancel = empty-dir only.");
+        var res = await apiFetch("/api/smb/rmdir?" + smbParams({ path: e.path, recursive: rec ? "1" : "0" }), { method: "POST" });
+        if (smbMsg(res)) smbLs(state.smb.path);
+    }
+    async function smbMv() {
+        var e = smbSelected();
+        if (!e) { alert("Select an entry to rename"); return; }
+        var dest = prompt("New path (relative to share root):", e.path);
+        if (!dest || dest === e.path) return;
+        var res = await apiFetch("/api/smb/mv?" + smbParams({ path: e.path, dest: dest }), { method: "POST" });
+        if (smbMsg(res)) smbLs(state.smb.path);
+    }
+    function smbGetDownload() {
+        var e = smbSelected();
+        if (!e || e.dir) { alert("Select a file to download"); return; }
+        var url = "/api/smb/get?" + smbParams({ path: e.path });
+        logc("Downloading " + e.path + " …", "info");
+        window.open(url, "_blank");
+    }
+
+    /* ═══════ FS pane (reuses the File Browser routes) ═══════ */
+    function onFsNode(v) {
+        state.fs.node = v;
+        state.fs.sel = null;
+        document.getElementById("fs-node").classList.toggle("is-controller", v === "__controller__");
+        if (!v) return;
+        fsPwd();
+    }
+    async function fsPwd() {
+        if (!state.fs.node) return;
+        var data = await apiFetch("/api/pwd?id=" + encodeURIComponent(state.fs.node));
+        if (data.error) { fsMsgErr(data.error); return; }
+        state.fs.path = data.path || "/";
+        document.getElementById("fs-path").value = state.fs.path;
+        fsLs();
+    }
+    async function fsLs() {
+        if (!state.fs.node) return;
+        document.getElementById("fs-list").innerHTML = '<div class="hint">loading…</div>';
+        var data = await apiFetch("/api/ls?id=" + encodeURIComponent(state.fs.node) + "&path=" + encodeURIComponent(state.fs.path));
+        if (data.error) { fsMsgErr(data.error); handleAuthError(data.error); document.getElementById("fs-list").innerHTML = ""; return; }
+        state.fs.path = data.path || state.fs.path;
+        state.fs.entries = data.entries || [];
+        state.fs.sel = null;
+        document.getElementById("fs-path").value = state.fs.path;
+        renderFs();
+        updateCopyButtons();
+    }
+    function fsNavigate() {
+        var raw = document.getElementById("fs-path").value.trim();
+        if (!raw) return;
+        state.fs.path = raw;
+        fsLs();
+    }
+    function fsJoin(base, name) {
+        if (base === "/" || base === "") return "/" + name;
+        return base.replace(/\/+$/, "") + "/" + name;
+    }
+    function fsParent(p) {
+        if (!p || p === "/") return "/";
+        var i = p.replace(/\/+$/, "").lastIndexOf("/");
+        return i <= 0 ? "/" : p.substring(0, i);
+    }
+    function renderFs() {
+        var box = document.getElementById("fs-list");
+        document.getElementById("fs-crumbs").textContent = state.fs.path;
+        var rows = '<div class="entry dir" onclick="fsGo(\'' + esc(fsParent(state.fs.path)).replace(/'/g, "%27") + '\')"><span class="ico">&#8617;</span><span class="nm">..</span><span class="sz"></span></div>';
+        (state.fs.entries || []).forEach(function (e, idx) {
+            var name = e.name || e.Name || "";
+            var isDir = e.isDir || e.is_dir || e.dir || (e.type === "dir");
+            var size = e.size || e.Size || 0;
+            rows += '<div class="entry ' + (isDir ? "dir" : "file") + '" data-idx="' + idx + '" onclick="fsClick(' + idx + ')" ondblclick="fsDbl(' + idx + ')">' +
+                '<span class="ico">' + (isDir ? "&#128193;" : "&#128196;") + "</span>" +
+                '<span class="nm">' + esc(name) + "</span>" +
+                '<span class="sz">' + esc(fmtSize(size, isDir)) + "</span></div>";
+        });
+        box.innerHTML = rows;
+    }
+    function fsEntryMeta(e) {
+        return {
+            name: e.name || e.Name || "",
+            isDir: !!(e.isDir || e.is_dir || e.dir || (e.type === "dir"))
+        };
+    }
+    function fsClick(idx) {
+        state.fs.sel = idx;
+        document.querySelectorAll("#fs-list .entry").forEach(function (el) {
+            el.classList.toggle("sel", el.getAttribute("data-idx") === String(idx));
+        });
+        updateCopyButtons();
+    }
+    function fsDbl(idx) {
+        var m = fsEntryMeta(state.fs.entries[idx]);
+        if (m.isDir) fsGo(fsJoin(state.fs.path, m.name));
+    }
+    function fsGo(p) { state.fs.path = p; document.getElementById("fs-path").value = p; fsLs(); }
+    function fsSelected() {
+        if (state.fs.sel == null) return null;
+        return state.fs.entries[state.fs.sel] || null;
+    }
+    function fsMsgErr(m) { var b = document.getElementById("fs-msg"); b.className = "msg err"; b.textContent = "✖ " + m; }
+    function fsMsgOk(m) { var b = document.getElementById("fs-msg"); b.className = "msg ok"; b.textContent = m; }
+    function fsDownload() {
+        var e = fsSelected();
+        if (!e) { alert("Select a file"); return; }
+        var m = fsEntryMeta(e);
+        if (m.isDir) { alert("Cannot download a directory"); return; }
+        window.open("/api/download?id=" + encodeURIComponent(state.fs.node) + "&path=" + encodeURIComponent(fsJoin(state.fs.path, m.name)), "_blank");
+    }
+    async function fsMkdir() {
+        if (!state.fs.node) { alert("Select a node"); return; }
+        var name = prompt("New directory name:");
+        if (!name) return;
+        var data = await apiFetch("/api/mkdir?id=" + encodeURIComponent(state.fs.node) + "&path=" + encodeURIComponent(fsJoin(state.fs.path, name)));
+        if (data.error) { fsMsgErr(data.error); return; }
+        fsMsgOk(data.result || "created"); fsLs();
+    }
+    async function fsUpload(files) {
+        if (!files || !files.length) return;
+        if (!state.fs.node) { alert("Select a node"); return; }
+        var fd = new FormData();
+        fd.append("id", state.fs.node);
+        fd.append("path", state.fs.path);
+        fd.append("file", files[0]);
+        fsMsgOk("uploading " + files[0].name + " …");
+        var data = await apiFetch("/api/upload", { method: "POST", body: fd });
+        if (data.error) { fsMsgErr(data.error); return; }
+        fsMsgOk(data.result || "uploaded"); fsLs();
+    }
+
+    /* ═══════ copy bridge (through the operator browser) ═══════ */
+    function updateCopyButtons() {
+        var smbFile = smbSelected() && !smbSelected().dir;
+        var fsSel = fsSelected() && !fsEntryMeta(fsSelected()).isDir;
+        document.getElementById("dl-smb").disabled = !smbFile;
+        document.getElementById("copy-to-fs").disabled = !(smbFile && state.fs.node);
+        document.getElementById("copy-to-smb").disabled = !(fsSel && state.smb.share);
+    }
+    async function copySmbToFs() {
+        var e = smbSelected();
+        if (!e || e.dir || !state.fs.node) return;
+        var base = e.path.indexOf("/") >= 0 ? e.path.substring(e.path.lastIndexOf("/") + 1) : e.path;
+        logc("Copy SMB→FS: fetching " + e.path + " …", "info");
+        try {
+            var resp = await fetch("/api/smb/get?" + smbParams({ path: e.path }));
+            if (!resp.ok) { var j = await resp.json().catch(function () { return {}; }); throw new Error(j.error || resp.statusText); }
+            var blob = await resp.blob();
+            var fd = new FormData();
+            fd.append("id", state.fs.node);
+            fd.append("path", state.fs.path);
+            fd.append("file", new File([blob], base));
+            var up = await apiFetch("/api/upload", { method: "POST", body: fd });
+            if (up.error) throw new Error(up.error);
+            logc("Copied " + base + " → FS " + state.fs.path, "success");
+            fsMsgOk("copied " + base + " from SMB"); fsLs();
+        } catch (err) { logc("Copy SMB→FS failed: " + err.message, "error"); fsMsgErr(err.message); }
+    }
+    async function copyFsToSmb() {
+        var e = fsSelected();
+        if (!e) return;
+        var m = fsEntryMeta(e);
+        if (m.isDir || !state.smb.share) return;
+        logc("Copy FS→SMB: fetching " + m.name + " …", "info");
+        try {
+            var resp = await fetch("/api/download?id=" + encodeURIComponent(state.fs.node) + "&path=" + encodeURIComponent(fsJoin(state.fs.path, m.name)));
+            if (!resp.ok) { var j = await resp.json().catch(function () { return {}; }); throw new Error(j.error || resp.statusText); }
+            var blob = await resp.blob();
+            var fd = smbFormData({ path: state.smb.path });
+            fd.append("file", new File([blob], m.name));
+            var res = await apiFetch("/api/smb/put", { method: "POST", body: fd });
+            if (res.error) throw new Error(res.error);
+            smbMsg(res);
+            logc("Copied " + m.name + " → SMB " + state.smb.share + "\\" + state.smb.path, "success");
+            smbLs(state.smb.path);
+        } catch (err) { logc("Copy FS→SMB failed: " + err.message, "error"); smbMsg({ error: err.message }); }
+    }
+
+    /* ═══════ operator sign-in (shared key with File Browser) ═══════ */
+    var signed = false;
+    function loadCred() { try { var r = localStorage.getItem(FB_CRED_LS); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
+    function saveCred(c) { try { localStorage.setItem(FB_CRED_LS, JSON.stringify(c)); } catch (e) {} }
+    function clearCred() { try { localStorage.removeItem(FB_CRED_LS); } catch (e) {} }
+    function setSigned(v) {
+        signed = v;
+        var b = document.getElementById("fb-auth-btn");
+        b.textContent = v ? "🔓 Operator" : "🔒 Sign In";
+        b.classList.toggle("signed", v);
+    }
+    function showSignin() { document.getElementById("signin-ov").classList.add("open"); setTimeout(function () { var k = document.getElementById("signin-key"); if (k) k.focus(); }, 40); }
+    function hideSignin() { document.getElementById("signin-ov").classList.remove("open"); document.getElementById("signin-err").textContent = ""; }
+    async function signWith(cred, quiet) {
+        var cmd = cred.mode === "file" ? ("sign-file " + cred.val) : ("sign " + cred.val);
+        try {
+            var resp = await fetch("/api/exec", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: cmd, timeout: 10 }) });
+            var data = await resp.json();
+            if (!data.error && data.output && String(data.output).indexOf("signed") !== -1) {
+                setSigned(true); hideSignin();
+                if (quiet) logc("Auto-signed from stored operator key", "success");
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+    async function checkAuth() {
+        try { var r = await fetch("/api/auth-status"); var d = await r.json(); if (d.signed) { setSigned(true); return; } } catch (e) {}
+        setSigned(false);
+        var stored = loadCred();
+        if (stored && stored.val) {
+            if (await signWith(stored, true)) return;
+            clearCred();
+            logc("Stored operator key rejected — sign in again", "warn");
+        }
+        if (!FB_EMBEDDED) showSignin();
+    }
+    async function doSignIn() {
+        var key = document.getElementById("signin-key").value.trim();
+        var err = document.getElementById("signin-err");
+        if (!key) { err.textContent = "Key is required"; return; }
+        err.textContent = "";
+        var ok = await signWith({ mode: "key", val: key }, false);
+        if (ok) {
+            if (document.getElementById("signin-remember").checked) saveCred({ mode: "key", val: key }); else clearCred();
+            document.getElementById("signin-key").value = "";
+            logc("Authenticated as operator", "success");
+        } else { err.textContent = "Sign-in failed — check the key"; }
+    }
+    function fbAuthBtnClick() {
+        if (signed) {
+            if (confirm("Forget the operator key stored in this browser?")) { clearCred(); logc("Stored operator key forgotten", "warn"); }
+        } else { showSignin(); }
+    }
+    function handleAuthError(msg) {
+        if (msg && /not signed/i.test(msg)) { setSigned(false); showSignin(); return true; }
+        return false;
+    }
+
+    function refreshAll() {
+        fetchTopology();
+        if (state.fs.node) fsLs();
+        if (state.smb.connected && state.smb.share) smbLs(state.smb.path);
+    }
+
+    /* ── prefill core ──
+       Fill the connect bar from a plain object {node,host,user,secret,domain,
+       via,scope}. The node is applied ONLY if it matches a live topology option
+       (so a stale/absent peer degrades to a warning instead of a dead dial).
+       Shared by the URL-hash prefill and the card's ⚡ Prefill button. */
+    function smbFillForm(o, autoconnect) {
+        o = o || {};
+        if (o.node) {
+            var sel = document.getElementById("smb-node");
+            var has = false;
+            if (sel) for (var i = 0; i < sel.options.length; i++) {
+                if (sel.options[i].value === o.node) { has = true; break; }
+            }
+            if (sel && has) { sel.value = o.node; onSmbNode(o.node); }
+            else { logc("Prefill node not in the current topology — pick a node manually", "warn"); autoconnect = false; }
+        }
+        var fields = { host: "smb-host", user: "smb-user", secret: "smb-secret",
+                       domain: "smb-domain", via: "smb-via", scope: "smb-scope" };
+        for (var key in fields) {
+            if (o[key] != null && o[key] !== "") { var el = document.getElementById(fields[key]); if (el) el.value = o[key]; }
+        }
+        logc("Connection details prefilled", "success");
+        if (autoconnect && state.smb.node) { logc("Auto-connecting…", "info"); smbConnect(); }
+    }
+
+    // Same-origin entry point the parent graph UI calls from the card's ⚡ button.
+    window.smbApplyPreset = function (o) { try { smbFillForm(o || {}, o && o.autoconnect); } catch (e) {} };
+
+    /* ── launch-URL prefill (bookmarkable / demo auto-fill) ──
+       Reads the same field set from the URL HASH fragment. The hash is a
+       client-only construct: browsers never send it to the server, so any
+       secret stays out of the controller request log. We also wipe it from
+       the address bar right after reading so it does not linger in history.
+       Keys: node host user secret domain via scope autoconnect(=1 to dial). */
+    function applyPrefill() {
+        var h = (location.hash || "").replace(/^#/, "");
+        if (!h) return;
+        var pr;
+        try { pr = new URLSearchParams(h); } catch (e) { return; }
+        var o = {};
+        ["node", "host", "user", "secret", "domain", "via", "scope"].forEach(function (k) {
+            if (pr.has(k)) o[k] = pr.get(k);
+        });
+        // Scrub the hash immediately — creds must not persist in the address bar.
+        try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+        smbFillForm(o, pr.get("autoconnect") === "1");
+    }
+
+    document.addEventListener("DOMContentLoaded", function () {
+        logc("SMB browser initialized");
+        // Fill the connect bar only after the node <select> is populated (a
+        // prefilled node= must match a real topology option) and auth is settled.
+        Promise.all([checkAuth(), fetchTopology()]).then(applyPrefill);
+    });
+    </script>
+</body>
+
+</html>

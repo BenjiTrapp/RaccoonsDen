@@ -1,0 +1,313 @@
+title: Identity-Provider Login Page Loaded Into a Cross-Origin Frame (Browser-in-the-Browser)
+id: 7c1f4a26-93b8-4d5e-8a71-6e0b2c5fd941
+status: experimental
+description: |
+  Detects the network half of a Browser-in-the-Browser (BITB) lure in its IFRAME form
+  (T1036.005 Masquerading: Match Legitimate Resource Name or Location, with T1056.003
+  Web Portal Capture): an attacker page draws a pixel-accurate fake OS browser window
+  whose address bar displays the legitimate identity provider, and loads the login
+  flow — or its own clone of it — inside an iframe. The victim's one trained check,
+  reading the URL, now returns the right answer, because the address bar is a <span>.
+
+  Built by this project's Initial Access ▸ BITB designer (pkg/webweapon/bitb*.go),
+  which ports the window chrome from waelmas/frameless-bitb and the iframe form from
+  the mrd0x lineage (surya-dev-singh/BITB-framwork and its descendants).
+
+  THE SIGNAL: Microsoft, Google, Okta and Apple all send X-Frame-Options: DENY or
+  CSP frame-ancestors on their login endpoints, so a legitimate site essentially never
+  frames them. A request to an IdP authorization endpoint whose fetch metadata says it
+  came from a CROSS-SITE IFRAME is therefore anomalous almost by definition — and it is
+  visible in a proxy log without any content inspection.
+
+  WHY THERE IS NO HOST-BASED RULE HERE. A BITB window spawns no process, writes no
+  file and touches no registry key — it is CSS and a <span>. There is nothing on the
+  endpoint to key on. The lure document itself is covered by
+  detection/yara/bitb_fake_browser_window.yar (mail-gateway attachment scanning, proxy
+  content inspection, retro-hunting saved HTML), and the credential theft that follows
+  is covered by the second rule in this file.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Needs a proxy or CASB that logs the FETCH METADATA request headers
+      (Sec-Fetch-Dest / Sec-Fetch-Site) or at least the Referer. Many deployments log
+      neither, in which case this rule cannot fire at all — check before relying on it.
+    * IT MISSES THE FRAMELESS VARIANT ENTIRELY, BY DESIGN. The whole point of
+      frameless BITB (waelmas) is that there is no iframe: Apache's mod_substitute
+      injects the fake window beside the proxied content and CSS moves the real content
+      into it. Nothing here will ever see that. For frameless, the detectable surfaces
+      are the response BODY (the YARA rules) and the AiTM sign-in (second rule).
+    * The victim's browser contacts the ATTACKER's domain, not necessarily the IdP: if
+      the lure frames the attacker's own clone rather than the real login page, the
+      request to the IdP is never made from the victim's network and this rule is blind.
+      It fires on the lazy, more common variant that frames the genuine page.
+    * Enterprise SPAs and some SSO integrations do legitimately frame IdP endpoints
+      behind allow-lists (notably Microsoft's own iframe-based silent token renewal,
+      which is why the filter below exists). BASELINE before alerting.
+    * A newly registered lookalike domain in the Referer is a far stronger indicator
+      than the framing alone. Correlate with domain age / first-seen.
+  SCHEMA CAVEAT: modelled on common proxy field names (c-uri, cs-referer and the
+  fetch-metadata headers as logged fields). Map them to your estate's schema.
+references:
+  - pkg/webweapon/bitb.go
+  - pkg/webweapon/bitb_chrome.go
+  - detection/yara/bitb_fake_browser_window.yar
+  - https://mrd0x.com/browser-in-the-browser-phishing-attack/
+  - https://github.com/waelmas/frameless-bitb
+  - https://attack.mitre.org/techniques/T1036/005/
+  - https://attack.mitre.org/techniques/T1056/003/
+author: raccoons-den (paired detection)
+date: 2026/10/05
+tags:
+  - attack.initial-access
+  - attack.credential-access
+  - attack.defense-evasion
+  - attack.t1036.005
+  - attack.t1056.003
+  - attack.t1566.002
+logsource:
+  category: proxy
+detection:
+  idp_login_endpoint:
+    c-uri|contains:
+      - 'login.microsoftonline.com/'
+      - 'login.live.com/'
+      - 'accounts.google.com/signin'
+      - 'accounts.google.com/o/oauth2'
+      - 'login.okta.com/'
+      - '.okta.com/oauth2/'
+      - 'appleid.apple.com/auth/authorize'
+      - 'login.salesforce.com/'
+      - 'auth0.com/authorize'
+      - 'adfs/ls/'
+  framed_cross_site:
+    sec-fetch-dest: 'iframe'
+    sec-fetch-site:
+      - 'cross-site'
+      - 'same-site'
+  filter_microsoft_silent_renew:
+    # Microsoft's own libraries renew tokens in a hidden iframe from the app's own
+    # origin. Those requests carry prompt=none, which a BITB lure never does — it needs
+    # the victim to actually see and use the login form.
+    c-uri|contains:
+      - 'prompt=none'
+      - 'response_mode=fragment&prompt=none'
+  filter_known_sso_origins:
+    # Populate with the apps that genuinely frame your IdP. Empty by default on
+    # purpose: an allow-list shipped blind would silence the detection somewhere.
+    cs-referer|startswith:
+      - 'https://REPLACE-WITH-YOUR-SSO-APP.example.com/'
+  condition: idp_login_endpoint and framed_cross_site and not 1 of filter_*
+fields:
+  - c-uri
+  - cs-referer
+  - cs-host
+  - c-ip
+  - cs-username
+  - cs-user-agent
+falsepositives:
+  - Enterprise applications that embed an IdP login in an iframe on purpose (rare, because the IdPs forbid it) — add them to filter_known_sso_origins after verifying each one
+  - Microsoft silent token renewal, filtered above by prompt=none
+  - Security tooling, CASB inline inspection or synthetic monitoring that replays login flows in frames
+level: high
+---
+title: AiTM Session-Token Theft After a Phishing Sign-In (Evilginx / BITB front-end)
+id: 2e8b5d14-6fa3-4c92-b0d7-1a93e4c7f508
+status: experimental
+description: |
+  Detects the half of the attack a fake browser window exists to enable: an
+  adversary-in-the-middle reverse proxy (Evilginx and relatives) relays the victim's
+  real login — including the MFA prompt — and keeps the resulting SESSION COOKIE. The
+  victim authenticates successfully, so there is no failed logon, no password spray and
+  no impossible-travel on the sign-in itself. The theft only becomes visible when the
+  stolen token is REPLAYED from somewhere else.
+
+  This is the paired detection for this project's BITB builder in its FRAMELESS mode
+  (pkg/webweapon/bitb_frameless.go), which generates the Apache mod_substitute front
+  end that sits in front of Evilginx. BITB supplies the credibility; the proxy supplies
+  the token. Neither is visible to the first rule in this file.
+
+  THE SIGNAL, in order of reliability:
+    1. A single session/token identifier used from two different IP addresses, ASNs or
+       device identities within a short window — the victim and the attacker using the
+       same stolen cookie. This is the strongest and the hardest to evade.
+    2. A successful interactive sign-in from a hosting-provider ASN (the proxy's VPS),
+       immediately followed by non-interactive token refreshes from elsewhere.
+    3. A sign-in whose device/browser fingerprint does not match any the user has used
+       before, followed by a token refresh that does.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Needs identity-provider sign-in telemetry WITH the session/correlation identifier
+      and non-interactive sign-ins (Entra ID: SigninLogs AND
+      AADNonInteractiveUserSignInLogs — the second is off by default in many tenants
+      and is where the replay actually shows up).
+    * IT CANNOT SEE THE PHISHING ITSELF. The sign-in looks legitimate because it IS
+      legitimate: real credentials, real MFA, real success. Everything here is
+      after-the-fact correlation, which means detection latency measured in minutes to
+      hours, not prevention.
+    * A SINGLE-RULE VERSION OF THIS IS A LIE. Honest AiTM detection needs stateful
+      correlation across two log sources (same session id, different origin), which
+      Sigma cannot express. What is below is the ANCHOR condition — a successful
+      interactive sign-in from hosting infrastructure — and it needs the correlation
+      query to be useful. Treat a hit as "fetch this session's full token history",
+      not as a verdict.
+    * Phishing-resistant authentication is what actually defeats this: FIDO2/passkeys
+      and certificate-based auth are origin-bound, so the proxy cannot relay them, and
+      Conditional Access token-protection / device-bound sessions break the replay.
+      A detection rule is the consolation prize.
+    * Legitimate users on commercial VPNs and cloud-hosted VDI will match the hosting-ASN
+      condition constantly. This rule is unusable without that baseline.
+  SCHEMA CAVEAT: modelled on Microsoft Entra ID sign-in log field names. For Okta,
+  Google Workspace or Ping, map ResultType/AuthenticationRequirement/ASN to the
+  equivalents; the logic is the same.
+references:
+  - pkg/webweapon/bitb_frameless.go
+  - detection/yara/bitb_fake_browser_window.yar
+  - https://github.com/kgretzky/evilginx2
+  - https://attack.mitre.org/techniques/T1557/
+  - https://attack.mitre.org/techniques/T1550/004/
+author: raccoons-den (paired detection)
+date: 2026/10/05
+tags:
+  - attack.credential-access
+  - attack.lateral-movement
+  - attack.t1557
+  - attack.t1550.004
+  - attack.t1056.003
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  successful_signin:
+    ResultType: '0'
+  interactive:
+    # The proxy drives a real, interactive login — that is how it collects the cookie.
+    AuthenticationRequirement:
+      - 'singleFactorAuthentication'
+      - 'multiFactorAuthentication'
+  hosting_asn:
+    # The sign-in arrives from the PROXY, which runs on a VPS. Populate with the
+    # hosting ASNs your users never legitimately sign in from.
+    AutonomousSystemNumber:
+      - 14061   # DigitalOcean
+      - 16509   # Amazon AWS
+      - 14618   # Amazon AWS
+      - 20473   # Vultr / Choopa
+      - 24940   # Hetzner
+      - 16276   # OVH
+      - 63949   # Akamai / Linode
+      - 8075    # Microsoft (Azure VPS — review before enabling, it also covers legitimate Microsoft services)
+  filter_known_vpn:
+    # Your corporate VPN egress and cloud VDI. Required, not optional: without it this
+    # rule fires on normal remote work all day.
+    IPAddress|startswith:
+      - 'REPLACE-WITH-YOUR-VPN-EGRESS'
+  condition: successful_signin and interactive and hosting_asn and not filter_known_vpn
+fields:
+  - UserPrincipalName
+  - IPAddress
+  - AutonomousSystemNumber
+  - Location
+  - CorrelationId
+  - UniqueTokenIdentifier
+  - DeviceDetail
+  - AppDisplayName
+  - UserAgent
+falsepositives:
+  - Users on commercial VPNs, Tor, or cloud-hosted desktops — the dominant source of noise, and the reason filter_known_vpn must be populated before this is enabled
+  - Automation, CI or monitoring that signs in interactively from cloud infrastructure
+  - Legitimate services inside AS8075 (Microsoft), which is listed above but should be reviewed per tenant
+level: medium
+---
+title: Credential POST to a Lure Host Followed by a Sign-In Navigation to the Real IdP
+id: 7c41e2a9-5b36-4d18-9f02-c6ad8e71b534
+status: experimental
+description: |
+  Detects the INLINED variant of a Browser-in-the-Browser credential phish, which the
+  first rule in this file cannot see.
+
+  WHY A SECOND RULE WAS NEEDED. That rule looks for an IdP login endpoint fetched into
+  a cross-origin iframe. Every major IdP sends X-Frame-Options or a frame-ancestors CSP,
+  so a lure that actually works does not frame the real page at all — it inlines a
+  CLONE of the login form into the fake window (as srcdoc, see
+  pkg/webweapon/bitb.go windowDocument). There is then NO request to the IdP while the
+  victim is being phished, and the framed-iframe rule stays silent by construction.
+
+  WHAT IS STILL OBSERVABLE. The credentials have to leave the browser, and they go to
+  the lure's own host. After that, the most common post-capture behaviour sends the
+  victim to the genuine sign-in page so they assume they mistyped. The sequence a proxy
+  sees is therefore: a document from host X, a POST to host X, and then a top-level
+  navigation to an IdP sign-in endpoint carrying Referer: X — a user who "signed in to
+  Microsoft" without the browser having touched Microsoft first.
+
+  THE ABSENCE IS THE SIGNAL. A genuine sign-in navigation is referred by the relying
+  party, by the IdP itself, or by nothing. A navigation to login.microsoftonline.com
+  referred by an unrelated host, with a POST to that host in the seconds before it, is
+  not a shape a legitimate flow produces.
+references:
+  - pkg/webweapon/bitb.go
+  - detection/yara/bitb_fake_browser_window.yar
+  - docs/loginclone-bitb-todo.md
+  - https://attack.mitre.org/techniques/T1056/003/
+  - https://attack.mitre.org/techniques/T1566/002/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.credential-access
+  - attack.initial-access
+  - attack.t1056.003
+  - attack.t1566.002
+logsource:
+  category: proxy
+detection:
+  idp_signin_navigation:
+    c-uri|contains:
+      - 'login.microsoftonline.com/'
+      - 'login.live.com/'
+      - 'accounts.google.com/signin'
+      - 'accounts.google.com/o/oauth2'
+      - 'login.okta.com/'
+      - '.okta.com/oauth2/'
+      - 'appleid.apple.com/auth/authorize'
+      - 'login.salesforce.com/'
+      - 'auth0.com/authorize'
+      - 'adfs/ls/'
+  top_level_document:
+    # A navigation, not a subresource: the post-capture redirect replaces the whole
+    # page, which is the only way round the X-Frame-Options that forced the clone.
+    sec-fetch-dest: 'document'
+    sec-fetch-mode: 'navigate'
+  referred_by_a_third_party:
+    cs-referer|contains: '://'
+  filter_referred_by_the_idp_itself:
+    cs-referer|contains:
+      - 'login.microsoftonline.com'
+      - 'login.live.com'
+      - 'accounts.google.com'
+      - '.okta.com'
+      - 'appleid.apple.com'
+      - 'login.salesforce.com'
+      - 'auth0.com'
+      - 'microsoft.com'
+      - 'office.com'
+      - 'office365.com'
+      - 'sharepoint.com'
+      - 'google.com'
+  filter_known_relying_parties:
+    # Populate with the applications that legitimately bounce users to your IdP. Empty
+    # by default ON PURPOSE: a referer allow-list shipped blind silences the rule in
+    # somebody's environment without them knowing.
+    cs-referer|startswith:
+      - 'https://REPLACE-WITH-YOUR-SSO-APP.example.com/'
+  condition: idp_signin_navigation and top_level_document and referred_by_a_third_party and not 1 of filter_*
+fields:
+  - c-uri
+  - cs-referer
+  - cs-host
+  - c-ip
+  - cs-username
+  - sc-status
+falsepositives:
+  - Any site that links to a sign-in page — a documentation page, an intranet bookmark list, a status page. This is the dominant source of noise and the reason the level is medium rather than high; the rule is a HUNT ANCHOR to be joined against a POST to the same referer host in the preceding seconds, which Sigma cannot express on its own.
+  - Link shorteners and mail-security rewriters, which replace the referer with their own host
+  - Identity brokers and B2B federation flows that hand off between two unrelated domains
+  - Browsers and extensions that strip or downgrade the referer will HIDE this entirely — an honest limit, not a false positive
+level: medium

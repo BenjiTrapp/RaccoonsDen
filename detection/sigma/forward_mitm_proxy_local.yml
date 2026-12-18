@@ -1,0 +1,124 @@
+title: Local Forward MITM Proxy with Freshly-Minted Inspection CA
+id: 8b1f6d24-9c07-4e3a-a5d8-2e4f9a71c0b6
+status: experimental
+description: |
+  Detects an on-target, loopback-only forward MITM proxy that terminates client
+  TLS with certificates minted on the fly from a freshly-generated "inspection"
+  CA (operator command `proxy`, pkg/command/proxy.go). Unlike the in-process
+  LD_PRELOAD intercept (tls_preload_intercept_linux.yml), this variant is a
+  classic forward proxy: a local client is pointed at it via HTTP_PROXY /
+  HTTPS_PROXY (or a system proxy setting), and for in-scope HTTPS the proxy
+  presents a leaf chaining to a self-generated CA the client would only trust if
+  that CA were imported (MITRE T1557 Adversary-in-the-Middle, T1071.001 Web
+  Protocols, T1040 Network Sniffing).
+
+  It is cross-platform and lives entirely in userspace, so there is no single
+  high-fidelity syscall IOC. The observable surface is a combination of:
+    (1) A process that BINDS a loopback TCP port (127.0.0.1 / ::1) and behaves as
+        an HTTP/CONNECT proxy — e.g. it answers "HTTP/1.1 200 Connection
+        Established" and then relays — while itself opening many outbound
+        connections to unrelated remote hosts on behalf of local clients.
+    (2) A client process whose environment carries HTTP_PROXY / HTTPS_PROXY /
+        ALL_PROXY pointing at a loopback address, set by a non-standard parent
+        (a shell child, a service binary, a process with no proxy config of its
+        own), rather than an org-managed proxy PAC/host.
+    (3) TLS to external hosts whose server certificate chains to a CA that is
+        freshly generated, short-lived, and NOT in the enterprise-managed trust
+        set — often carrying a generic inspection-style subject (CN such as
+        "Corporate Proxy CA", "SSL Inspection Root CA", "Internal Issuing CA",
+        "Web Gateway CA") with an organization that does not match the real
+        managed root. A new, unrecognized issuer for a well-known site is the
+        strongest single signal.
+  The same session also supports a Repeater / resend ("Traffic Bender" viewer):
+  the operator replays a hand-edited request through the proxy's own
+  upstream-dial path. This adds a weak behavioral signal — the proxy opens an
+  outbound connection to an in-scope host WITHOUT a preceding inbound local
+  client connection (the resend originates from the operator over the mesh, not
+  from a local HTTP(S)_PROXY client), often as a burst of near-identical
+  requests to one host. It is scope-gated on the target (default-deny) and does
+  not change the proxy's process/CA posture, so (1)-(3) below remain the primary
+  IOCs; the resend is a corroborating, not standalone, signal.
+
+  Honest scope: a legitimate enterprise TLS-inspection appliance produces (2) and
+  (3) too — the distinguishing factors here are that the CA is generated on the
+  host itself (not distributed by management), the listener is LOCAL loopback on
+  an endpoint (not a network gateway), and the proxy process is not an approved
+  proxy binary. The rule sees the proxy posture and the unmanaged CA, not the
+  decrypted plaintext.
+references:
+  - pkg/command/proxy.go
+  - pkg/relay/mitm.go
+  - https://attack.mitre.org/techniques/T1557/
+  - https://attack.mitre.org/techniques/T1071/001/
+  - https://attack.mitre.org/techniques/T1040/
+author: raccoons-den (paired detection)
+date: 2026/09/29
+# Requires an execve audit rule capturing the process environment (see the sibling
+# preload rule) for the proxy-env selection; the CA-subject hunt below is a
+# TLS/endpoint-telemetry query, not an auditd match.
+logsource:
+  product: linux
+  service: auditd
+detection:
+  execve:
+    type:
+      - 'EXECVE'
+      - 'SYSCALL'
+  proxy_env_loopback:
+    # A client pointed at a LOCAL proxy via environment (host-side artifact).
+    - '|contains|all':
+        - 'HTTP_PROXY='
+        - '127.0.0.1'
+    - '|contains|all':
+        - 'HTTPS_PROXY='
+        - '127.0.0.1'
+    - '|contains|all':
+        - 'HTTP_PROXY='
+        - 'localhost'
+    - '|contains|all':
+        - 'HTTPS_PROXY='
+        - 'localhost'
+    - '|contains|all':
+        - 'ALL_PROXY='
+        - '127.0.0.1'
+  condition: execve and proxy_env_loopback
+fields:
+  - exe
+  - comm
+  - a0
+  - pid
+  - ppid
+  - auid
+  - key
+falsepositives:
+  - Developers and CI frequently export HTTP(S)_PROXY to a local mitmproxy/Burp/
+    Charles for debugging; BASELINE which hosts legitimately run a local
+    debugging proxy and who launches it.
+  - Corporate endpoint agents (DLP, CASB, some AV web-protection) run a local
+    proxy with a management-distributed CA — distinguish by whether the CA is
+    centrally managed vs generated on the host, and whether the proxy binary is
+    an approved product.
+level: medium
+tags:
+  - attack.credential_access
+  - attack.collection
+  - attack.t1557
+  - attack.t1071.001
+  - attack.t1040
+# HOST HUNT (endpoint, cross-platform intent; Linux shown):
+#   # (a) local processes LISTENING on a loopback TCP port (candidate proxies):
+#   ss -ltnp 2>/dev/null | grep -E '127\.0\.0\.1:|\[::1\]:'
+#   # (b) processes whose environ points at a loopback proxy:
+#   for p in /proc/[0-9]*; do
+#     tr '\0' '\n' < "$p/environ" 2>/dev/null \
+#       | grep -Ei '^(HTTP|HTTPS|ALL)_PROXY=.*(127\.0\.0\.1|localhost|::1)' \
+#       && echo "  ^ pid $(basename $p) ($(cat $p/comm 2>/dev/null))"
+#   done
+#   # (c) inspect a suspected site's presented issuer for an unmanaged inspection CA:
+#   echo | openssl s_client -connect <host>:443 -showcerts 2>/dev/null \
+#     | openssl x509 -noout -issuer -dates
+#   #   → issuer O/CN of a generic "…Proxy CA / SSL Inspection …" not in your
+#   #     managed root set, with a NotBefore of "today", is high fidelity.
+# MITIGATION: certificate-pin high-value clients (a minted leaf is then refused),
+# enforce trust via a managed root store the endpoint cannot append to, and alert
+# on new local root CAs added to a user/host trust store.

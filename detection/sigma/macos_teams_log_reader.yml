@@ -1,0 +1,74 @@
+title: Non-Teams Process Reading Microsoft Teams Local Message Log on macOS (ConvoC2-style covert channel)
+id: 8a4e2f37-9c15-4b62-a0d8-3f7b1e6c94a2
+status: experimental
+description: |
+  macOS counterpart to teams_log_reader.yml (mac-7). Detects the receive side of
+  the Raccoon's Den Teams-log covert command channel (pkg/teamsc2) on macOS. An
+  operator injects a Teams chat message whose visible text is a decoy and whose
+  invisible <span aria-label="…"> carries an AES-256-GCM-sealed command. The
+  Teams desktop client caches the FULL received HTML — invisible span included —
+  in a LOCAL log/LevelDB file. A rascal on the host then tail-reads that file to
+  receive commands with ZERO inbound network traffic (results return over the
+  P2P mesh, never Teams).
+
+  The load-bearing IOC is a file read, not a network event: a process that is
+  NOT Teams opening/reading the Teams cache files — repeatedly, since the rascal
+  polls (default every 2s).
+
+  Covered macOS log locations (from pkg/teamsc2/paths.go darwinLogGlobs):
+    * ~/Library/Application Support/Microsoft/Teams/logs/MSTeams_*.log         (Classic Teams 1.x)
+    * ~/Library/Application Support/Microsoft/Teams/IndexedDB/…leveldb/*.log   (Classic Teams 1.x)
+    * ~/Library/Group Containers/UBF8T346G9.com.microsoft.teams2/…/*.log       (New Teams 2.x)
+
+  HONEST SCOPE / what this does NOT catch:
+    * The injection itself is a normal Teams chat message over graph.microsoft.com
+      — indistinguishable from legitimate Teams traffic at the network layer; hunt
+      it at the tenant with a Graph/Teams message-content rule (invisible
+      display:none span carrying a long base64 aria-label).
+    * Command AUTHENTICITY is AES-GCM under the mesh PSK and RESULTS leave over the
+      mesh — there is no covert HTTP beacon to this channel to detect.
+    * The New-Teams-macOS cached-HTML filename is a documented rest-gap in the
+      offense (best-effort glob); if a live host stores it elsewhere, both the
+      reader AND this path list must be updated together.
+    * A process injected into signed Teams would defeat an Image filter —
+      corroborate with the mesh/GossipSub beacon rule and code-signing anomalies.
+  PREREQUISITES (honest):
+    * An Endpoint Security (ESF) sensor or EDR that emits file-open/read events
+      with the initiating process path + target filename, scoped to the Teams
+      profile paths. macOS unified logging alone does not emit per-file-read
+      events; tune to your sensor.
+references:
+  - pkg/teamsc2/reader.go
+  - pkg/teamsc2/paths.go
+  - https://github.com/cxnturi0n/convoC2
+  - https://attack.mitre.org/techniques/T1005/     # Data from Local System
+  - https://attack.mitre.org/techniques/T1071/     # Application Layer Protocol (C2)
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+  category: file_event
+detection:
+  teams_log_path:
+    TargetFilename|contains:
+      - '/Library/Application Support/Microsoft/Teams/logs/'
+      - '/Library/Application Support/Microsoft/Teams/IndexedDB/'
+      - '/Library/Group Containers/UBF8T346G9.com.microsoft.teams2/'
+  # Legitimate readers/writers: Teams itself and its updater/helper processes.
+  teams_itself:
+    Image|contains:
+      - '/Microsoft Teams.app/'
+      - '/Microsoft Teams (work or school).app/'
+      - '/com.microsoft.teams2/'
+      - '/MSTeams.app/'
+  condition: teams_log_path and not teams_itself
+falsepositives:
+  - Backup, MDM, AV/EDR, or Spotlight/indexing agents scanning the user profile
+    (baseline your endpoint agents and scope them out by Image/signing identity).
+  - Log-shipping/observability agents forwarding Teams diagnostics.
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1071
+  - attack.collection
+  - attack.t1005

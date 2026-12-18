@@ -1,0 +1,52 @@
+title: httpdrop / exfil — Raw File PUT to an HTTP(S) Drop (Windows)
+id: 7c1b4e92-2d6a-4f83-9b21-0a7e5c3d81f6
+status: experimental
+description: |
+  Detects the httpdrop BOF / `exfil` command exfil primitive on Windows: an
+  on-target file uploaded with a single HTTP PUT to a "drop" URL (a presigned
+  cloud-bucket URL or an egress drop-sink). MITRE T1041 (Exfiltration Over C2)
+  when pointed at a drop-sink / T1567.002 (Exfil to Cloud Storage) when pointed
+  at a bucket URL.
+  Two host-side tells: (1) WinHTTP activity from a process that is not a browser
+  or a sanctioned updater (the BOF calls WinHttpOpen/Connect/OpenRequest/
+  SendRequest/WriteData in-process, so the loading process — often a LOLBIN or a
+  generic/unsigned binary — is the WinHTTP client); (2) the request carries the
+  tool's marker headers `X-Egress-Auth` and `X-Drop-Name` with Content-Type
+  application/octet-stream on a PUT. Where a TLS-inspecting proxy or a WinHTTP/
+  ETW header logger is available, key on the headers; otherwise key on the
+  process originating outbound TLS + a large single PUT.
+references:
+  - bof-src/httpdrop/httpdrop_windows.c
+  - pkg/command/exfil.go
+  - controller/exfil.go
+  - https://attack.mitre.org/techniques/T1041/
+  - https://attack.mitre.org/techniques/T1567/002/
+author: raccoons-den (paired detection)
+date: 2026/09/24
+# SCHEMA CAVEAT: the header selection models a proxy / WinHTTP-trace log that
+# exposes request headers; the process/loadlib selection models Sysmon EID 7
+# (ImageLoad of winhttp.dll by a non-browser) + EID 3 (Initiated TLS). Use
+# whichever your estate emits; tune the browser/updater allowlist.
+logsource:
+  category: proxy
+detection:
+  marker_headers:
+    cs-method: 'PUT'
+    cs-header|contains:
+      - 'X-Egress-Auth:'
+      - 'X-Drop-Name:'
+  octet_body:
+    cs-header|contains: 'Content-Type: application/octet-stream'
+  condition: marker_headers and octet_body
+fields:
+  - c-ip
+  - cs-host
+  - cs-uri-stem
+  - cs-bytes
+falsepositives:
+  - Legitimate backup/sync agents that PUT octet-streams with custom headers (tune the allowlist).
+level: high
+tags:
+  - attack.exfiltration
+  - attack.t1041
+  - attack.t1567.002

@@ -1,0 +1,62 @@
+title: Small Binary Fetches Large Encrypted Blob from Cloud-Storage API
+id: 6f2b9c14-8d3a-4e57-9a20-1c7e5b2f0a91
+status: experimental
+description: |
+  Detects the Mode-2 "staged" delivery flow (pkg/staging, docs/
+  STAGED_PAYLOAD_BLUEPRINT_V5.md TEIL 1): a stub binary (MEASURED ~11 MB for
+  windows/amd64 with -s -w -trimpath, not the ~50-100 KB this rule used to
+  claim — a Go binary cannot reach KB scale; the KB figure belongs to the
+  Mode-3 PIC stub and to Bandit) that,
+  shortly after first execution, downloads a large (>5 MB) encrypted payload from
+  a cloud-storage / SaaS API (Dropbox, Microsoft Graph/OneDrive, Google Sheets,
+  Notion, S3, or a raw gist) and then executes it in memory. The observable is a
+  freshly-started, unusually small process making an outbound HTTPS request to a
+  cloud-storage API host and pulling a large response body — a large download
+  with almost no preceding upload/browse activity.
+
+  This is a network-pattern rule: it fires on the download shape, not on a
+  binary signature. Tune the sc-bytes threshold and the initiating-process size
+  to your baseline.
+references:
+  - docs/archive/STAGED_PAYLOAD_BLUEPRINT_V5.md
+  - pkg/staging/channel_https.go
+  - https://attack.mitre.org/techniques/T1105/
+author: raccoons-den (paired detection)
+date: 2026/09/03
+logsource:
+  category: proxy
+detection:
+  cloud_storage_host:
+    cs-host:
+      - 'api.dropboxapi.com'
+      - 'content.dropboxapi.com'
+      - 'graph.microsoft.com'
+      - 'sheets.googleapis.com'
+      - 'api.notion.com'
+      - 'gist.githubusercontent.com'
+    cs-host|contains:
+      - '.s3.amazonaws.com'
+      - 's3.amazonaws.com'
+      - '.amazonaws.com'
+  large_response:
+    sc-bytes|gte: 5242880   # >5 MB downloaded in the flow
+  small_upload:
+    cs-bytes|lte: 65536     # little sent — a fetch, not a sync/browse session
+  condition: cloud_storage_host and large_response and small_upload
+fields:
+  - src_ip
+  - c-uri
+  - cs-host
+  - cs-bytes
+  - sc-bytes
+  - cs-user-agent
+falsepositives:
+  - Legitimate large file downloads from these SaaS APIs (backup clients, sync
+    agents, CI artifact pulls). Correlate with the initiating process — a tiny,
+    recently-created, unsigned binary with no install footprint is the signal.
+  - Google Sheets / Notion API responses are normally small; a multi-MB response
+    from those hosts specifically is a stronger indicator than from Dropbox/S3.
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1105

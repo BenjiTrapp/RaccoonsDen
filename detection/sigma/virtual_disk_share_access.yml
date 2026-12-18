@@ -1,0 +1,98 @@
+title: Virtual-Disk Image Read Over SMB (Offline Credential Looting)
+id: 6d1e4b2a-9c73-4f81-a5e0-3b7c2d9f1a48
+status: experimental
+description: |
+  Detects the server-side footprint of the Raccoon's Den `vmloot` command
+  (pkg/vmloot, pkg/command/vmloot.go): an operator reads a virtual-disk backup
+  (VHD/VHDX/VMDK) sitting on an SMB share WITHOUT mounting it — surgical
+  random-access reads (no qemu-nbd, no root, no full-disk copy) that carve the
+  guest NTFS metadata plus the SAM/SYSTEM/SECURITY hive clusters straight off the
+  container. Credentials are recovered OFFLINE on the operator side, so the live
+  guest OS and its EDR are never touched. The only host that sees anything is the
+  FILE SERVER hosting the share.
+
+  THE SIGNAL (on the file server hosting the share):
+    A remote client opens a *.vhd / *.vhdx / *.avhdx / *.vmdk file on a share and
+    issues ReadData — i.e. a disk-image backup is being read over SMB by a host
+    that is not the backup/virtualization infrastructure.
+
+  HONEST SCOPE (load-bearing caveats):
+    * A no-mount read looks like an ORDINARY SMB file read (SMB2 READ against the
+      image file). There is NO guest-side hive open, NO qemu-nbd, and NO mount —
+      so nothing fires on the disk image's guest OS. Detection MUST live on the
+      file server / storage side, not the (virtual) endpoint inside the image.
+    * Windows 5145 (Detailed File Share) records the object name and access, but
+      NOT the read offsets, so the surgical random-access pattern (few KB from the
+      MFT + config hive clusters, non-sequential) is not directly visible. The
+      higher-confidence tell is CONTEXT: the reader is a workstation / non-backup
+      host, or an unusual account, touching *.vhdx backups it has no business
+      reading. Legitimate backup/Hyper-V/VMM/Veeam service accounts reading these
+      files are the expected baseline and should be allow-listed.
+    * A full-file copy (robocopy of a .vhdx) and vmloot's surgical read look alike
+      at the 5145 layer — magnitude of bytes read (if available from EDR/NetFlow)
+      distinguishes them (vmloot reads a tiny fraction of a multi-GB image).
+  PREREQUISITES:
+    Windows Security "Detailed File Share" auditing (Event 5145) enabled on the
+    file server, or equivalent EDR/NAS file-access telemetry. Baseline the backup,
+    Hyper-V, VMM and replication service accounts as expected readers.
+references:
+  - pkg/vmloot/
+  - pkg/command/vmloot.go
+  - pkg/lateral/shares.go
+  - https://attack.mitre.org/techniques/T1006/          # Direct Volume Access
+  - https://attack.mitre.org/techniques/T1003/002/      # OS Credential Dumping: SAM
+  - https://attack.mitre.org/techniques/T1003/004/      # OS Credential Dumping: LSA Secrets
+  - https://attack.mitre.org/techniques/T1003/005/      # OS Credential Dumping: Cached Domain Credentials
+  - https://attack.mitre.org/techniques/T1039/          # Data from Network Shared Drive
+author: raccoons-den (paired detection)
+date: 2026/09/24
+logsource:
+  product: windows
+  service: security
+detection:
+  detailed_file_share:
+    EventID: 5145
+  virtual_disk_image:
+    RelativeTargetName|endswith:
+      - '.vhd'
+      - '.vhdx'
+      - '.avhd'
+      - '.avhdx'
+      - '.vmdk'
+  read_access:
+    AccessMask|contains:
+      - '0x1'      # ReadData / ListDirectory
+      - '0x80'     # ReadAttributes
+    AccessList|contains:
+      - '%%4416'   # ReadData (or ListDirectory)
+  # Baseline the accounts / hosts that legitimately stream disk images.
+  expected_backup_infra:
+    SubjectUserName|endswith:
+      - '$'          # machine accounts (Hyper-V / VMM / replication) — tune per env
+    SubjectUserName|contains:
+      - 'backup'
+      - 'veeam'
+      - 'dpm'
+      - 'svc_vmm'
+  condition: detailed_file_share and virtual_disk_image and read_access and not expected_backup_infra
+fields:
+  - SubjectUserName
+  - SubjectDomainName
+  - IpAddress
+  - ShareName
+  - RelativeTargetName
+  - AccessList
+falsepositives:
+  - Backup software (Veeam, DPM, Windows Server Backup) reading VHD/VHDX backups
+  - Hyper-V / SCVMM / cluster replication moving or checkpointing virtual disks
+  - Administrators manually copying a VM backup (bytes-read magnitude distinguishes
+    a full copy from vmloot's surgical partial read)
+level: medium
+tags:
+  - attack.credential-access
+  - attack.defense-evasion
+  - attack.t1006
+  - attack.t1003.002
+  - attack.t1003.004
+  - attack.t1003.005
+  - attack.t1039

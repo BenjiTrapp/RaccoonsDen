@@ -1,0 +1,93 @@
+title: Proxied DLL Load via Thread-Pool jmp-Trampoline (ETW-TI Stack Hiding)
+id: b7d4e9a2-3c81-4f6e-9a05-2d7c6e1f84b0
+status: experimental
+description: |
+  Detects the proxyload BOF (bof-src/proxyload) and the loader/sc pool_direct
+  `-d:proxyLoad` path: a sensitive call (LoadLibrary / LdrLoadDll, or the
+  NtProtectVirtualMemory / NtAllocateVirtualMemory RX flip) is dispatched as a
+  thread-pool work item (TpAllocWork / TpPostWork) whose callback is an asm
+  `jmp rax` (NOT `call`) trampoline. Because the trampoline tail-jumps, no return
+  frame into the unbacked/private-RX caller is pushed; an ETW-Threat-Intelligence
+  stack walk on the sensitive API therefore sees only
+  …→ntdll!TppWorkerThread→ntdll!RtlUserThreadStart (all module-backed) and the
+  real initiator is hidden. The clean-stack sibling of callstack-spoof
+  (bof-src/callstack) applied to module loads / memory-protection changes.
+
+  Three signals, correlate — no single stock-Sysmon field catches this:
+  (1) ETW-TI (Microsoft-Windows-Threat-Intelligence: KERNEL_THREATINT_*) reports
+      the image-load / protect-change initiator as TppWorkerThread while the
+      process has private/unbacked RX regions;
+  (2) a module load / VirtualProtect-to-RX whose return-address chain contains NO
+      non-pool caller frame (the tell of the tail-jmp — the work callback has no
+      successor frame of its own);
+  (3) a freshly posted thread-pool work item (TpPostWork) immediately preceding
+      the LoadLibrary / NtProtect, with the work callback pointing at a tiny
+      private-RX stub (the trampoline) rather than a module-backed function.
+references:
+  - bof-src/proxyload/README.md
+  - loader/sc/proxyload.nim
+  - detection/sigma/poolparty_injection.yml
+  - detection/sigma/etw_patch.yml
+  - https://0xdarkvortex.dev/proxying-dll-loads-for-hiding-etwti-stack-tracing/
+  - https://attack.mitre.org/techniques/T1055/
+  - https://attack.mitre.org/techniques/T1562/006/
+author: raccoons-den (paired detection)
+date: 2026/10/05
+# SCHEMA CAVEAT: the fields below model an EDR + ETW-Threat-Intelligence
+# thread-pool / call-stack / memory-region schema and are ILLUSTRATIVE — map
+# them to your sensor. Stock Sysmon has NO ETW-TI stack-origin or
+# return-address-chain telemetry and will NOT fire against this as written; this
+# is an ETW-TI / EDR-backed hunt, not a Sysmon rule.
+logsource:
+  product: windows
+  category: image_load
+detection:
+  # ETW-TI attributes a sensitive op (image load / protect-change) to a pool
+  # worker while the process holds private/unbacked RX (the trampoline + payload).
+  etwti_pool_worker_origin:
+    CallInitiatorFunction|contains: 'TppWorkerThread'
+    SensitiveApi|contains:
+      - 'LoadLibrary'
+      - 'LdrLoadDll'
+      - 'NtProtectVirtualMemory'
+      - 'NtAllocateVirtualMemory'
+    CallerRegionType:
+      - 'PRIVATE'
+      - 'MEM_PRIVATE'
+  # The tail-jmp tell: the work callback sits in a tiny private-RX region and the
+  # return-address chain has no caller frame below TppWorkerThread.
+  jmp_trampoline_stack:
+    WorkCallbackRegionType:
+      - 'PRIVATE'
+      - 'MEM_PRIVATE'
+    WorkCallbackRegionProtect|contains:
+      - 'EXECUTE_READ'
+      - 'EXECUTE_READWRITE'
+      - 'RWX'
+    StackHasNonPoolCaller: false
+  # A work item posted immediately before the sensitive call (temporal pairing).
+  tp_post_then_load:
+    ApiName|contains:
+      - 'TpAllocWork'
+      - 'TpPostWork'
+      - 'TpWaitForWork'
+  condition: etwti_pool_worker_origin or jmp_trampoline_stack or (tp_post_then_load and etwti_pool_worker_origin)
+falsepositives:
+  - The Windows thread pool legitimately loads modules and changes protections
+    from module-backed callbacks — require the private/unbacked-RX work-callback
+    region and the missing non-pool caller frame, not thread-pool use alone.
+  - JIT engines (.NET/CLR, browsers) create private RX and drive work through the
+    pool — baseline them; they do not tail-jmp into LoadLibrary via a stub.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1055
+  - attack.t1562.006
+fields:
+  - CallInitiatorFunction
+  - SensitiveApi
+  - CallerRegionType
+  - WorkCallbackRegionType
+  - WorkCallbackRegionProtect
+  - ApiName
+  - ProcessId

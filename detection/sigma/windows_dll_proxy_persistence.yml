@@ -1,0 +1,227 @@
+title: Windows DLL Proxying Persistence — Proxy DLL Written to a Hijack Position (+ Genuine DLL Renamed Aside)
+id: ee7a911a-dc22-4de4-9e3e-4c621b335caf
+status: experimental
+description: |
+  Detects DLL-proxying persistence as installed by Raccoon's Den (the
+  dll-proxy-phantom/dll-proxy-replace techniques, pkg/persist/technique.go;
+  executed by pkg/command/persist_apply_dllproxy_windows.go's dllProxyFamily):
+  a console-built forwarder DLL is written into the SAME directory as a
+  host-binary that something else already autostarts — a service, a
+  scheduled task, or a Run/RunOnce key — so the loader's own search order
+  resolves to it ahead of (or instead of) the genuine library.
+
+  Two registered keys, two mechanism shapes, same family:
+    * dll-proxy       (-> technique dll-proxy-phantom) — the phantom/discrete
+      case: nothing occupies `position` beforehand, so apply writes the
+      proxy there and stops. No rename, ever, for this key.
+    * dll-proxy-slot   (-> technique dll-proxy-replace) — the replace/slot
+      case: the GENUINE library already occupies `position`. apply renames
+      it aside, in its OWN directory, to `genuine + backup-suffix` (a
+      non-overwriting MoveFileEx — renameWithoutOverwrite, this family's own
+      code), then writes the proxy at `position`. The moved-aside original
+      IS the proxy's own forward target (a bare MODULE.Export string the
+      loader resolves through the same search order), so this rename is not
+      incidental cleanup — it is the second half of the mechanism.
+
+  Load-bearing IOCs, paired:
+
+  1) FILE: a *.dll created at a path that sits in the SAME directory as an
+     autostart-reached binary (a service image, a scheduled-task target, or
+     a Run/RunOnce value) — `apply`'s own sameWindowsDir check refuses any
+     `position` outside host-binary's own directory, so this is not merely
+     the common case, it is the only shape this family's own writes can
+     take. Written by both keys, at the very end of apply either way.
+
+  2) FILE (dll-proxy-replace ONLY, and the far stronger signal — see
+     HONEST SCOPE below for what this signal's own selector ALSO matches
+     that never involved any rename at all): the GENUINE library's own
+     rename lands a file in the SAME directory whose name is the original
+     DLL's own full name (its ".dll" extension included) with extra,
+     non-separator characters appended after it — the exact, and only,
+     shape applyDllProxySlot's backup name can take (genuine +
+     backup-suffix, suffix non-empty and refused outright if it contains a
+     path separator — dllProxyBackupIsLocatorWithSuffix's own whole-value
+     check). That is what THIS mechanism's own rename produces; it is a
+     claim about the FORWARD direction only (a rename by this family
+     produces this shape), never the reverse (a file in this shape got
+     there BY a rename) — HONEST SCOPE names the direct-write class that
+     also matches this exact selector with no rename involved anywhere.
+
+  EVIDENCE TIER, STATED PLAINLY: this rule ships at `paired-rule`. Arm 2's
+  own Sysmon-rename premise (HONEST SCOPE below) has not been measured
+  against this family's own rename call on a real Sysmon sensor as of this
+  rule's own writing. Unlike the paired macOS rule — which has no lab host
+  at all, ever, and so no path to `measured` — THIS gap is reachable from
+  this lab: a later attended run against the lab's own Windows host
+  (spec §8.8 names this as reachable) can close it and move this rule from
+  `paired-rule` to `measured`. That run has not happened as of this rule's
+  own writing.
+
+  TECHNIQUE COVERAGE (pkg/persist.Catalogue, family "dll-proxy").
+  Convention — read by pkg/persist/detection_pairing_test.go, not just by a
+  human: a line below starting with a LITERAL HYPHEN "-" bullet, naming one
+  catalogue technique ID, immediately followed by the word COVERED or
+  NOT COVERED, is a machine-checked claim; that test fails if any catalogue
+  technique in this family is missing such a line, or if a line here names a
+  technique outside this family. Every OTHER bullet in this file (the "*"
+  bullets above and in HONEST SCOPE below) is ordinary prose and is not
+  parsed.
+    - dll-proxy-phantom COVERED by arm 1 (a proxy DLL written to the hijack
+      position) — the only mechanism step this key's apply ever takes;
+      nothing is renamed for this key, so arm 2 never fires for it.
+    - dll-proxy-replace COVERED by arm 1 identically, and far more strongly
+      by arm 2 (the genuine DLL renamed aside, in the SAME directory, before
+      the proxy ever lands at position) — arm 2 is this technique's own,
+      stronger signal (see HONEST SCOPE below for its own premise's caveat
+      AND the direct-write false-positive class it also matches); arm 1
+      alone is shared with dll-proxy-phantom and is not, by itself, enough
+      to tell the two apart.
+
+  HONEST SCOPE / what this does NOT catch:
+    * Arm 1 alone is extremely broad. Unlike the paired launchd/dylib-
+      sideload rules, which narrow to a FIXED set of search directories
+      (~/Library/LaunchAgents, an app bundle's own Contents/Frameworks),
+      this family's own `position` is host-specific by design (spec §8.5 —
+      there is no catalogue-known set of hijack positions, only the
+      directories a trigger collection reaches) — so arm 1 cannot be
+      narrowed the same way. The `known_installer` exclusion below removes
+      only the single largest legitimate source (Windows Installer /
+      TrustedInstaller), and still leaves every ordinary software install,
+      build, or copy operation indistinguishable from this family's own
+      write. Arm 1 is corroborating, never standalone-confident; that is
+      why arm 2 is the rule that actually matters for a replace install.
+    * Arm 2's own premise — that a same-directory, same-volume rename
+      (MoveFileEx with no MOVEFILE_REPLACE_EXISTING, the exact call
+      renameWithoutOverwrite makes) surfaces through Sysmon's FileCreate
+      (Event ID 11) under the file's NEW name, rather than being invisible
+      to Sysmon the way a pure NtSetInformationFile(FileRenameInformation)
+      call plausibly could be — is NOT something this task measured against
+      this family's own rename call on a real Sysmon sensor. It rests on
+      the widely used community practice of keying ransomware detection on
+      exactly this event, for an extension-renamed file (TargetFilename
+      ending ".locked"/".encrypted"/etc.) — Sysmon's own one-line
+      documentation ("File create operations are logged when a file is
+      created or overwritten") names no explicit rename behaviour one way
+      or the other, unlike Registry events, which get their OWN dedicated
+      rename event ID (14) that File events do not. If arm 2's premise
+      turns out false on the real host, it simply never fires, and arm 1
+      alone remains this family's only visible trace for a replace install
+      — a real, stated possibility, not a hedge pasted over a doubt. See
+      EVIDENCE TIER above for what closing this gap would take, and that it
+      is reachable from this lab, unlike the macOS pair's own equivalent.
+    * Arm 2's selector ALSO matches a DIRECT WRITE that never involved any
+      rename at all — the false claim this rule's own first draft made and
+      a reviewer caught: "TargetFilename contains '.dll' and does not end
+      with '.dll'" is satisfied by, among others, a brand-new
+      `MyLib.dll.config` dropped by MSBuild or an ordinary installer, a
+      `*.dll.mui` satellite-resource file under a localised subdirectory
+      (en-US\, de-DE\, ...), or simply ANY file written inside a directory
+      whose own PATH happens to contain the substring ".dll" (for example
+      `...\dll.cache\anything`). None of these involve a rename of
+      anything; arm 2 cannot, by itself, distinguish them from the genuine-
+      library rename it exists to catch. This is a real, common false-
+      positive class, not a theoretical one — see falsepositives below for
+      the installer-side instance of it, and note it is NOT gated by
+      known_installer, which is ANDed into arm 1 only.
+    * Arm 2 only matches the common case where `genuine` itself is named
+      with a ".dll" extension. Nothing in applyDllProxySlot enforces that —
+      the same gap dllProxyFamily.scan's own doc comment names for
+      discovery applies here too — so a genuine library this family moved
+      aside under a different loadable-module extension (.ocx, .drv, .cpl)
+      produces a renamed name arm 2's own dll_name_extended selector (itself
+      scoped to the literal substring ".dll") will not even attempt to
+      match.
+    * backup-suffix is operator-supplied per install, not a value this
+      tool fixes (it stopped being randomised when the final review's
+      Critical 1 showed a randomised one cannot be passed to the
+      console's own --forward-to, which has to name the same string) — arm
+      2 deliberately keys on the STRUCTURAL shape of the rename (something
+      appended after an existing ".dll" name), never on any specific
+      suffix value, so this rule stays useful across engagements instead
+      of becoming a grep for one. The flip side, for a defender reading
+      this: an operator who reuses one suffix across engagements leaves a
+      correlatable string this rule does not key on but a hunt could.
+    * The engagement marker — an HMAC of the engagement key, stamped into
+      the proxy's own PE section (persistwire.ProxyMarkerSection,
+      readDllProxyMarker) — is invisible to both arms here: it lives inside
+      the proxy's own bytes, never in a TargetFilename, Image, or
+      CommandLine value either arm reads. A corroborating residual for an
+      analyst who has already pulled the file, never this rule's own
+      selector.
+    * Revert's own activity is not scored by either arm, and matters for
+      telling an apply from a teardown apart on a timeline: the discrete
+      key's revert deletes the proxy (a FileDelete, Event ID 23/26 — a
+      different event type neither arm here watches); the slot key's
+      revert renames the backup BACK onto `position` (revertDllProxySlot's
+      own single replacing os.Rename), landing a file ending in ".dll" at
+      `position` again — indistinguishable, to arm 1 alone, from apply's
+      own original write. Correlating this rule's hits against `persist
+      verify`/`persist discover`'s own ledger, not this rule by itself, is
+      what tells the two apart.
+    * Neither arm can read the proxy's own forward-target string or check
+      either file's code signature — confirming "this really is a hijack,
+      not an ordinary side-by-side DLL a legitimate installer dropped" needs
+      the binary itself, out of band for a pure file-event rule, the same
+      limitation every other paired rule in this repo states about its own
+      target.
+    * This family has no separate activation step the way systemd-unit has
+      `systemctl enable --now` or launchd has `launchctl bootstrap`: the
+      Windows loader resolves the hijack purely through its own search
+      order the NEXT time something starts host-binary (the service starts,
+      the task fires, the user logs on), with no command this rule can
+      watch for in between.
+references:
+  - pkg/command/persist_apply_dllproxy_windows.go
+  - pkg/command/persist_apply.go
+  - pkg/persist/technique.go
+  - pkg/dllhunt/hunt_windows.go
+  - https://attack.mitre.org/techniques/T1574/001/   # DLL: dll-proxy-phantom writes to a position NOTHING occupies and relies on the loader's own search order (not side-loading, which needs a shipped host binary); dll-proxy-replace occupies the genuine library's own path and never ships one either — both are the search-order/hijack mechanism T1574.001 names, not T1574.002
+author: raccoons-den (paired detection)
+date: 2026/11/06
+logsource:
+  product: windows
+detection:
+  # Arm 1 — the proxy DLL itself, written at the hijack position by either
+  # key (category: file_event). Broad by design (see HONEST SCOPE); the
+  # known_installer exclusion only removes the single largest legitimate
+  # source.
+  proxy_dll_write:
+    TargetFilename|endswith: '.dll'
+  known_installer:
+    Image|endswith:
+      - '\msiexec.exe'
+      - '\TrustedInstaller.exe'
+      - '\TiWorker.exe'
+  # Arm 2 — dll-proxy-replace ONLY: the genuine DLL renamed aside in its own
+  # directory (category: file_event; see HONEST SCOPE for what this arm's
+  # own premise rests on). The backup name is, structurally, "something.dll"
+  # plus a non-empty, separator-free tail — it CONTAINS ".dll" but does not
+  # END with it, the one shape applyDllProxySlot's own backup := genuine +
+  # backup-suffix can ever produce.
+  dll_name_extended:
+    TargetFilename|contains: '.dll'
+  dll_name_still_ends_dll:
+    TargetFilename|endswith: '.dll'
+  condition: (proxy_dll_write and not known_installer) or (dll_name_extended and not dll_name_still_ends_dll)
+falsepositives:
+  - Software installers and updaters that rename a DLL aside during an
+    in-place upgrade or rollback (the ordinary ".dll.old"/".dll.bak"
+    pattern) fire arm 2 UNIMPEDED — known_installer is ANDed into arm 1
+    only, never arm 2, so even Windows Installer's/TrustedInstaller's own
+    rename is not excluded here. Baseline this by installer process
+    ancestry around the rename event itself.
+  - The direct-write class HONEST SCOPE names for arm 2 — a `.dll.config`,
+    `.dll.mui`, or any file under a path containing the substring ".dll" —
+    which involves no rename at all and is likewise not excluded by
+    known_installer.
+  - Any ordinary software install, build, or copy operation writing a new
+    .dll (arm 1 alone) — the volume problem HONEST SCOPE names; corroborate
+    against arm 2, or against a known autostart-reached directory, before
+    treating arm 1 alone as signal.
+  - Antivirus/EDR quarantine or remediation tooling that renames a suspect
+    DLL aside before deleting or restoring it.
+level: medium
+tags:
+  - attack.persistence
+  - attack.defense_evasion
+  - attack.t1574.001

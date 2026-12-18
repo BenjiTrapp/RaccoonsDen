@@ -1,0 +1,70 @@
+title: macOS Unified Logging Tail by a Non-Interactive Parent (log stream/show telemetry harvest)
+id: 28131897-004b-4419-9963-bd84044c9ab4
+status: experimental
+description: |
+  Detects a process spawning the macOS Unified Logging CLI (`/usr/bin/log`) with
+  a `stream` or `show` subcommand to harvest host telemetry — the collector behind
+  Raccoon's Den `logtap start uls` (pkg/command/logtap_darwin.go). The rascal does
+  NOT parse the .tracev3 store directly; it shell-execs `log stream --style ndjson`
+  (live tail) or `log show` (historical window) and ships the NDJSON up the mesh,
+  where credentials/hashes/IOCs are marked out of it controller-side (MITRE T1654
+  Log Enumeration; the marked material maps to T1005 / T1552.001).
+
+  The load-bearing IOC is the EXEC itself: `log stream`/`log show` invoked by a
+  parent that is not an interactive operator shell (Terminal/iTerm) — e.g. a
+  freshly-spawned implant, an SSH session, or a launch agent — often with the
+  `--style ndjson` / `--predicate` flags the collector uses. This is observable
+  via Endpoint Security (ES_EVENT_TYPE_NOTIFY_EXEC) or an EDR process feed; the
+  `log` tool is Apple-signed, so filter on the PARENT, not the image signature.
+
+  HONEST SCOPE / what this does NOT catch:
+    * Admins and developers legitimately run `log stream`/`log show` from a
+      terminal — baseline by responsible parent process and scope those out.
+    * `<private>` fields stay redacted in the output without an Apple config
+      profile, so the exec is the signal, not the streamed content.
+    * A tool that reads the .tracev3 files directly (not via `log`) would not
+      match this process-creation arm.
+references:
+  - pkg/command/logtap_darwin.go
+  - pkg/command/logtap.go
+  - https://attack.mitre.org/techniques/T1654/
+author: raccoons-den (paired detection)
+date: 2026/09/29
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  log_cli:
+    Image|endswith: '/log'
+    CommandLine|contains:
+      - ' stream'
+      - ' show'
+  telemetry_flags:
+    CommandLine|contains:
+      - '--style ndjson'
+      - '--predicate'
+      - '--level'
+  interactive_parent:
+    ParentImage|endswith:
+      - '/Terminal'
+      - '/iTerm2'
+      - '/login'
+      - '/bash'
+      - '/zsh'
+  condition: log_cli and telemetry_flags and not interactive_parent
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+falsepositives:
+  - Diagnostic/monitoring agents (sysdiagnose, MDM, AV) that tail Unified Logging;
+    baseline by signing identity and responsible parent, then scope them out.
+  - An operator legitimately debugging from a non-standard shell.
+level: medium
+tags:
+  - attack.discovery
+  - attack.collection
+  - attack.t1654
+  - attack.t1005
+  - attack.t1552.001

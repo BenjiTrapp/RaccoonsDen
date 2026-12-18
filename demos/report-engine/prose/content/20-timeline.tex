@@ -1,0 +1,34 @@
+\section{Timeline}
+
+The table below is generated from the engagement's own phase plan. Editing the
+phase dates in Engagement~\textbf{>}~Planner and pressing Sync updates it;
+editing it here is overwritten.
+
+\input{generated/timeline}
+
+\subsection{Notification and conduct}
+
+The testing phase was agreed as \emph{partially announced}: the client side (the
+CISO and the engagement lead) knew from the start that testing was under way;
+the SOC did not. That was the point --- what was being tested was detection in
+normal operation, not detection under observation.
+
+\begin{description}
+  \item[White cell] Dr.\ Katrin Vogel (CISO) and Marek Sowa (SOC lead) were
+        named as escalation contacts. Marek Sowa was only brought in at the
+        point where the EDR blocked the LSASS access and the SOC opened an
+        incident (see \rdAssessment-005).
+  \item[Escalation path] Telephone approval by the white cell was agreed in
+        advance for any action carrying an availability risk. It was requested
+        once --- and refused, so the action in question was not taken.
+  \item[Evidence] Every action is recorded in the console's audit log, and this
+        report is generated from it. The indicators in
+        section~\ref{sec:iocs} let the defending side separate their own
+        observations from ours.
+\end{description}
+
+One note that belongs in the detection discussion rather than in a success
+report: six days passed between the first loader execution and the first SOC
+ticket. Not because the SOC performed badly --- it caught the LSASS access in
+roughly 90~seconds --- but because nothing before that was visible enough to
+raise a ticket at all.

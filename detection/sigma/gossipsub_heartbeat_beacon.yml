@@ -1,0 +1,88 @@
+title: Long-Lived Encrypted P2P Flow With Regular Low-Volume Keepalive (GossipSub / Shaper)
+id: 4e2a9c71-6b83-4d05-8f19-3c7e1a4b02d6
+status: experimental
+description: |
+  Describes the steady-state traffic shape of an idle-but-connected P2P implant
+  mesh member. Two mechanisms produce a regular low-volume keepalive on an
+  otherwise-idle C2 flow:
+
+    - GossipSub runs its mesh-maintenance heartbeat on the libp2p default
+      interval of ~1s (pkg/pubsub/pubsub.go sets D/Dlo/Dhi = 6/4/8 but does NOT
+      override the heartbeat interval), producing periodic small control
+      messages (GRAFT/PRUNE/IHAVE/IWANT) between meshed peers.
+    - The traffic-normalization shaper (pkg/protocol/shaper.go) emits cover
+      traffic on a crypto-random cadence in [15s, 45s] (HeartbeatMin/Max) and
+      jitters real sends by 25-100ms, keeping the flow warm and its byte-volume
+      roughly constant even with no operator activity.
+
+  The result on the wire is a long-lived encrypted flow with a low, steady,
+  near-symmetric byte rate and regular small packets — a classic beacon shape,
+  but between peers rather than to a fixed server, and often relayed.
+
+  HONESTY / SCOPE — this is the weakest rule in the set, by design:
+    * The shaper's cover-traffic marker (coverFlag = 0xFF, shaper.go:143-152) and
+      the 15-45s cadence live INSIDE the pnet+Noise-encrypted payload and are NOT
+      visible to a passive network observer. You cannot key on any obfs/shaper
+      field.
+    * The framework-attributable topic/protocol strings (`update/feed/1.0.0`,
+      `/app/sync/1.0.0`, `sync/updates`, `/sync`) are PSK-derived at runtime and
+      only appear as those literals in keyless dev builds; real deployments emit
+      16-hex-char derived identifiers (pkg/node/node.go DeriveTopic/
+      DeriveProtocolID, pkg/discovery/dht.go RendezvousFromPSK). Nothing
+      framework-specific is on the wire.
+  So this is NOT a stateless signature. It is guidance for a beaconing /
+  periodicity analytic (RITA, Zeek). The shipped `detection:` block matches only
+  the coarse, cleanly-loggable envelope (a long-duration flow with sustained
+  bidirectional volume); the real detection is the periodicity score plus the
+  fact that the peer relationship is not explained by any known P2P application
+  in the host's inventory. Do not read a quiet result as "implant absent" —
+  attribute with yara/rd_implant.yar and the process inventory.
+references:
+  - pkg/pubsub/pubsub.go
+  - pkg/protocol/shaper.go
+  - pkg/protocol/protocol.go
+  - detection/sigma/mesh_partition_heal.yml
+  - https://attack.mitre.org/techniques/T1573/002/   # encrypted C2 (asymmetric via Noise)
+  - https://attack.mitre.org/techniques/T1090/       # relayed via p2p-circuit peer
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  category: network_connection
+  product: zeek
+detection:
+  # Coarse envelope only: a long-duration flow that stayed established and moved
+  # real bytes in both directions. This is intentionally broad — the beaconing
+  # analytic below is what actually distinguishes the implant.
+  long_lived:
+    conn_state: 'SF'
+  sustained_both_ways:
+    orig_bytes|gte: 1024
+    resp_bytes|gte: 1024
+  condition: long_lived and sustained_both_ways
+fields:
+  - id.orig_h
+  - id.resp_h
+  - id.resp_p
+  - duration
+  - orig_bytes
+  - resp_bytes
+  - orig_pkts
+  - resp_pkts
+falsepositives:
+  - This rule as written matches essentially every long-lived TCP session in the
+    environment (RDP, SSH, database connections, chat/collab clients, other P2P
+    software). It is NOT usable stateless. Add a beaconing/periodicity analytic
+    (regular inter-packet timing, low jitter-adjusted variance, near-constant
+    byte rate) and exclude known long-lived services before this becomes a
+    signal.
+  - Legitimate P2P applications (IPFS, BitTorrent, blockchain nodes) run their own
+    GossipSub/DHT heartbeats with the same shape. Presence of P2P heartbeating is
+    not by itself malicious; attribute the endpoint with the implant's static
+    anchors and process inventory.
+  - The 15-45s shaper cadence only runs when a PSK is set; a keyless dev build
+    beacons only on the ~1s GossipSub heartbeat and looks different.
+level: low
+tags:
+  - attack.command_and_control
+  - attack.t1573.002
+  - attack.t1090

@@ -1,0 +1,115 @@
+[package]
+name = "core-rs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# One crate, no features yet. The mesh, the commands and the module loader are
+# modules of this crate (later tasks), and each of those will bring the feature
+# that gates its heavy dependencies. A feature declared before anything it gates
+# exists would be a switch wired to nothing, and a build that "turns it off"
+# would prove nothing, so none is declared here.
+#
+# Dependencies are the crypto this task needs and no more; libp2p and boring2
+# arrive with the mesh, not before.
+#
+# `corecfg` reads a JSON blob out of the core's own image, so serde/serde_json
+# are runtime dependencies now and no longer only what the golden tests need;
+# base64 decodes the operator key the way Go's StdEncoding does.
+#
+# `stealth` is the connection gate and the wire-obfuscation stream: hmac for the
+# gate frame's MAC (already in the tree under hkdf), aes and ctr for the stream,
+# getrandom for the nonce and the IV. getrandom is the OS entropy source and
+# nothing else; no rand crate is pulled in to wrap it.
+#
+# `fs_handshake` is X25519 plus ChaCha20-Poly1305. x25519-dalek is used only for
+# its bare `x25519` function (the same curve25519-dalek that ed25519-dalek
+# already brings), and chacha20poly1305 without its default `getrandom`/`rand_core`
+# features, since every nonce here is a counter and every random byte comes from
+# getrandom directly. subtle compares in constant time; zeroize wipes the
+# ephemeral private key and the session key when the stream is done, which is the
+# whole point of per-stream forward secrecy.
+[dependencies]
+aes = "0.8"
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+argon2 = "0.5"
+base64 = "0.22"
+# object for the two binary formats the proxy families read: Mach-O load
+# commands on darwin and the PE export directory on windows. Go gets both from
+# its own standard library (debug/macho, debug/pe) and Rust has neither, so this
+# is the FIRST dependency on this branch that is not already linked -- measured
+# at +1 crate (memchr was already in the graph), against goblin's +4 (scroll and
+# proc-macro). default-features off: the default pulls every format and the
+# write side, none of which is read here.
+#
+# It covers BOTH remaining pieces, which is why one dependency rather than two.
+object = { version = "0.37", default-features = false, features = [
+    "read_core",
+    "macho",
+    "pe",
+] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+crypto_secretbox = "0.1"
+ctr = "0.9"
+ed25519-dalek = "3.0.0"
+getrandom = "0.3"
+hex = "0.4"
+hkdf = "0.12"
+hmac = "0.12"
+# The node. Features are named one by one rather than taken from a facade: the
+# spike measured the Go equivalent of that choice -- the libp2p facade import
+# costs 22.0 MB where a hand-wired host is 14.8 MB -- and rust-libp2p is
+# feature-flag modular for the same reason. mdns is deliberately ABSENT; see
+# src/node.rs's module docs, because the crate hardcodes its service name, so it
+# buys no interoperability and would announce on the generic libp2p name.
+libp2p = { version = "0.57", features = ["dns", "tcp", "noise", "yamux", "pnet", "gossipsub", "kad", "identify", "ping", "tokio", "macros", "ed25519"] }
+futures = "0.3"
+# Inbound streams on our own protocol ids. The libp2p facade has no `stream`
+# feature; this crate is the libp2p project's own answer, lives in their
+# monorepo and is released in lockstep with the swarm -- "alpha" is that crate's
+# permanent state rather than a maturity claim. The alternative was ~660 lines
+# of the same internal API reimplemented here (that is this crate's own size),
+# which would break on every libp2p update just the same. RULED 2026-11-19.
+libp2p-stream = "0.5.0-alpha"
+# futures <-> tokio adapters, so one bridge can copy between a libp2p stream
+# (futures AsyncRead) and a TCP socket (tokio AsyncRead) without a thread per
+# direction.
+tokio-util = { version = "0.7", features = ["compat"] }
+md5 = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# socket2 for the ONE thing std cannot do: bind a chosen local port and then
+# connect, which is what scan's --rand-src-port needs. ALREADY LINKED via
+# libp2p-tcp, so naming it directly adds no crate and no licence obligation --
+# measured both ways. Without it the flag would be accepted and ineffective,
+# and an operator who asked for randomised source ports would silently get
+# fewer than they asked for.
+socket2 = "0.6"
+sha1 = "0.10"
+sha2 = "0.10"
+subtle = "2"
+x25519-dalek = "3"
+# "fs" is for the file-transfer commands only: download and upload move bytes
+# between a libp2p stream and a path, and doing that with std::fs on an async
+# task blocks the runtime. A tokio FEATURE and not a new crate -- measured.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util", "net", "fs"] }
+zeroize = "1"
+
+# geteuid for `info`'s Elevated line, and the two xattr calls `gatekeeper`
+# needs. Both must be REAL syscalls: the web UI paints a red node off Elevated,
+# and a guessed quarantine verdict is worse than none. std has neither.
+#
+# cfg(unix) ALREADY COVERS macOS, which is where the xattr calls matter — a
+# macOS-only section was added here once and silently moved sha2, tokio,
+# zeroize and three others into it, because a [target.…] header in the middle
+# of a dependency list captures everything after it. The musl build kept
+# working only because it was never run before the mistake was spotted.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true

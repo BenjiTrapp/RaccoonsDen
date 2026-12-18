@@ -1,0 +1,217 @@
+title: Linux Shell Profile Persistence — .bashrc/.zshrc Line Append
+id: d2145ca9-a76e-46df-99b9-2b6eb135b972
+status: experimental
+description: |
+  Detects shell-profile persistence as installed by Raccoon's Den (the
+  bashrc/zshrc techniques, pkg/persist/technique.go; executed by
+  pkg/command/persist_apply_linux.go's shellProfileFamily, rendered by
+  pkg/command/persist_apply.go's shellProfileLine): a SINGLE line is appended
+  to $HOME/.bashrc or $HOME/.zshrc, backgrounded so a login shell is not left
+  waiting on it. Idempotent (a second apply leaves exactly one line); revert
+  restores the file byte-for-byte, or deletes it entirely when install created
+  it from nothing. apply's write is a direct os.WriteFile from the AGENT'S OWN
+  process — there is no sub-shell and no editor involved, which matters below.
+
+  Measured on a real host (Ubuntu, aarch64, systemd 259) via a full
+  apply -> verify-present -> revert -> not-found cycle. The exact line this
+  family appends to the end of the file:
+
+    '<payload>' & # <16 hex>
+
+  (the trailing "# <16 hex>" comment is a bare token, present only when
+  marking is on — see HONEST SCOPE).
+
+  Load-bearing IOC:
+
+  1) FILE: a shell-configuration file written by a process that is NEITHER a
+     known interactive editor NOR the shell itself. The arm below also
+     watches several shell-configuration positions beyond the two this
+     family actually installs — see "WIDER THAN THE FAMILY" below for why.
+     Legitimate edits to .bashrc/.zshrc come from an interactive editor (vim,
+     nano, an IDE's integrated terminal) or from an installer's own
+     post-install hook (nvm, conda init, direnv's own setup, a distro's
+     update-alternatives-style scripts) — a write to either dotfile from a
+     downloaded script, a reverse shell, or any other non-interactive,
+     non-installer process is the anomaly.
+
+  WIDER THAN THE FAMILY. pkg/persist.Catalogue's shell-profile family only
+  ever writes .bashrc or .zshrc (see TECHNIQUE COVERAGE below) — but this
+  rule's own `attack.t1546.004` tag names the whole Unix-shell-configuration
+  sub-technique, which also covers .bash_profile, .bash_login, .profile,
+  .zshenv, .zprofile and the system-wide /etc/bash.bashrc and /etc/profile.
+  Arm 1's file list below DELIBERATELY also watches those neighbouring
+  positions, the same spirit as the paired macOS rule's arm 3 ("RD no longer
+  does this — but detecting it is cheap and catches other tooling"): a hit on
+  one of them is NOT this family firing (TECHNIQUE COVERAGE below states
+  exactly which two IDs this family installs), it is this rule catching
+  OTHER tooling that uses the identical file-write mechanism against a
+  sibling position. That is a stated widening, not a silent one.
+
+  UNLIKE the paired systemd-unit rule, this family has only ONE host-visible
+  mechanism step. There is no separate "activation" process to select on: the
+  shell itself re-sources the dotfile automatically at the start of every
+  later interactive session, with no systemctl-equivalent command in between.
+  So arm 1 (narrowed by the writer-identity exclusion below) is this rule's
+  entire selectable surface by design, not an oversight — see HONEST SCOPE
+  for why the obvious "arm 2" ideas do not survive contact with what is
+  actually observable.
+
+  TECHNIQUE COVERAGE (pkg/persist.Catalogue, family "shell-profile").
+  Convention — read by pkg/persist/detection_pairing_test.go, not just by a
+  human: a line below starting with a LITERAL HYPHEN "-" bullet, naming one
+  catalogue technique ID, immediately followed by the word COVERED or
+  NOT COVERED, is a machine-checked claim; that test fails if any catalogue
+  technique in this family is missing such a line, or if a line here names a
+  technique outside this family. Every OTHER bullet in this file (the "*"
+  bullets above and in HONEST SCOPE below, including profile-d, which is not
+  a member of ANY family and so is never a machine-checked claim either way)
+  is ordinary prose and is not parsed.
+    - bashrc COVERED by arm 1 (write to $HOME/.bashrc).
+    - zshrc COVERED by arm 1 (write to $HOME/.zshrc).
+
+  HONEST SCOPE / what this does NOT catch:
+    * profile-d NOT COVERED, and deliberately absent from the catalogue
+      (ruling R27): /etc/profile.d/x.sh is a brand-new file in a root-owned
+      directory, not a slot inside a file that already belongs to someone
+      else — a different artefact shape (KindDiscrete) than the one this
+      family's executor installs (KindSlot), so this family's own
+      shellProfilePath refuses the name outright and the catalogue does not
+      advertise a technique this family cannot carry out. A future
+      discrete-file family is where /etc/profile.d/ belongs, not here — this
+      is a stated gap, not a silent one. (Note: unlike bashrc/zshrc, there is
+      no "- profile-d NOT COVERED" machine-checked line above for this —
+      profile-d is not a catalogue technique IN ANY FAMILY, so the coverage
+      convention has nothing to pair it against; this bullet exists for the
+      human reader only.)
+    * WRITER-IDENTITY BLIND SPOT, introduced by the `expected_writers`
+      exclusion below: the single highest-volume true benign case is a human
+      editing their own dotfile (`vim ~/.bashrc`), and excluding known
+      interactive editors by their own process image is the only way to keep
+      this rule usable at `level: medium` instead of firing on every save.
+      The traded-away visibility is real: an install that happened to be
+      carried out BY one of those excluded editor binaries would be invisible
+      to this rule. This is not a gap this family's own mechanism can fall
+      into — apply calls os.WriteFile directly from the AGENT's own running
+      process (see above), never by shelling out to vim/nano/an IDE — so the
+      exclusion does not blind this rule to what the implant itself does; it
+      only costs visibility into a HYPOTHETICAL other tool that specifically
+      impersonates one of the excluded editor images, which is a narrower
+      loss than the false positives avoided.
+    * Installer post-install hooks (nvm, conda init, direnv, sdkman,
+      rbenv/pyenv) are named in falsepositives below but are NOT in
+      `expected_writers` and are therefore NOT excluded from arm 1: most of
+      them run as a `/bin/bash` or `/bin/sh` script rather than as their own
+      named binary, and excluding bash/sh wholesale would blind this rule to
+      the exact mechanism it exists to catch (this family's own write is
+      indistinguishable from "a shell wrote to a dotfile" at that
+      granularity). Baseline these by hand, by installer-process ancestry,
+      not by an automatic exclusion.
+    * "PROCESS: the payload launching as a backgrounded child of bash/zsh at
+      every new session" looks like an obvious second arm and is deliberately
+      NOT one. Two reasons, both measured against what process-creation
+      telemetry actually exposes: (a) the trailing "&" is consumed by the
+      shell BEFORE exec — the resulting process-creation event's CommandLine
+      is just the bare payload path, with no backgrounding marker left to
+      select on; (b) distinguishing this child from the many short-lived,
+      legitimate commands a profile file already runs on every login
+      (dircolors, tput, lesspipe, direnv hooks, nvm's own shims) is not a
+      fixed, enumerable allowlist — a selector built on "any child of
+      bash/zsh that is not one of these known-benign names" degrades to the
+      same brittleness the dispatch warns against, drowning in false
+      positives on any developer workstation. Correlate manually: a long-
+      running, repeatedly-relaunched process that is a direct child of a
+      login shell and was not there before arm 1 fired is the residual worth
+      chasing, but it is not safe to automate as a standalone selector here.
+    * The marker — an HMAC of the engagement key, appended as a bare
+      16-hex-character token after "#" (not a fixed "marker:" label; a
+      fixed label would itself be a correlatable signature independent of
+      the hex value after it) — is currently ALWAYS ON for a console-driven
+      install: the catalogue declares no opt-out, Install always calls
+      withMarker, and Resolve refuses an empty EngagementKey. The only
+      unmarked line today is one written by a raw `persist apply` with no
+      marker param, bypassing the console's Resolve step entirely. An
+      operator-settable opt-out (the spec's D2 calls this "`persist config
+      marker off`") is a named rest-gap: there is no `persist config` verb
+      anywhere in this codebase today. Per the spec the marker "only
+      matters once the defender has already found the artefact": a
+      corroborating residual to grep for AFTER arm 1 already flagged the
+      file, never the rule's own selector. It is entirely absent for a line
+      installed via the raw `apply` verb with no marker, and arm 1 does not
+      depend on it either way. Keying detection on it would also hand any
+      defender a single grep that correlates every engagement that left
+      marking on — the same fixed, cross-engagement correlation surface the
+      unit NAME randomisation (the paired systemd-unit rule) is built to
+      avoid elsewhere; this family itself has no comparable randomised
+      field, since the payload path is operator-supplied and "profile" is a
+      two-value enum ("bashrc"/"zshrc"), neither one a randomised identifier.
+      The cost of the unmarked path (Ruling R68): `persist discover` can
+      only ever REPORT such a line, never CLAIM or remove it — the defender
+      side of the SAME tradeoff this bullet describes.
+    * The payload PATH itself is operator-supplied and carries no stable
+      shape to key on, the same reasoning that keeps the systemd unit NAME
+      out of that rule's selectors.
+    * A pure file-event rule cannot see file CONTENT, only that a write
+      happened — it cannot itself distinguish this family's one-line append
+      from an unrelated edit to the same file. Baseline by writer-process
+      identity (arm 1's own falsepositives below), not by guessing at
+      content.
+references:
+  - pkg/command/persist_apply_linux.go
+  - pkg/command/persist_apply.go
+  - pkg/persist/technique.go
+  - https://attack.mitre.org/techniques/T1546/004/   # .bash_profile and .bashrc
+author: raccoons-den (paired detection)
+date: 2026/11/03
+logsource:
+  product: linux
+detection:
+  # Arm 1 — a shell-configuration file is written (category: file_event).
+  # Widened beyond bashrc/zshrc (the two catalogue-covered positions) to the
+  # sibling positions attack.t1546.004 also names — see "WIDER THAN THE
+  # FAMILY" above.
+  shell_profile_write:
+    TargetFilename|endswith:
+      - '/.bashrc'
+      - '/.zshrc'
+      - '/.bash_profile'
+      - '/.bash_login'
+      - '/.profile'
+      - '/.zshenv'
+      - '/.zprofile'
+      - '/etc/bash.bashrc'
+      - '/etc/profile'
+  # Writer-identity exclusion — the single highest-volume true benign case
+  # (a human's own `vim ~/.bashrc`) is a KNOWN, named process, the same shape
+  # weblog_config_and_access_log_harvest_linux.yml's `expected_readers` uses
+  # for its own writer/reader exclusion. Deliberately NOT bash/sh (see HONEST
+  # SCOPE: installer hooks run under those and excluding them would blind
+  # this rule to the mechanism itself).
+  expected_writers:
+    Image|endswith:
+      - '/vim'
+      - '/vi'
+      - '/nvim'
+      - '/nano'
+      - '/emacs'
+      - '/code'
+      - '/code-insiders'
+      - '/subl'
+      - '/gedit'
+      - '/gnome-text-editor'
+      - '/kate'
+  condition: shell_profile_write and not expected_writers
+falsepositives:
+  - The user's own interactive edits via vim, nano, or an IDE's integrated
+    terminal — excluded above by `expected_writers`; a different editor not
+    in that list still needs baselining by the writer being an editor
+    process, or by correlating with a logged-in interactive session rather
+    than a script.
+  - Installer post-install hooks that append their own line to a dotfile as
+    documented behaviour (nvm, conda init, direnv's shell-hook setup,
+    sdkman, rbenv/pyenv init scripts) — NOT excluded above (see HONEST
+    SCOPE); baseline by the writer's process ancestry (the installer's own
+    invocation, not a generic shell or downloader).
+level: medium
+tags:
+  - attack.persistence
+  - attack.t1546.004

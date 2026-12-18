@@ -1,0 +1,75 @@
+title: macOS Process Masquerade — Daemon Name From Non-System Path / argv Rewrite
+id: 5d1b7e42-9c86-4a03-8f21-7b4e0a9c2f6d
+status: experimental
+description: |
+  Detects the macOS process-disguise technique used by Raccoon's Den (mac-3,
+  pkg/evasion/procname_darwin.go): the implant rewrites its argument vector in
+  place so `ps` / `top` / Activity Monitor show a benign Apple daemon name (e.g.
+  syslogd, mdworker, cfprefsd) and the real invocation flags disappear.
+
+  Why this is catchable despite the rewrite — the load-bearing residuals:
+
+  1) EXECUTABLE PATH IS UNCHANGED. The argv rewrite touches only the argv memory,
+     not the Mach-O image path. A process presenting the *name* of a system
+     daemon but whose executable path is NOT the canonical location
+     (/usr/sbin/syslogd, /usr/libexec/…, /System/…) is a masquerade. This rule's
+     primary arm: process image basename matches a known daemon while the full
+     path is outside the system directories.
+
+  2) EXEC-EVENT vs LIVE-STATE DIVERGENCE. The EndpointSecurity exec event
+     (ES_EVENT_TYPE_NOTIFY_EXEC) records the REAL argv at exec — BEFORE the
+     self-rewrite. A detection that snapshots `ps`/KERN_PROCARGS2 later and diffs
+     it against the recorded exec arguments will see the arguments change with no
+     intervening exec — an anomaly no benign process produces. (Correlation rule;
+     expressed here as guidance, not a single field match.)
+
+  3) CODE-SIGNING AUTHORITY. An ad-hoc / non-Apple-signed binary carrying an
+     Apple daemon name is a signing-authority mismatch (pair with a codesign /
+     TeamID baseline).
+
+  HONEST SCOPE / what this does NOT catch:
+    * process_creation telemetry captures argv AT EXEC, so the rewritten name is
+      NOT visible there — arm 1 keys on the executable PATH, which is reliable at
+      exec; the rewrite itself needs the arm-2 correlation.
+    * An operator who installs the binary AT the canonical system path (root
+      required) and signs it defeats arms 1 and 3 — that is a persistence/signing
+      concern (mac-6), out of scope here.
+    * The decoy-name list is illustrative, not exhaustive; baseline your own
+      environment's daemon inventory.
+references:
+  - pkg/evasion/procname_darwin.go
+  - https://attack.mitre.org/techniques/T1036/004/   # Masquerading: Masquerade Task or Service
+  - https://attack.mitre.org/techniques/T1036/005/   # Masquerading: Match Legitimate Name or Location
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  daemon_name:
+    Image|endswith:
+      - '/syslogd'
+      - '/mdworker'
+      - '/mdworker_shared'
+      - '/cfprefsd'
+      - '/distnoted'
+      - '/secd'
+      - '/trustd'
+      - '/nsurlsessiond'
+      - '/launchd'
+  system_path:
+    Image|startswith:
+      - '/usr/sbin/'
+      - '/usr/libexec/'
+      - '/usr/bin/'
+      - '/System/'
+      - '/sbin/'
+  condition: daemon_name and not system_path
+falsepositives:
+  - Legitimate daemons relocated by a third-party management tool (rare; baseline).
+  - Developer/test builds of Apple open-source daemons run from a build directory.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1036.004
+  - attack.t1036.005

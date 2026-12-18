@@ -1,0 +1,218 @@
+title: DLL Hijack Probe — Inert Library Written into a Hijack Position and Resolved
+id: 6c41a9e7-3d58-42b1-9f07-8e5b2c04a7d3
+status: experimental
+description: |
+  Detects the one thing `dllhunt --verify-load` does that touches disk: an inert
+  probe DLL written into a candidate hijack position, resolved by the loader, and
+  removed again within seconds.
+
+  WHAT THE SCANNER'S READ-ONLY MODE LOOKS LIKE: NOTHING. A bare `dllhunt` reads
+  the services/Run/IFEO/AppInit/AppCertDlls/KnownDLLs hives, walks the scheduled
+  task XML under %WINDIR%\\System32\\Tasks, parses PE import tables and queries
+  DACLs with GetNamedSecurityInfo. Every one of those is an ordinary read that
+  management software and inventory agents perform constantly. There is no
+  artifact to detect and this rule does not pretend there is — which is the
+  honest position for an enumeration tool, and the same one
+  detection/sigma/macos_dylib_sideload.yml takes about `dylibscan`.
+
+  So the detectable surface is `--verify-load`, and its signature is the
+  LIFECYCLE rather than any single event:
+
+    1. a DLL is created in a directory that is NOT a software-install location,
+       with a name that matches a DLL imported by a binary in or near that
+       directory,
+    2. the same path is loaded moments later by a process that is not the
+       application that owns the directory, and
+    3. the file is DELETED within seconds, often with a sibling
+       `<name>.dll.dllhunt-bak` appearing and disappearing around it.
+
+  THE BACKUP SUFFIX IS THE HIGH-CONFIDENCE PART. `*.dllhunt-bak` is this
+  implementation's own string and nothing else produces it, so rule 2 below is
+  effectively a signature for this tool specifically. It is deliberately a
+  SEPARATE rule from the behavioural one: an operator who renames that suffix
+  defeats rule 2 and rule 1 still fires, and a defender should know which of the
+  two they are relying on.
+
+  WHAT THIS ALSO CATCHES, AND IT MATTERS MORE: the same create-load-delete shape
+  is what a real side-loading attack produces, minus the delete. Alerting on
+  "an unsigned DLL appeared in a user-writable directory and was then loaded"
+  covers the attack whether or not anybody probed first, which is why rule 1 is
+  not scoped to this tool's artifacts.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Needs Sysmon EID 11 (FileCreate) AND EID 7 (ImageLoad), or an EDR with
+      both. 4663 with a SACL on the directory is the audit-only equivalent and
+      is off by default.
+    * The probe load uses LOAD_LIBRARY_AS_DATAFILE. On some sensor
+      configurations a data-file map does NOT raise an ImageLoad event at all,
+      because no image is mapped — in which case only the FileCreate half of
+      rule 1 fires and the correlation is weaker. This is stated because it is
+      the most likely reason this rule is quiet while the tool ran.
+    * The probe is unsigned, but it is also ~1.5 KB with no imports and no
+      exports. A sensor that only reports ImageLoad for images with an import
+      table will not see it.
+    * Deletion within seconds is the strongest behavioural signal and the
+      easiest to lose: a tool that leaves the probe behind looks exactly like a
+      legitimate install.
+  SCHEMA CAVEAT: models Sysmon EventID 11 (FileCreate) and 7 (ImageLoad). Map
+  TargetFilename/ImageLoaded/Signed to your estate's fields.
+references:
+  - pkg/dllhunt/probe_windows.go
+  - pkg/dllhunt/probe_dll.go
+  - https://attack.mitre.org/techniques/T1574/001/
+  - https://attack.mitre.org/techniques/T1574/002/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+logsource:
+  product: windows
+  category: file_event
+detection:
+  dll_created:
+    TargetFilename|endswith: '.dll'
+  in_user_writable:
+    TargetFilename|contains:
+      - '\ProgramData\'
+      - '\Users\Public\'
+      - '\Users\'
+      - '\Windows\Temp\'
+      - '\AppData\Local\Temp\'
+      - '\PerfLogs\'
+  filter_installers:
+    Image|endswith:
+      - '\msiexec.exe'
+      - '\TrustedInstaller.exe'
+      - '\TiWorker.exe'
+      - '\OfficeClickToRun.exe'
+      - '\setup.exe'
+  condition: dll_created and in_user_writable and not filter_installers
+fields:
+  - Image
+  - TargetFilename
+  - User
+  - ProcessId
+falsepositives:
+  - Software that genuinely installs per-user into %LOCALAPPDATA% — browsers and
+    chat clients do this constantly. BASELINE per directory; the value of this
+    rule is the directories nothing should be installing into.
+  - Build and CI agents writing DLLs into working directories under \Users\.
+  - Self-updating agents that stage a DLL into ProgramData before moving it.
+level: medium
+tags:
+  - attack.persistence
+  - attack.t1574.001
+  - attack.t1574.002
+---
+title: DLL Hijack Probe — raccoons-den dllhunt Backup Artifact
+id: b9f3072a-5e14-48c6-a1d2-70e46fb8c395
+status: experimental
+description: |
+  The high-confidence companion to the rule above, and a signature for THIS
+  implementation rather than for the technique.
+
+  `dllhunt --verify-load` moves an existing file aside before writing its probe,
+  using the suffix `.dllhunt-bak`, and renames it back afterwards. That string is
+  this tool's own and nothing else in the world produces it, so a single hit is
+  effectively conclusive — which is exactly why it is separated out: an operator
+  who changes one string in pkg/dllhunt/probe_windows.go defeats this rule
+  entirely, while the behavioural rule above still fires. A defender relying on
+  this one should know it is a string match, not a behaviour.
+
+  It is included anyway because a conclusive, zero-false-positive rule is worth
+  having for the period before the string changes, and because its presence in
+  this repository is the paired-detection contract being honoured rather than
+  gestured at.
+
+  HONEST LIMIT: it fires only when a file ALREADY EXISTED at the candidate
+  position. A phantom-DLL candidate — the most interesting kind, where the name
+  is unclaimed — has nothing to back up, so this rule is silent for exactly the
+  findings an operator most wants.
+  SCHEMA CAVEAT: models Sysmon EventID 11 (FileCreate) / 23-26 (FileDelete).
+references:
+  - pkg/dllhunt/probe_windows.go
+author: raccoons-den (paired detection)
+date: 2026/10/13
+logsource:
+  product: windows
+  category: file_event
+detection:
+  backup_suffix:
+    TargetFilename|endswith: '.dllhunt-bak'
+  condition: backup_suffix
+fields:
+  - Image
+  - TargetFilename
+  - User
+  - ProcessId
+falsepositives:
+  - None known. The suffix is unique to this tool.
+level: high
+tags:
+  - attack.persistence
+  - attack.t1574.001
+---
+title: AppInit / AppCert DLL Registry Value Written
+id: 2a85c1d4-6f09-4b73-8e51-c3d790ab624f
+status: experimental
+description: |
+  Detects the registry half of the two DLL-load mechanisms `dllhunt` enumerates
+  and reports: AppInit_DLLs and AppCertDlls.
+
+  WHY THESE ARE WORTH A RULE OF THEIR OWN. Neither is a privilege escalation —
+  both keys are administrative, so an attacker who can write them is already
+  elevated. They are worth catching because of their REACH: an AppInit_DLLs
+  entry loads into every process that links user32.dll, and an AppCertDlls entry
+  into every caller of CreateProcess/CreateProcessAsUser/WinExec/ShellExecute.
+  That is a broader injection surface than any single side-load, and almost
+  nothing legitimate uses either mechanism on a modern host — which makes a
+  write to them close to conclusive.
+
+  THE THREE VALUES THAT MATTER, and why reading only the first is a mistake:
+  AppInit_DLLs is the list, LoadAppInit_DLLs is the on/off switch, and
+  RequireSignedAppInit_DLLs decides whether an unsigned DLL can load at all. A
+  rule that watches only the list misses the attacker who populated it earlier
+  and is now flipping the switch, and misses the one clearing the signature
+  requirement — which on a Secure-Boot host is the step that makes the whole
+  mechanism usable.
+
+  HONEST LIMITS:
+    * Needs registry-value auditing: Sysmon EID 13, or Security 4657 with a
+      SACL. Neither is on by default.
+    * `dllhunt` only READS these keys. This rule catches the ATTACK, not the
+      scanner — the scanner's reads are indistinguishable from an inventory
+      agent's and are not detectable, which the rule above says plainly.
+    * A handful of legacy and accessibility products genuinely use AppInit.
+      Those are a short per-estate allowlist, not a reason to lower the level.
+  SCHEMA CAVEAT: models Sysmon EventID 13 (registry value set).
+references:
+  - pkg/dllhunt/hunt_windows.go
+  - https://attack.mitre.org/techniques/T1546/010/
+  - https://attack.mitre.org/techniques/T1546/009/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  appinit:
+    TargetObject|contains:
+      - '\Windows NT\CurrentVersion\Windows\AppInit_DLLs'
+      - '\Windows NT\CurrentVersion\Windows\LoadAppInit_DLLs'
+      - '\Windows NT\CurrentVersion\Windows\RequireSignedAppInit_DLLs'
+  appcert:
+    TargetObject|contains: '\Control\Session Manager\AppCertDlls\'
+  condition: appinit or appcert
+fields:
+  - TargetObject
+  - Details
+  - Image
+  - User
+falsepositives:
+  - Legacy accessibility and input-method software that still uses AppInit. Short
+    per-estate allowlist.
+  - Security products that install an AppCert DLL deliberately — rare, and worth
+    knowing about either way.
+level: high
+tags:
+  - attack.persistence
+  - attack.t1546.010
+  - attack.t1546.009

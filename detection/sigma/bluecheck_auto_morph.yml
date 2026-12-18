@@ -1,0 +1,66 @@
+title: BlueCheck Auto-Morph — Implant Self-Replacement and Re-exec In Place
+id: 7d1c9a24-6e83-4f0a-9b57-2a1e4c8d6f11
+status: experimental
+description: |
+  Detects the on-target footprint of a Raccoon's Den `morph` (Module I), which
+  the BlueCheck on-burn auto-repair loop triggers at scale after a build is
+  flagged on VirusTotal: a running executable hot-swaps its own on-disk image
+  with an operator-signed variant and re-execs in place (same PID, same argv).
+
+  The swap uses a rename dance in the executable's own directory
+  (pkg/morph/morph_unix.go): a hidden sibling temp file ".<name>.new" is written,
+  the live executable is renamed aside to "<name>.old", the temp file is renamed
+  into the executable's path, then the process calls execve() on that same path.
+  The two high-signal indicators are (a) an executable being renamed to *.old by
+  the same binary that then reappears at the original path, and (b) an execve of
+  a path whose immediately-prior writer was the very process re-execing it.
+
+  SCOPE / HONESTY: this fires for ANY morph (manual `morph` or BlueCheck
+  auto-morph) — the endpoint artifact is identical; there is no on-host signal
+  that distinguishes "operator-driven" from "auto-repair". Morph is UNIX-only in
+  this framework (Windows returns unsupported), so this rule is Linux/macOS
+  file-and-process telemetry, not Windows. It does NOT detect the mesh-side
+  upload+morph command traffic (that is inside the encrypted overlay).
+references:
+  - pkg/morph/morph_unix.go
+  - pkg/command/morph.go
+  - controller/bluecheck.go
+author: raccoons-den (paired detection)
+date: 2026/09/09
+# SCHEMA CAVEAT: modelled on Linux auditd / eBPF (Elastic, Falco, Sysmon-for-Linux)
+# file + process telemetry. Field names are ILLUSTRATIVE — map TargetFilename /
+# Image / ParentImage / previous-writer to your sensor. Correlating "the writer of
+# the new image == the process that execs it" usually needs an EDR join, not a
+# single stock log line.
+logsource:
+  product: linux
+  category: file_event
+detection:
+  # A hidden sibling staged image appears next to an executable.
+  staged_new_image:
+    TargetFilename|contains: '/.'
+    TargetFilename|endswith: '.new'
+  # The live executable is moved aside — the tell-tale morph backup name.
+  moved_aside:
+    TargetFilename|endswith: '.old'
+  # A self-re-exec: the process image path equals its parent image path (the old
+  # inode re-execing the freshly-installed file). Pair with process_creation.
+  self_reexec:
+    Image: '%ParentImage%'
+  condition: staged_new_image or moved_aside or self_reexec
+fields:
+  - Image
+  - ParentImage
+  - TargetFilename
+  - ProcessId
+falsepositives:
+  - Legitimate self-updating software that swaps its own binary via a rename
+    dance (some auto-updaters, package post-install scripts). Baseline known
+    updaters and their install paths; a rascal morph typically re-execs with an
+    unchanged argv and no package-manager parentage.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1036.005
+  - attack.t1027
+  - attack.t1070.004

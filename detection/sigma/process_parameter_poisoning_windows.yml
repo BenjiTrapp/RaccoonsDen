@@ -1,0 +1,77 @@
+title: Process Parameter Poisoning (P³) Execution
+id: 256a89f7-e027-488e-98e7-15e575697fe5
+status: experimental
+description: |
+  Detects the Process Parameter Poisoning (P³) execution vector — the p3inject
+  BOF (bof-src/p3inject), adapted from Orange-Cyberdefense/p3-loader. The payload
+  is staged in a freshly-created child's process parameters (the environment
+  block passed to CreateProcessW), which the KERNEL copies into the child during
+  process creation — so there is NO VirtualAllocEx + WriteProcessMemory pair on a
+  running target, and NO CreateRemoteThread / QueueUserAPC / CREATE_SUSPENDED.
+  Classic remote-injection rules are blind by design. The residual tell is a
+  process that spawns a child and then, cross-process, flips a region of that
+  child executable (VirtualProtectEx -> PAGE_EXECUTE_*) and redirects the child's
+  INITIAL thread via SetThreadContext (RIP hijack) — on a child that was just
+  created and never suspended.
+references:
+  - bof-src/p3inject/README.md
+  - https://github.com/Orange-Cyberdefense/p3-loader
+  - https://attack.mitre.org/techniques/T1055/
+  - https://attack.mitre.org/techniques/T1055/002/
+author: raccoons-den (paired detection)
+date: 2026/09/28
+# SCHEMA CAVEAT: the fields below model an EDR / ETW-Ti native-API schema
+# (cross-process API calls with source vs. target PID + region protection) and
+# are ILLUSTRATIVE — map them to your sensor. Stock Sysmon does not log
+# VirtualProtectEx or SetThreadContext, so this will NOT fire against it as
+# written. There is no WriteProcessMemory / CreateRemoteThread event to key on.
+logsource:
+  product: windows
+  category: process_access
+detection:
+  # A cross-process VirtualProtectEx marking a region of ANOTHER process
+  # executable. The staged env block is turned RX here.
+  make_executable:
+    ApiName|contains: 'VirtualProtectEx'
+    NewProtect|contains:
+      - 'EXECUTE_READWRITE'
+      - 'EXECUTE_READ'
+      - 'PAGE_EXECUTE'
+      - '0x40'
+      - '0x20'
+  # A cross-process SetThreadContext redirecting a thread in another process
+  # (the RIP hijack of the child's initial thread).
+  set_context:
+    ApiName|contains: 'SetThreadContext'
+  # Cross-process, i.e. the caller is not operating on itself. `|fieldref`
+  # compares two EVENT FIELDS; a plain '$TargetProcessId' value is a literal
+  # string comparison that can never match, which is what this rule used to do.
+  same_process:
+    SourceProcessId|fieldref: 'TargetProcessId'
+  # The target is a just-created child of the caller that was NOT suspended.
+  fresh_unsuspended_child:
+    TargetParentProcessId|fieldref: 'SourceProcessId'
+    TargetProcessCreatedSuspended: false
+  condition: (make_executable or set_context) and not same_process and fresh_unsuspended_child
+falsepositives:
+  - PORTABILITY — the cross-process test uses the fieldref modifier, which compares
+    two event fields. Not every SIEM backend can express that; Splunk can, several
+    cannot. Where yours cannot, drop the same_process and fresh_unsuspended_child
+    terms and compare the PIDs in your own query layer. The rule then becomes much
+    noisier, which is the honest trade.
+  - Debuggers, profilers and instrumentation legitimately call SetThreadContext /
+    VirtualProtectEx cross-process — require the freshly-spawned, never-suspended
+    child owned by the caller, not the API use alone.
+  - Some anti-cheat / DRM engines manipulate child process context.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.privilege_escalation
+  - attack.t1055
+  - attack.t1055.002
+fields:
+  - ApiName
+  - SourceProcessId
+  - TargetProcessId
+  - TargetParentProcessId
+  - NewProtect

@@ -1,0 +1,30 @@
+// pslist.etpy — Entropia process list, showcasing the full --opsec=all hardening.
+//
+//   entc compile pslist.etpy --type=bof --opsec=all --seed=random
+//
+// --opsec=all turns on polymorphism, string XOR + stack-strings, indirect syscalls
+// and hashed imports, so two compiles of this same source produce byte-different,
+// signature-resistant objects. Kernel32.* calls are routed through the selected
+// syscall/import strategy by the compiler.
+use bof;
+
+fn go(args: char*, len: int) -> void {
+    let snap: handle = Kernel32.CreateToolhelp32Snapshot(0x2, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        BeaconPrintf(CALLBACK_ERROR, "snapshot failed");
+        return;
+    }
+
+    let pe: PROCESSENTRY32;
+    pe.dwSize = sizeof(PROCESSENTRY32);
+
+    if (Kernel32.Process32First(snap, &pe)) {
+        loop {
+            BeaconPrintf(CALLBACK_OUTPUT, "%d\t%s", pe.th32ProcessID, pe.szExeFile);
+            if (!Kernel32.Process32Next(snap, &pe)) {
+                break;
+            }
+        }
+    }
+    Kernel32.CloseHandle(snap);
+}

@@ -1,0 +1,142 @@
+title: Reflective PE Load — Execution from Unbacked Private Memory (Windows)
+id: b7e4c1a9-3d52-4f8e-9c06-2a1f7e5b9d34
+status: experimental
+description: |
+  Detects the reflective full-PE loader (pkg/bof/peloader_windows.go, exposed to
+  operators as `run --reflect` against a Windows PE): an operator-supplied EXE/DLL
+  is mapped into the rascal process with VirtualAlloc, relocated, its imports
+  resolved, sections re-protected to RX, and its entry point run on a fresh thread
+  — the payload NEVER touches the target's disk (MITRE T1620). The defining,
+  un-hideable tell is that the code runs from PRIVATE (MEM_PRIVATE) executable
+  memory with NO image file backing it — exactly what memory-scanning EDR flags.
+  Behavioural tells modelled here (an ETW-Threat-Intelligence / EDR sensor, NOT
+  stock Sysmon — see the schema caveat):
+    (1) A thread whose start address lies in private, unbacked executable memory
+        (the reflectively-loaded entry point started via CreateThread).
+    (2) A protection change (VirtualProtect / NtProtectVirtualMemory) to an
+        executable right on a MEM_PRIVATE region — the section re-protect step.
+    (3) RtlAddFunctionTable registering a RUNTIME_FUNCTION table whose base is in
+        private (non-image) memory — reflective loaders do this so C++/SEH unwind
+        works; a legitimately loaded PE's unwind table lives in its mapped image.
+references:
+  - pkg/bof/peloader_windows.go
+  - pkg/command/reflect_windows.go
+  - pkg/command/runrefl.go
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/09/18
+# SCHEMA CAVEAT: stock Sysmon logs neither local (in-process) thread creation nor
+# memory-protection changes, so it will NOT fire this rule. The fields below model
+# an ETW Microsoft-Windows-Threat-Intelligence / EDR telemetry shape (MDE
+# DeviceEvents, Elastic, a memory-scanning minifilter). Map field names to your
+# sensor. The HOST HUNT block at the end is the highest-fidelity, sensor-agnostic
+# catch and is the recommended primary control.
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  # (1) A thread whose start address is in private, unbacked memory. EDRs surface
+  # this as a start-address that resolves to no module image.
+  thread_start_unbacked:
+    StartAddress|contains: '?'          # sensor-specific; present but non-null
+    StartModule: ''                     # start address maps to NO backing module
+    StartAddressState: 'MEM_PRIVATE'
+  # (2) A protect-to-executable on a private region (the RX section re-protect).
+  protect_private_exec:
+    CallTrace|contains:
+      - 'NtProtectVirtualMemory'
+      - 'VirtualProtect'
+    ProtectionAdded|contains:
+      - 'PAGE_EXECUTE_READ'
+      - 'PAGE_EXECUTE_READWRITE'
+      - 'PAGE_EXECUTE'
+    TargetMemoryState: 'MEM_PRIVATE'
+  # (3) An unwind function table registered over private (non-image) memory.
+  func_table_private:
+    CallTrace|contains: 'RtlAddFunctionTable'
+    TargetMemoryState: 'MEM_PRIVATE'
+  condition: thread_start_unbacked or protect_private_exec or func_table_private
+fields:
+  - Image
+  - ProcessId
+  - StartAddress
+  - StartModule
+  - CallTrace
+  - ProtectionAdded
+falsepositives:
+  - JIT engines (.NET CLR, Java, JavaScript/V8, .NET ReadyToRun) legitimately run
+    from private executable memory and register unwind tables over it — baseline
+    per host/process. The rascal itself is a native Go binary, so a Go process
+    suddenly exhibiting JIT-like unbacked RX + LoadLibrary bursts is anomalous.
+  - Some packers/protectors of otherwise-legitimate software map and re-protect
+    code at runtime; correlate with the loading process identity and signature.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
+  - attack.t1055
+# HOST HUNT (highest fidelity, sensor-agnostic — the recommended primary control):
+# scan live processes for private, committed, executable regions with NO mapped
+# image behind them, and threads whose start address falls in such a region.
+#
+#   # Moneta (github.com/forrest-orr/moneta) — flags "Unmodified code" /
+#   # "Missing PEB module" / private RX in any process:
+#   Moneta64.exe --scan-process <pid> --statistics
+#
+#   # pe-sieve / hollows-hunter (github.com/hasherezade) — dumps private-memory
+#   # PEs and implanted code; a hit on a native (non-.NET) host process is telling:
+#   hollows_hunter64.exe /shellc 3 /data 3 /dmode 2
+#
+#   # Get-InjectedThread (Jared Atkinson) — threads whose start address is in
+#   # MEM_PRIVATE with no backing module:
+#   Get-InjectedThread   # -> BaseAddress in private memory, MemoryState MEM_COMMIT
+#
+# Any native process (here the Go rascal) hosting a private RX region that parses
+# as a PE, or a thread starting in unbacked memory, is near-certain reflective /
+# fileless code loading on a normal host.
+---
+title: Reflective PE Load — Import-Resolution LoadLibrary Burst (correlation)
+id: b7e4c1a9-3d52-4f8e-9c06-2a1f7e5b9d35
+status: experimental
+description: |
+  Correlation half of reflective-PE detection. When the loader resolves the mapped
+  image's import table it calls LoadLibraryA for each imported DLL — so a process
+  that had been stable suddenly loads a burst of DLLs typical of offensive tooling
+  (ws2_32, crypt32, netapi32, secur32, dbghelp, …) that the host binary never
+  linked. On its own this is noisy; it is meaningful when it coincides (same
+  process, same second) with the unbacked-RX / unrooted-thread signal above.
+references:
+  - pkg/bof/peloader_windows.go
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/09/18
+logsource:
+  product: windows
+  category: image_load        # Sysmon EventID 7
+detection:
+  # DLLs an offensive native tool commonly pulls in but a minimal native rascal
+  # would not. Tune this list to your environment's normal module baseline.
+  offensive_import_burst:
+    ImageLoaded|endswith:
+      - '\ws2_32.dll'
+      - '\crypt32.dll'
+      - '\netapi32.dll'
+      - '\secur32.dll'
+      - '\dbghelp.dll'
+      - '\wininet.dll'
+  condition: offensive_import_burst
+fields:
+  - Image
+  - ImageLoaded
+  - ProcessId
+  - Signed
+falsepositives:
+  - These DLLs are loaded by countless legitimate programs; this rule is ONLY
+    useful correlated (join on ProcessId + a tight time window) with the
+    unbacked-executable-memory signal from the primary rule. Do not alert on it
+    alone.
+level: low
+tags:
+  - attack.defense_evasion
+  - attack.t1620

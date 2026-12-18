@@ -1,0 +1,267 @@
+{
+  "note": "Conformance vectors for the `file` stream protocol (pkg/command/filehandler.go), which `download` and `upload` ride on. NORMATIVE: an implementation is correct when it writes each `headers` vector's bytes for the given cmd and path, reads each `fetch_responses` line to the same verdict and size, saves each `save_bodies` case to the same bytes, and produces the `replies` strings. BOTH COMMANDS RUN ON THE RASCAL AND DIAL THE OPERATOR, and their headers are the OPPOSITE of their names: `download` sends `save` and `upload` sends `fetch` — see `flows`. A port that read the names as instructions would move files the wrong way. THE HEADER IS JSON FOLLOWED BY EXACTLY ONE 0x0a, because Go writes it with json.Encoder.Encode, and the responder DISCARDS EXACTLY ONE separator byte: a sender that writes none loses the first byte of every file and one that writes two adds a leading 0x0a. `separator-then-newline-content` is the vector that distinguishes 'drop one' from 'drop all leading newlines', and `no-separator` shows the byte is PUT BACK rather than eaten. GO'S json.Encoder HTML-ESCAPES BY DEFAULT: `\u003c`, `\u003e` and `\u0026` in a path become \\u003c, \\u003e and \\u0026. A port using a plain serialiser writes different BYTES for the same path and the header still DECODES, which is why the difference goes unnoticed until the streams are compared. Anything outside that set, including non-ASCII, is emitted as UTF-8. A `fetch` RESPONDER SENDS A LINE BEFORE THE BODY: `OK \u003csize\u003e` or `ERROR: ...`, newline-terminated. The OK token is compared case-INSENSITIVELY, a missing size is not an error, the ERROR check is a PREFIX test, and ANYTHING ELSE IS TREATED AS SUCCESS — recorded rather than smoothed over, because a stricter port would refuse a transfer the reference completes. THE SIZE IS ADVISORY: the body ends when the stream does. THE PROTOCOL ID IS PSK-DERIVED (`protocol_ids`). WHAT THIS FILE DOES NOT DEFINE: the transfer PROGRESS events, which are observability and go nowhere without a sink; the 250 ms progress interval; who may ask (the command path is already operator-signed); and any path restriction — the reference deliberately allows absolute paths on both ends, since the operator runs it. Regenerate with: go test ./pkg/command/ -run TestFileVectorsFileIsCurrent -update-file",
+  "constants": {
+    "commands": {
+      "download": "save",
+      "upload": "fetch"
+    },
+    "fetch_error_prefix": "ERROR",
+    "fetch_ok_case_folded": true,
+    "fetch_ok_prefix": "OK",
+    "header_encoding": "JSON object, then exactly one 0x0a",
+    "header_html_escaped": true,
+    "separator_bytes": 1,
+    "size_is_advisory": true,
+    "static_protocol_id": "/app/file/1.0.0"
+  },
+  "protocol_ids": [
+    {
+      "psk": "92R3grEUg4VTqtuJUYnW6rHRZzZwSa5E",
+      "id": "/89a5007d5850aa01/1.0.0",
+      "why": "the id a file stream is opened on, derived from the mesh key"
+    },
+    {
+      "psk": "",
+      "id": "/app/file/1.0.0",
+      "why": "the static id, which applies only without a key — and is the one a port hard-codes by accident, after which it talks to nobody on a real mesh"
+    }
+  ],
+  "headers": [
+    {
+      "name": "save-plain",
+      "cmd": "save",
+      "path": "/tmp/loot.bin",
+      "wire_hex": "7b22636d64223a2273617665222c2270617468223a222f746d702f6c6f6f742e62696e227d0a",
+      "wire_text": "{\"cmd\":\"save\",\"path\":\"/tmp/loot.bin\"}\n",
+      "why": "the ordinary download header: the field order is cmd then path, and the object ends with exactly one newline"
+    },
+    {
+      "name": "fetch-plain",
+      "cmd": "fetch",
+      "path": "/tmp/payload.exe",
+      "wire_hex": "7b22636d64223a226665746368222c2270617468223a222f746d702f7061796c6f61642e657865227d0a",
+      "wire_text": "{\"cmd\":\"fetch\",\"path\":\"/tmp/payload.exe\"}\n",
+      "why": "and the ordinary upload header"
+    },
+    {
+      "name": "path-with-angle-brackets",
+      "cmd": "save",
+      "path": "/tmp/a\u003cb\u003ec",
+      "wire_hex": "7b22636d64223a2273617665222c2270617468223a222f746d702f615c7530303363625c753030336563227d0a",
+      "wire_text": "{\"cmd\":\"save\",\"path\":\"/tmp/a\\u003cb\\u003ec\"}\n",
+      "why": "GO'S ENCODER HTML-ESCAPES BY DEFAULT, so these become \\u003c and \\u003e. A port using a plain serialiser writes different bytes for the same path — and it still DECODES, which is why nobody notices until the streams are compared"
+    },
+    {
+      "name": "path-with-ampersand",
+      "cmd": "fetch",
+      "path": "/tmp/a\u0026b",
+      "wire_hex": "7b22636d64223a226665746368222c2270617468223a222f746d702f615c753030323662227d0a",
+      "wire_text": "{\"cmd\":\"fetch\",\"path\":\"/tmp/a\\u0026b\"}\n",
+      "why": "the third escaped character"
+    },
+    {
+      "name": "path-with-quote",
+      "cmd": "save",
+      "path": "/tmp/a\"b",
+      "wire_hex": "7b22636d64223a2273617665222c2270617468223a222f746d702f615c2262227d0a",
+      "wire_text": "{\"cmd\":\"save\",\"path\":\"/tmp/a\\\"b\"}\n",
+      "why": "a quote is escaped the ordinary JSON way, not as \\u0022"
+    },
+    {
+      "name": "path-with-backslash",
+      "cmd": "save",
+      "path": "C:\\loot\\x.bin",
+      "wire_hex": "7b22636d64223a2273617665222c2270617468223a22433a5c5c6c6f6f745c5c782e62696e227d0a",
+      "wire_text": "{\"cmd\":\"save\",\"path\":\"C:\\\\loot\\\\x.bin\"}\n",
+      "why": "a Windows path: every backslash doubles, which is the shape a port that hand-built the JSON gets wrong"
+    },
+    {
+      "name": "path-non-ascii",
+      "cmd": "save",
+      "path": "/tmp/Übergabe.txt",
+      "wire_hex": "7b22636d64223a2273617665222c2270617468223a222f746d702fc39c626572676162652e747874227d0a",
+      "wire_text": "{\"cmd\":\"save\",\"path\":\"/tmp/Übergabe.txt\"}\n",
+      "why": "NOT escaped: Go's encoder emits UTF-8 for anything outside its HTML set"
+    },
+    {
+      "name": "path-empty",
+      "cmd": "fetch",
+      "path": "",
+      "wire_hex": "7b22636d64223a226665746368222c2270617468223a22227d0a",
+      "wire_text": "{\"cmd\":\"fetch\",\"path\":\"\"}\n",
+      "why": "an empty path is encoded, not omitted — there is no omitempty on these fields"
+    },
+    {
+      "name": "path-with-newline",
+      "cmd": "save",
+      "path": "/tmp/a\nb",
+      "wire_hex": "7b22636d64223a2273617665222c2270617468223a222f746d702f615c6e62227d0a",
+      "wire_text": "{\"cmd\":\"save\",\"path\":\"/tmp/a\\nb\"}\n",
+      "why": "THE ONE THAT WOULD BREAK A LINE-BASED READER. The newline inside the path is escaped as \\n, so the object still ends at the FIRST real newline. A port that framed the header by scanning for 0x0a is correct only because of this"
+    }
+  ],
+  "fetch_responses": [
+    {
+      "name": "ok-with-size",
+      "line": "OK 1024\n",
+      "ok": true,
+      "size": 1024,
+      "why": "the ordinary answer; the size is ADVISORY — the body ends when the stream does, and a port that trusted it would truncate or hang"
+    },
+    {
+      "name": "ok-zero-bytes",
+      "line": "OK 0\n",
+      "ok": true,
+      "size": 0,
+      "why": "an empty file is a successful fetch, not an error"
+    },
+    {
+      "name": "ok-lowercase",
+      "line": "ok 512\n",
+      "ok": true,
+      "size": 512,
+      "why": "MEASURED: the reference compares the token case-INSENSITIVELY (strings.EqualFold), so a port matching \"OK\" exactly would reject this"
+    },
+    {
+      "name": "ok-without-size",
+      "line": "OK\n",
+      "ok": true,
+      "size": 0,
+      "why": "no size field: not an error, and the size stays zero. A port that required two tokens would fail a response the reference accepts"
+    },
+    {
+      "name": "error-line",
+      "line": "ERROR: open /nope: no such file or directory\n",
+      "ok": false,
+      "size": 0,
+      "why": "the failure form. The whole trimmed line is quoted back to the operator, prefix included"
+    },
+    {
+      "name": "error-bare",
+      "line": "ERROR\n",
+      "ok": false,
+      "size": 0,
+      "why": "the check is a PREFIX test, so this is a failure too"
+    },
+    {
+      "name": "unknown-line",
+      "line": "something else\n",
+      "ok": true,
+      "size": 0,
+      "why": "ANYTHING THAT IS NOT \"ERROR...\" IS TREATED AS SUCCESS and the body is read. Recorded rather than smoothed over: it is the reference's behaviour and a stricter port would refuse a transfer Go completes"
+    }
+  ],
+  "save_bodies": [
+    {
+      "name": "separator-then-content",
+      "after_json_hex": "0a68656c6c6f",
+      "saved_hex": "68656c6c6f",
+      "why": "the ordinary case: the encoder's newline is dropped and the file is `hello`"
+    },
+    {
+      "name": "separator-then-newline-content",
+      "after_json_hex": "0a0a68656c6c6f",
+      "saved_hex": "0a68656c6c6f",
+      "why": "A FILE THAT LEGITIMATELY BEGINS WITH A NEWLINE SURVIVES. Exactly one byte is dropped, so the content's own newline is kept — the vector that distinguishes 'drop one' from 'drop all leading newlines'"
+    },
+    {
+      "name": "separator-only",
+      "after_json_hex": "0a",
+      "saved_hex": "",
+      "why": "a zero-length file: the separator is all there is"
+    },
+    {
+      "name": "no-separator",
+      "after_json_hex": "68656c6c6f",
+      "saved_hex": "68656c6c6f",
+      "why": "a sender that emitted no separator: the first byte is PUT BACK rather than eaten, so no real data is lost"
+    },
+    {
+      "name": "nothing-at-all",
+      "after_json_hex": "",
+      "saved_hex": "",
+      "why": "an empty stream saves an empty file rather than failing"
+    },
+    {
+      "name": "binary-content",
+      "after_json_hex": "0a00ff0a7f",
+      "saved_hex": "00ff0a7f",
+      "why": "the body is BYTES: a NUL and a high byte pass through, and the 0x0a inside it is content and not a separator"
+    }
+  ],
+  "replies": [
+    {
+      "name": "download-complete",
+      "text": "Download complete: 4096 bytes transferred to /tmp/loot.bin",
+      "why": "the success line; the path is the OPERATOR'S, which is where the file landed"
+    },
+    {
+      "name": "upload-complete",
+      "text": "Upload complete: 4096 bytes transferred to /tmp/payload.exe",
+      "why": "and here the path is the RASCAL'S, for the same reason"
+    },
+    {
+      "name": "download-usage",
+      "text": "usage: download \u003cremote_path\u003e \u003clocal_path\u003e",
+      "why": "remote first: the file is read on the rascal and written on the operator"
+    },
+    {
+      "name": "upload-usage",
+      "text": "usage: upload \u003clocal_path\u003e \u003cremote_path\u003e",
+      "why": "and local first, which is the opposite order — the one an operator mistypes"
+    },
+    {
+      "name": "no-operator",
+      "text": "could not determine operator peer ID",
+      "why": "a command with no source peer cannot dial anybody"
+    },
+    {
+      "name": "open-failed",
+      "text": "failed to open file on target: x",
+      "why": "download's read error, prefixed"
+    },
+    {
+      "name": "stream-failed",
+      "text": "failed to open stream to operator: x",
+      "why": "shared by both: the operator did not accept a file stream"
+    },
+    {
+      "name": "response-unreadable",
+      "text": "failed to read stream response: x",
+      "why": "upload only: the OK line never arrived"
+    },
+    {
+      "name": "operator-open-failed",
+      "text": "operator agent failed to open file: ERROR: x",
+      "why": "upload only, and the WHOLE far-side line is quoted including its ERROR prefix"
+    },
+    {
+      "name": "create-failed",
+      "text": "failed to create file on target: x",
+      "why": "upload only: the rascal could not write the destination"
+    },
+    {
+      "name": "transfer-failed",
+      "text": "failed during file transfer: x",
+      "why": "shared by both, for a failure mid-copy"
+    }
+  ],
+  "flows": [
+    {
+      "command": "download",
+      "runs_on": "the rascal",
+      "dials": "the operator",
+      "header_cmd": "save",
+      "then": "the rascal writes the file's bytes; the operator saves them to \u003clocal_path\u003e",
+      "why": "THE NAME IS FROM THE OPERATOR'S POINT OF VIEW AND THE WORK IS NOT. A port that read `download` as 'ask the operator for a file' would send `fetch` and receive the operator's own file instead of sending its own"
+    },
+    {
+      "command": "upload",
+      "runs_on": "the rascal",
+      "dials": "the operator",
+      "header_cmd": "fetch",
+      "then": "the operator answers OK \u003csize\u003e and streams its file; the rascal writes it to \u003cremote_path\u003e",
+      "why": "the mirror image, and the reason the two headers are the opposite of the two command names"
+    }
+  ]
+}

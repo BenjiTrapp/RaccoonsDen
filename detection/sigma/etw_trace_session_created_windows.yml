@@ -1,0 +1,109 @@
+title: ETW Real-Time Trace Session Created by a Non-System Consumer (host telemetry harvest)
+id: d41384e8-458c-4b4c-825d-8a74cace9be0
+status: experimental
+description: |
+  Detects the creation of a real-time ETW trace session and the enabling of
+  providers into it — the Windows collector behind Raccoon's Den `logtap start etw`
+  (pkg/command/logtap_windows.go). The rascal is a pure-Go ETW consumer: it calls
+  advapi32 StartTraceW / EnableTraceEx2 / OpenTraceW / ProcessTrace (via
+  syscall.NewLazyDLL, with an EventRecordCallback from syscall.NewCallback) and
+  decodes events with tdh.dll TdhGetEventInformation, then ships them up the mesh
+  where credentials/hashes/IOCs are marked out controller-side (MITRE T1654 Log
+  Enumeration; the marked material maps to T1005 / T1552.001).
+
+  Two paired arms:
+
+  1) The high-fidelity, API-path tell: Microsoft-Windows-Kernel-EventTracing logs
+     a session-start (EventID 2) and a provider-enable/add-to-session (EventID 3
+     / 12 / 14) whenever StartTrace/EnableTraceEx2 run — regardless of whether the
+     caller used logman.exe or, as here, the raw advapi32 API. This is the ONLY arm
+     that catches the pure-Go collector, which never spawns a helper process.
+
+  2) The classic tooling path: `logman.exe create/start trace ...` or `wevtutil`
+     invoked to stand up a trace session. Raccoon's Den does NOT use this, but
+     other tooling does, so it is worth catching.
+
+  HONEST SCOPE:
+    * Most useful ETW providers (and the NT kernel logger) require Administrator /
+      SeSystemProfilePrivilege — an unprivileged rascal is limited to the providers
+      its token allows, which itself narrows the false-positive space.
+    * ETW session creation is COMMON on healthy hosts (AV/EDR, WPR, perf tooling) —
+      baseline the legitimate SessionName / provider-GUID set and alert on
+      unexpected consumers, especially short-lived sessions from odd parents.
+    * This Windows path is COMPILE-VERIFIED only (GOOS=windows) in Raccoon's Den —
+      not detonated against a real Windows host.
+references:
+  - pkg/command/logtap_windows.go
+  - pkg/command/logtap.go
+  - https://attack.mitre.org/techniques/T1654/
+author: raccoons-den (paired detection)
+date: 2026/09/29
+logsource:
+  product: windows
+  service: system
+detection:
+  etw_session_events:
+    Provider_Name: 'Microsoft-Windows-Kernel-EventTracing'
+    EventID:
+      - 2    # session started
+      - 3    # provider added to a session
+      - 12   # provider enabled
+      - 14   # provider enable via EnableTraceEx2
+  condition: etw_session_events
+fields:
+  - SessionName
+  - ProviderName
+  - ProcessId
+  - EventID
+falsepositives:
+  - AV/EDR, Windows Performance Recorder, and perf/diagnostic tooling create ETW
+    sessions constantly — baseline the expected SessionName and provider-GUID set
+    per host and alert on unexpected consumers.
+level: low
+tags:
+  - attack.discovery
+  - attack.collection
+  - attack.t1654
+  - attack.t1005
+  - attack.t1552.001
+---
+title: ETW Trace Session Created via logman/wevtutil (classic tooling path)
+id: e7b6c0d2-3a91-4f58-9c47-2d5e8b1a6f30
+status: experimental
+description: |
+  Companion process-creation arm to the Kernel-EventTracing detection above:
+  catches the CLASSIC path to a real-time ETW trace session — `logman.exe`
+  create/start trace, or `wevtutil` — which Raccoon's Den's pure-Go collector does
+  NOT use (it calls advapi32 directly), but other tooling does. Included so the
+  paired rule covers both the API and the tooling routes to T1654.
+references:
+  - pkg/command/logtap_windows.go
+  - https://attack.mitre.org/techniques/T1654/
+author: raccoons-den (paired detection)
+date: 2026/09/29
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  logman_trace:
+    Image|endswith: '\logman.exe'
+    CommandLine|contains:
+      - 'create trace'
+      - 'start '
+      - '-ets'
+  wevtutil_stream:
+    Image|endswith: '\wevtutil.exe'
+  condition: logman_trace or wevtutil_stream
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+falsepositives:
+  - Admins and monitoring tooling use logman/wevtutil legitimately; baseline by
+    parent process and scope known perf/diagnostic scripts out.
+level: low
+tags:
+  - attack.discovery
+  - attack.collection
+  - attack.t1654

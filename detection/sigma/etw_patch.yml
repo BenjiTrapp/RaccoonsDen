@@ -1,0 +1,36 @@
+title: ETW EtwEventWrite Patched to Return (ETW Blinding)
+id: f6c5b8d7-4096-4c2f-de76-5d0b6f208c54
+status: experimental
+description: |
+  Detects the etw-blind BOF (bof-src/telemetry): ntdll.dll!EtwEventWrite (and
+  EtwEventWriteFull) is overwritten in memory with an immediate `ret` (0xC3) so
+  the process emits no ETW events — notably the CLR's Microsoft-Windows-
+  DotNETRuntime provider goes silent. Two signals: (1) memory code-integrity —
+  a lone 0xC3 at the EtwEventWrite entry that diverges from on-disk ntdll; and
+  (2) telemetry-gap analysis — a .NET/CLR process emitting zero DotNETRuntime
+  ETW events over its lifetime.
+references:
+  - bof-src/telemetry/README.md
+author: raccoons-den (paired detection)
+date: 2026/09/02
+# SCHEMA CAVEAT: ModifiedModule / ModifiedFunction are ILLUSTRATIVE of an EDR
+# memory-integrity schema (see bof-src/telemetry/README.md) — map to your sensor.
+# The telemetry-gap half is a hunt (absence of events), not a single match.
+logsource:
+  product: windows
+  category: image_load
+detection:
+  patched_etw:
+    ModifiedModule|endswith: '\ntdll.dll'
+    ModifiedFunction:
+      - 'EtwEventWrite'
+      - 'EtwEventWriteFull'
+  condition: patched_etw
+falsepositives:
+  - Rare; legitimate software does not patch EtwEventWrite. Some EDR/APM agents
+    hook ntdll — baseline your agents.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.006
+  - attack.t1562.001

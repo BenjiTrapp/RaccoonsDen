@@ -1,0 +1,63 @@
+title: macOS Screen Capture via screencapture CLI by Non-Interactive Parent
+id: 8f2a1d6c-4e93-4b17-9a5e-2c7d0f61b384
+status: experimental
+description: |
+  Detects use of the built-in `/usr/sbin/screencapture` utility to grab the
+  screen — the pure-Go / no-cgo capture path used by Raccoon's Den on macOS
+  (mac-1, pkg/screen/capture_darwin.go). The implant shells out to screencapture
+  writing a temporary PNG, then decodes + re-encodes it to a JPEG stream over the
+  mesh.
+
+  Load-bearing IOCs, deliberately paired:
+
+  1) PROCESS: `/usr/sbin/screencapture` invoked with the quiet/headless flag set
+     the implant uses — `-x` (no capture sound) is the strongest single tell,
+     usually combined with `-m` (main display), `-r` (strip DPI metadata) and
+     `-t png`. Legitimate interactive capture (Cmd-Shift-3/4/5) goes through the
+     UI and rarely spawns `screencapture -x` from a non-UI parent. Triage by the
+     PARENT process: a screencapture child of a shell, an unsigned binary, or a
+     network daemon is far more suspicious than one under the Screenshot/Control
+     Center UI.
+
+  2) FILE: a short-lived `sc-*.png` (or similarly-named) capture file appearing
+     under the temp dir then being deleted within milliseconds. This is the
+     transient on-disk artifact the implant documents as a rest-gap
+     (screencapture has no stdout sink). Weak on its own; corroborates arm 1.
+
+  HONEST SCOPE / what this does NOT catch:
+    * Screen capture is Screen-Recording-TCC-gated. Without the grant current
+      macOS FAILS the capture — a denied attempt still spawns screencapture (so
+      arm 1 fires) but produces no PNG (arm 2 will not).
+    * An operator who renames/relocates the temp file or picks different flags
+      weakens the file/flag arms; the process image + suspicious-parent heuristic
+      is the durable signal.
+    * Tooling that links CoreGraphics (CGDisplayCreateImage) directly instead of
+      shelling out will not spawn screencapture at all — out of scope here.
+references:
+  - pkg/screen/capture_darwin.go
+  - https://attack.mitre.org/techniques/T1113/   # Screen Capture
+  - https://www.unix.com/man-page/osx/1/screencapture/
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+detection:
+  # Arm 1 — the screencapture CLI with quiet flags (category: process_creation).
+  screencapture_cli:
+    Image|endswith: '/screencapture'
+  quiet_flag:
+    CommandLine|contains: ' -x'
+  # Arm 2 — the transient capture PNG in the temp dir (category: file_event).
+  temp_png:
+    TargetFilename|contains: '/sc-'
+    TargetFilename|endswith: '.png'
+  condition: (screencapture_cli and quiet_flag) or temp_png
+falsepositives:
+  - Screenshot / Control Center UI, Zoom/Teams/Loom and other screen-sharing apps
+    that legitimately spawn screencapture — baseline by parent process and signing
+    identity.
+  - Admin/monitoring scripts that snapshot the screen on a schedule.
+level: medium
+tags:
+  - attack.collection
+  - attack.t1113

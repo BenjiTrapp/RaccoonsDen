@@ -1,0 +1,208 @@
+{
+  "note": "Conformance vectors for the PSK mesh envelope (pkg/protocol/envelope.go) and the live PSK rotation (pkg/protocol/rotation.go). NORMATIVE: an implementation is correct when it reproduces every seal byte for byte from psk, nonce and plaintext, fails every open failure with the stated class, and accepts or refuses every rotation notice as stated. THE NONCE IS SUPPLIED HERE and is NOT how a seal gets its nonce in production, where it is random: a nonce reused under one key is a secretbox break. It is fixed so that the LAYOUT is pinned in both directions — version byte, then 24-byte nonce, then ciphertext with the 16-byte tag appended. An implementation checked only on opening this side's blobs could still produce blobs this side cannot read. `too-short` is decided from the length before any key is used, and `unsupported-version` from the version byte before the authentication, so a future format is refused rather than reported as tampering. A WRONG KEY AND TAMPERING ARE THE SAME ANSWER (`authentication-failed`) and must not be told apart: the difference is a PSK-correctness oracle, the same rule pkg/capmod's envelope follows. A rotation notice is sealed under the OLD key, because that is the only key every receiver still has, and it is refused once issued_at + grace + 30s clock skew has passed. `rotation_grace` pins what a receiver accepts AFTER it has rotated: the new key always, the outgoing key until the deadline, nothing after it. WHAT THIS FILE DOES NOT DEFINE: the transport-layer rekey (these vectors are the application-layer envelope only, which is the half verifiable in isolation); the operator signature on the MsgTypeRotate message that carries the blob (that is testdata/signed-vectors.json's subject, and a receiver checks it BEFORE opening this envelope); and the broadcast itself. Regenerate with: go test ./pkg/protocol/ -run TestEnvelopeVectorsFileIsCurrent -update",
+  "constants": {
+    "aead": "nacl/secretbox (XSalsa20-Poly1305)",
+    "key_bytes": 32,
+    "key_label": "envelope",
+    "nonce_bytes": 24,
+    "open_failure_classes": [
+      "too-short",
+      "unsupported-version",
+      "authentication-failed"
+    ],
+    "rotation_clock_skew_secs": 30,
+    "tag_bytes": 16,
+    "version_byte": 1
+  },
+  "keys": [
+    {
+      "psk": "correct horse battery staple",
+      "label": "envelope",
+      "key_hex": "2e0388fe7fce79ca6ca002bcb4e0c6ba6cbef7c8acbc03fda426e515af8b0fe1"
+    },
+    {
+      "psk": "the next key",
+      "label": "envelope",
+      "key_hex": "543ed03b3c4933eecc67324fb77035138bf9d883aa844cff99efcc9b2ad38633"
+    }
+  ],
+  "seals": [
+    {
+      "name": "ascii",
+      "psk": "correct horse battery staple",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+      "plaintext_hex": "68656c6c6f206d657368",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f10111213141516178d42034354281d1a41baebb1f139f87749dfc7589a97d9627470",
+      "why": "the ordinary case: version byte, nonce, ciphertext, tag"
+    },
+    {
+      "name": "empty-plaintext",
+      "psk": "correct horse battery staple",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+      "plaintext_hex": "",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f1011121314151617aceb67a06b77a769200914fbea6d4398",
+      "why": "an empty message is a legal one; the blob is still 1+24+16 bytes, which is what makes the overhead visible"
+    },
+    {
+      "name": "binary",
+      "psk": "correct horse battery staple",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+      "plaintext_hex": "0001ff7f80",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f10111213141516170d681b73d9d7e16e97f8f1cf72f9d0da21bb544b75",
+      "why": "bytes that are not text, so a port that treats the plaintext as a string is caught"
+    },
+    {
+      "name": "one-byte",
+      "psk": "correct horse battery staple",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+      "plaintext_hex": "41",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f1011121314151617404f81acef07ecff340b4ac900147ab160",
+      "why": "the smallest non-empty message"
+    }
+  ],
+  "open_failures": [
+    {
+      "name": "too-short",
+      "psk": "correct horse battery staple",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f10111213141516178d42034354281d1a41baebb1f139f8",
+      "error": "too-short",
+      "why": "one byte under the minimum. Decided from the LENGTH, before any key is used"
+    },
+    {
+      "name": "unsupported-version",
+      "psk": "correct horse battery staple",
+      "blob_hex": "02000102030405060708090a0b0c0d0e0f10111213141516178d42034354281d1a41baebb1f139f87749dfc7589a97d9627470",
+      "error": "unsupported-version",
+      "why": "the version byte is checked before the authentication, so a future format is refused rather than reported as tampering"
+    },
+    {
+      "name": "flipped-tag-byte",
+      "psk": "correct horse battery staple",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f10111213141516178d42034354281d1a41baebb1f139f87749dfc7589a97d9627471",
+      "error": "authentication-failed",
+      "why": "tampering in the tag"
+    },
+    {
+      "name": "flipped-nonce-byte",
+      "psk": "correct horse battery staple",
+      "blob_hex": "01010102030405060708090a0b0c0d0e0f10111213141516178d42034354281d1a41baebb1f139f87749dfc7589a97d9627470",
+      "error": "authentication-failed",
+      "why": "the nonce is authenticated too: changing it is not a different message, it is a broken one"
+    },
+    {
+      "name": "flipped-ciphertext-byte",
+      "psk": "correct horse battery staple",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f10111213141516170d42034354281d1a41baebb1f139f87749dfc7589a97d9627470",
+      "error": "authentication-failed",
+      "why": "tampering in the ciphertext"
+    },
+    {
+      "name": "wrong-psk",
+      "psk": "not the psk",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f10111213141516178d42034354281d1a41baebb1f139f87749dfc7589a97d9627470",
+      "error": "authentication-failed",
+      "why": "a wrong key is reported exactly as tampering is: the two must not be told apart, or a prober learns which half they got right"
+    },
+    {
+      "name": "empty-blob",
+      "psk": "correct horse battery staple",
+      "blob_hex": "",
+      "error": "too-short",
+      "why": "nothing at all is a length failure, not an authentication one"
+    }
+  ],
+  "rotation_notices": [
+    {
+      "name": "accepted-inside-the-grace-window",
+      "old_psk": "correct horse battery staple",
+      "new_psk": "the next key",
+      "issued_at_unix": 1763000000,
+      "grace_seconds": 600,
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+      "notice_json": "{\"npsk\":\"the next key\",\"iat\":1763000000,\"grace\":600}",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f1011121314151617df99f51581f9a7de14daca80ba469d475a98c54486dc963d256c3c5a619a54f77a1d69dd9df8ae3c07040970bccbccf7de6d4cf6f0e7e55b8d4bd7ce107f573d8313ea27",
+      "open_at_unix": 1763000060,
+      "valid": true,
+      "error": "",
+      "why": "sealed under the OLD key, because that is the only key every receiver still has"
+    },
+    {
+      "name": "accepted-at-the-grace-deadline-plus-skew",
+      "old_psk": "correct horse battery staple",
+      "new_psk": "the next key",
+      "issued_at_unix": 1763000000,
+      "grace_seconds": 600,
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+      "notice_json": "{\"npsk\":\"the next key\",\"iat\":1763000000,\"grace\":600}",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f1011121314151617df99f51581f9a7de14daca80ba469d475a98c54486dc963d256c3c5a619a54f77a1d69dd9df8ae3c07040970bccbccf7de6d4cf6f0e7e55b8d4bd7ce107f573d8313ea27",
+      "open_at_unix": 1763000630,
+      "valid": true,
+      "error": "",
+      "why": "the boundary is inclusive, and the 30s skew is deliberate: a receiver's clock is not the operator's"
+    },
+    {
+      "name": "refused-one-second-past-the-window",
+      "old_psk": "correct horse battery staple",
+      "new_psk": "the next key",
+      "issued_at_unix": 1763000000,
+      "grace_seconds": 600,
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+      "notice_json": "{\"npsk\":\"the next key\",\"iat\":1763000000,\"grace\":600}",
+      "blob_hex": "01000102030405060708090a0b0c0d0e0f1011121314151617df99f51581f9a7de14daca80ba469d475a98c54486dc963d256c3c5a619a54f77a1d69dd9df8ae3c07040970bccbccf7de6d4cf6f0e7e55b8d4bd7ce107f573d8313ea27",
+      "open_at_unix": 1763000631,
+      "valid": false,
+      "error": "expired",
+      "why": "a notice replayed long after its window must not move a peer onto a key the fleet has left behind"
+    }
+  ],
+  "rotation_grace": [
+    {
+      "name": "the-new-key-opens",
+      "old_psk": "correct horse battery staple",
+      "new_psk": "the next key",
+      "issued_at_unix": 1763000000,
+      "grace_seconds": 600,
+      "at_unix": 1763000060,
+      "sealed_under": "new",
+      "opens": true,
+      "in_grace": true,
+      "why": "after rotating, the new key is the current one"
+    },
+    {
+      "name": "the-outgoing-key-still-opens-inside-the-window",
+      "old_psk": "correct horse battery staple",
+      "new_psk": "the next key",
+      "issued_at_unix": 1763000000,
+      "grace_seconds": 600,
+      "at_unix": 1763000060,
+      "sealed_under": "old",
+      "opens": true,
+      "in_grace": true,
+      "why": "a peer that has not rotated yet is still talking, and dropping it would split the fleet at the moment of rotation"
+    },
+    {
+      "name": "the-outgoing-key-stops-after-the-window",
+      "old_psk": "correct horse battery staple",
+      "new_psk": "the next key",
+      "issued_at_unix": 1763000000,
+      "grace_seconds": 600,
+      "at_unix": 1763000601,
+      "sealed_under": "old",
+      "opens": false,
+      "in_grace": false,
+      "why": "the window is what makes the rotation finite: after it, the old key is as good as any stranger's"
+    },
+    {
+      "name": "the-new-key-still-opens-after-the-window",
+      "old_psk": "correct horse battery staple",
+      "new_psk": "the next key",
+      "issued_at_unix": 1763000000,
+      "grace_seconds": 600,
+      "at_unix": 1763000601,
+      "sealed_under": "new",
+      "opens": true,
+      "in_grace": false,
+      "why": "the grace deadline retires the OUTGOING key only; nothing happens to the current one"
+    }
+  ]
+}

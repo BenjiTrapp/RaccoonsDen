@@ -1,0 +1,48 @@
+title: Command-Line Spoofing via In-Place PEB Rewrite (argv-scrub)
+id: c3f2e5a4-1d63-4f9c-ab43-2a7e3c9d5f21
+status: experimental
+description: |
+  Detects the argv-scrub technique (bof-src/stealth): after creation the implant
+  overwrites its own PEB CommandLine and ImagePathName in place with a benign
+  decoy (default "C:\Windows\System32\svchost.exe -k netsvcs -p"). Only the
+  user-mode PEB copy changes; EPROCESS's creation-time command line — which
+  Sysmon EventID 1 captures — is untouched. The detection is therefore the
+  DELTA between the command line logged at ProcessStart and the command line
+  read live later (WMI Win32_Process.CommandLine / EDR live snapshot).
+  This rule flags the decoy shape at creation as a lead; the definitive signal is
+  the ProcessStart-vs-live-PEB divergence, which requires joining two sources.
+references:
+  - bof-src/stealth/README.md
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  # A process whose LIVE cmdline/image reads as svchost -k netsvcs but whose
+  # creation-time Image is NOT the real system32 svchost is scrubbed. In a
+  # single-event view we can only flag the decoy on a non-svchost image; the
+  # cross-source join (below in `note`) is the reliable detector.
+  decoy_cmdline:
+    CommandLine|contains: 'svchost.exe -k netsvcs'
+  real_svchost:
+    Image|endswith: '\System32\svchost.exe'
+  condition: decoy_cmdline and not real_svchost
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ProcessGuid
+falsepositives:
+  - Rare; legitimate svchost only ever runs from System32. A non-System32 image
+    presenting a svchost netsvcs command line is high-fidelity.
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1036
+  - attack.t1564
+# NOTE (correlation detector, backend-specific — not expressible in one Sigma
+# selection): alert when ProcessStart.CommandLine (EventID 1, creation-time) for a
+# ProcessGuid differs from the command line later read for the same process via
+# WMI/EDR. That delta is the argv-scrub signal proper; implement it as a
+# correlation/aggregation rule in your SIEM keyed on ProcessGuid.

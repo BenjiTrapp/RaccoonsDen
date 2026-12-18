@@ -1,0 +1,23 @@
+<!-- Meta: subject={{.SenderName}} hat "{{.DocName}}" mit Ihnen geteilt -->
+<!-- Meta: vars=CompanyName,SenderName,DocName,DocLink -->
+<html>
+<body style="font-family: 'Segoe UI', Arial, sans-serif; color: #333; margin:0; background:#f3f2f1;">
+<table width="600" cellpadding="0" cellspacing="0" style="margin: 0 auto; background:#ffffff;">
+  <tr><td style="background: #038387; padding: 20px; color: white;">
+      <h2 style="margin:0;">{{.CompanyName}} SharePoint</h2>
+  </td></tr>
+  <tr><td style="padding: 30px;">
+      <p><strong>{{.SenderName}}</strong> hat ein Dokument mit Ihnen geteilt.</p>
+      <table cellpadding="0" cellspacing="0" style="border:1px solid #edebe9; width:100%; margin:20px 0;">
+        <tr><td style="padding:16px;">
+            <span style="font-size:15px;">📄 {{.DocName}}</span>
+        </td></tr>
+      </table>
+      <p style="text-align: center; margin: 30px 0;">
+          <a href="{{.DocLink}}" style="background: #038387; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px;">Dokument öffnen</a>
+      </p>
+      <p style="color: #666; font-size: 12px;">Diese Freigabe unterliegt den Richtlinien von {{.CompanyName}}.</p>
+  </td></tr>
+</table>
+</body>
+</html>

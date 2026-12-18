@@ -1,0 +1,127 @@
+title: LAPS Local-Admin Password Read via Directory Access
+id: 2e6b9c14-4a71-4d92-9b3e-8c1f0a7d5e34
+status: experimental
+description: |
+  Detects recovery of LAPS-managed local-administrator passwords from Active
+  Directory — the `ldap` peer command's LAPS section (pkg/recon.enumLAPS) reads
+  the confidential ms-Mcs-AdmPwd (legacy LAPS) / msLAPS-Password (Windows LAPS)
+  attributes. On a DC with directory-service-access auditing enabled and a SACL
+  on the LAPS attribute, each read raises Event 4662 (An operation was performed
+  on an object) whose Properties reference the LAPS attribute's schema GUID.
+
+  A single principal reading the LAPS attribute across MANY distinct computer
+  objects in a short window is the durable tell (bulk LAPS harvest), distinct
+  from a help-desk operator reading one machine's password on demand.
+
+  PREREQUISITES (honest — this rule is inert without them):
+    * "Audit Directory Service Access" (Subcategory) enabled for Success.
+    * A SACL granting "Read Property" audit on the LAPS attribute of the target
+      computer objects / OU.
+    * The ObjectType/Properties GUID below is the LAPS attribute's
+      schemaIDGUID, which is generated per-forest at schema-extension time and
+      is NOT a fixed value. Resolve it once and substitute:
+        Get-ADObject -SearchBase (Get-ADRootDSE).schemaNamingContext \
+          -Filter {name -eq "ms-Mcs-AdmPwd" -or name -eq "ms-LAPS-Password"} \
+          -Properties schemaIDGUID | % { ([guid]$_.schemaIDGUID) }
+references:
+  - pkg/recon/ldap.go
+  - pkg/command/ldap.go
+  - https://attack.mitre.org/techniques/T1555/
+  - https://attack.mitre.org/techniques/T1087/002/
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  service: security
+detection:
+  object_access:
+    EventID: 4662
+    AccessMask|contains:
+      - '0x10'   # ACTRL_DS_READ_PROP / control-access read
+  laps_attribute:
+    # Substitute your forest's LAPS attribute schemaIDGUID(s).
+    Properties|contains:
+      - '{PUT-ms-Mcs-AdmPwd-schemaIDGUID-HERE}'
+      - '{PUT-msLAPS-Password-schemaIDGUID-HERE}'
+  condition: object_access and laps_attribute
+  # SIEM fan-out escalation:
+  #   count(distinct ObjectName) by SubjectUserName
+  #     where EventID=4662 AND Properties contains LAPS-GUID  over 10m  >= 5 -> ALERT
+fields:
+  - SubjectUserName
+  - SubjectLogonId
+  - ObjectName
+  - Properties
+  - AccessMask
+falsepositives:
+  - LAPS-aware help-desk tooling / PAM solutions reading a single machine's
+    password on demand (one ObjectName — not a bulk fan-out).
+  - Backup or inventory jobs with a legitimate service account; baseline them.
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1555
+  - attack.discovery
+  - attack.t1087.002
+---
+title: Active Directory Recon LDAP Filters (Kerberoast / AS-REP / Delegation)
+id: 9d4a1f70-2c85-4b63-a1e7-6f3b0e9c2d18
+status: experimental
+description: |
+  Detects the signature LDAP search filters the `ldap` peer command
+  (pkg/recon.EnumDomain) issues to find attack paths: Kerberoastable accounts
+  (a user account carrying servicePrincipalName), AS-REP-roastable accounts
+  (userAccountControl DONT_REQ_PREAUTH bit), and delegation
+  (unconstrained TRUSTED_FOR_DELEGATION, constrained msDS-AllowedToDelegateTo,
+  and resource-based msDS-AllowedToActOnBehalfOfOtherIdentity). These are the
+  same filters BloodHound/Rubeus/PowerView emit, so the rule generalizes beyond
+  this tool.
+
+  The bitwise UAC filters use the LDAP_MATCHING_RULE_BIT_AND OID
+  (1.2.840.113556.1.4.803) with the well-known flag values — a strong,
+  low-false-positive substring to key on.
+
+  PREREQUISITES (honest — Windows Security log does NOT record LDAP filters by
+  default):
+    * DC-side: enable the "Expensive/Inefficient/Search-Time" LDAP diagnostic
+      logging (registry: Diagnostics\15 Field Engineering = 5), which emits
+      Directory-Service Event 1644 carrying the search filter; OR
+    * Client-side / network: capture the ETW provider
+      Microsoft-Windows-LDAP-Client, or a network sensor (Zeek/Suricata) that
+      parses LDAP searchRequest filters.
+  Map the `filter`/`SearchFilter` field to your source's field name.
+references:
+  - pkg/recon/ldap.go
+  - https://attack.mitre.org/techniques/T1558/003/   # Kerberoasting
+  - https://attack.mitre.org/techniques/T1558/004/   # AS-REP roasting
+  - https://attack.mitre.org/techniques/T1207/        # (rogue DC / directory recon adjacency)
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  service: directory-service   # Event 1644; adapt for ETW/network sources
+detection:
+  kerberoast_or_asrep:
+    SearchFilter|contains:
+      - 'servicePrincipalName=*'
+      - '1.2.840.113556.1.4.803:=4194304'   # DONT_REQ_PREAUTH (AS-REP)
+  delegation:
+    SearchFilter|contains:
+      - '1.2.840.113556.1.4.803:=524288'     # TRUSTED_FOR_DELEGATION (unconstrained)
+      - 'msDS-AllowedToDelegateTo=*'          # constrained
+      - 'msDS-AllowedToActOnBehalfOfOtherIdentity=*'  # RBCD
+  condition: kerberoast_or_asrep or delegation
+fields:
+  - SearchFilter
+  - ClientIPAddress
+  - StartingNode
+falsepositives:
+  - Legitimate directory tooling (identity governance, BloodHound run by the
+    blue team, monitoring) issuing the same filters; baseline known sources.
+  - AD administration consoles enumerating SPNs/delegation for maintenance.
+level: medium
+tags:
+  - attack.discovery
+  - attack.credential_access
+  - attack.t1558.003
+  - attack.t1558.004

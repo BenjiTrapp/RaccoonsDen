@@ -1,0 +1,552 @@
+{
+  "note": "Conformance vectors for `tunnel` (pkg/command/tunnel.go and the pure half of pkg/tunnel). NORMATIVE: an implementation is correct when every `verbs` line produces its error byte for byte, every `options` token list yields the named fields or the named error, every `modes` case answers as given, the `status_lines` render exactly, and the path tables are carried as DATA on every platform. THIS FILE EXISTS BECAUSE core-rs/tests/refusal.rs PINS THE CARRIED SET AT TIER A PLUS ONE NAMED EXCEPTION, with the reason \"carrying one means two implementations now answer it and may disagree\" — these vectors are the answer to that, and nothing else is. NOT PINNED, with its price so the gap is a decision: the Chrome work behind `deploy` and `revert` (tunnel.DeployWithOptions and RevertProfile — Chrome's Secure Preferences, the preference hash, the Isolated Web App install) is Chrome-version-dependent and has no vectors on either side. A second core refuses both BY NAME with that reason rather than answering `no such executor`. TWO CLASSES OF CONSTANT, because calling them all normative was a claim this file could not keep: everything above is satisfiable by a second core TODAY and is asserted on both sides, except `default_profile_name`, which belongs to the unported Chrome work and is pinned AHEAD of it — read from tunnel.DefaultProfileName so it cannot be a guess.",
+  "constants": {
+    "bad_option": "bad option \"\u003ctoken\u003e\" (want key=value)",
+    "chrome_running_false_on_nonzero_exit": true,
+    "chrome_running_probe": {
+      "darwin": [
+        "pgrep",
+        "-x",
+        "chrome"
+      ],
+      "linux": [
+        "pgrep",
+        "-x",
+        "chrome"
+      ],
+      "windows": [
+        "tasklist",
+        "/FI",
+        "IMAGENAME eq chrome.exe",
+        "/NH"
+      ]
+    },
+    "default_mode": "auto",
+    "default_profile_name": "Default",
+    "deploy_is_ported": false,
+    "deploy_not_carried": "this core parses the arguments but does not carry the Chrome work — tunnel.DeployWithOptions enables Chrome's IWA developer mode (Local State in `temp`, Secure Preferences with a recomputed MAC in `real`), installs an Isolated Web App and LAUNCHES THE BROWSER. Run it from a peer that has it (--via).",
+    "force_case_folded": true,
+    "force_true_values": [
+      "1",
+      "true"
+    ],
+    "hex_unquoted_bytes": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      127,
+      128,
+      129,
+      130,
+      131,
+      132,
+      133,
+      134,
+      135,
+      136,
+      137,
+      138,
+      139,
+      140,
+      141,
+      142,
+      143,
+      144,
+      145,
+      146,
+      147,
+      148,
+      149,
+      150,
+      151,
+      152,
+      153,
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      160,
+      173
+    ],
+    "modes_case_sensitive": true,
+    "option_keys": [
+      "backupext",
+      "force",
+      "profile",
+      "seed",
+      "sid"
+    ],
+    "profile_modes": [
+      "auto",
+      "real",
+      "temp"
+    ],
+    "revert_is_ported": false,
+    "revert_not_carried": "this core parses the arguments but does not carry the Chrome work — tunnel.RevertProfile restores Preferences and Secure Preferences from their backups and removes them. Run it from a peer that has it (--via).",
+    "revert_reply": "Profile reverted from backups",
+    "second_impl_refusal_prefix": "tunnel \u003cverb\u003e: ",
+    "unknown_option": "unknown option \"\u003ckey\u003e\"",
+    "unknown_subcommand": "unknown subcommand: \u003cverb\u003e (use: deploy, revert, status)",
+    "usage_deploy": "usage: tunnel deploy \u003cbase64_swbn\u003e \u003cws://proxy:port\u003e [temp|real|auto] [profile= seed= sid= force= backupext=]",
+    "usage_short": "usage: tunnel deploy \u003cbase64_swbn\u003e \u003cws://proxy:port\u003e [mode] [opts] | tunnel revert | tunnel status",
+    "user_data_dir_error_prefix": "Chrome user data dir: ",
+    "user_data_not_found": "Chrome user data not found at \u003cpath\u003e",
+    "verbs_case_sensitive": true
+  },
+  "verbs": [
+    {
+      "args": "",
+      "err": "usage: tunnel deploy \u003cbase64_swbn\u003e \u003cws://proxy:port\u003e [mode] [opts] | tunnel revert | tunnel status",
+      "why": "no verb at all is the short usage, which names all three verbs"
+    },
+    {
+      "args": "   ",
+      "err": "usage: tunnel deploy \u003cbase64_swbn\u003e \u003cws://proxy:port\u003e [mode] [opts] | tunnel revert | tunnel status",
+      "why": "and whitespace is no verb: strings.Fields gives an empty slice"
+    },
+    {
+      "args": "deploy",
+      "err": "usage: tunnel deploy \u003cbase64_swbn\u003e \u003cws://proxy:port\u003e [temp|real|auto] [profile= seed= sid= force= backupext=]",
+      "why": "deploy needs the payload AND the proxy, so its own usage is the longer one"
+    },
+    {
+      "args": "deploy AAAA",
+      "err": "usage: tunnel deploy \u003cbase64_swbn\u003e \u003cws://proxy:port\u003e [temp|real|auto] [profile= seed= sid= force= backupext=]",
+      "why": "one argument short is the same answer, not a different one"
+    },
+    {
+      "args": "deploy !!!! ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 0",
+      "why": "the payload is base64 and a bad one is named before anything touches Chrome"
+    },
+    {
+      "args": "deploy a!bc ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 1",
+      "why": "THE OFFSET IS THE OFFENDING BYTE'S, so an operator can find it in a long payload — measured, not assumed"
+    },
+    {
+      "args": "deploy AAA ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 0",
+      "why": "AN INCOMPLETE FINAL QUANTUM reports the QUANTUM'S start, not the end of the input: three characters cannot be padded, and the error points at byte 0 rather than byte 3. Measured 2026-11-27"
+    },
+    {
+      "args": "deploy AA==AA ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 4",
+      "why": "and data AFTER the padding is named where it starts"
+    },
+    {
+      "args": "deploy AA= ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 3",
+      "why": "ONE PAD AND THEN THE END reports len(src) — the END of the input, not the quantum's start. Measured 2026-11-28; the port said byte 0"
+    },
+    {
+      "args": "deploy AA=x ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 2",
+      "why": "a NON-PAD where the second pad belongs reports the FIRST pad's position, not the offender's. Measured; the port said byte 3"
+    },
+    {
+      "args": "deploy ab=c ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 2",
+      "why": "the same rule with different letters, so it is the rule and not the bytes"
+    },
+    {
+      "args": "deploy A=== ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 1",
+      "why": "PADDING AT POSITION 1 is illegal outright and named where it sits"
+    },
+    {
+      "args": "deploy =AAA ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 0",
+      "why": "and at position 0"
+    },
+    {
+      "args": "deploy A=AA ws://127.0.0.1:9",
+      "err": "decode .swbn data: illegal base64 data at input byte 1",
+      "why": "a pad at position 1 even with data after it"
+    },
+    {
+      "args": "frobnicate",
+      "err": "unknown subcommand: frobnicate (use: deploy, revert, status)",
+      "why": "AN UNKNOWN VERB NAMES THE THREE THAT EXIST. A bare \"unknown subcommand\" leaves a caller guessing which word was wrong. NOT reachable from the controller console, measured live 2026-11-29: repl.go's own `tunnel` case has a default arm that prints the CONSOLE's usage, so this answers whoever delivers the raw line — a script, a relayed --via line, another console build"
+    },
+    {
+      "args": "DEPLOY",
+      "err": "unknown subcommand: DEPLOY (use: deploy, revert, status)",
+      "why": "and the verbs are case-SENSITIVE, like every other command in this tree"
+    }
+  ],
+  "options": [
+    {
+      "tokens": null,
+      "force": false,
+      "why": "no tokens leaves every field at its zero"
+    },
+    {
+      "tokens": [
+        "profile=Work"
+      ],
+      "profile_name": "Work",
+      "force": false,
+      "why": "the Chrome profile directory to install into; empty means Default"
+    },
+    {
+      "tokens": [
+        "sid=S-1-5-21-7"
+      ],
+      "device_id": "S-1-5-21-7",
+      "force": false,
+      "why": "the Windows SID the preference hash is keyed on"
+    },
+    {
+      "tokens": [
+        "backupext=.rdbak"
+      ],
+      "backup_ext": ".rdbak",
+      "force": false,
+      "why": "what revert looks for, so the two verbs must agree on it"
+    },
+    {
+      "tokens": [
+        "seed=0a0b0c"
+      ],
+      "seed_hex": "0a0b0c",
+      "force": false,
+      "why": "HEX, and decoded here rather than passed through: a seed that is not hex is a typo and must be refused before Chrome is touched"
+    },
+    {
+      "tokens": [
+        "seed=0A0B0C"
+      ],
+      "seed_hex": "0a0b0c",
+      "force": false,
+      "why": "hex is case-insensitive on the way in and normalises on the way out"
+    },
+    {
+      "tokens": [
+        "seed=zz"
+      ],
+      "force": false,
+      "err": "seed must be hex: encoding/hex: invalid byte: U+007A 'z'",
+      "why": "and the refusal names the byte, which is how an operator finds the typo"
+    },
+    {
+      "tokens": [
+        "seed=0a0"
+      ],
+      "force": false,
+      "err": "seed must be hex: encoding/hex: odd length hex string",
+      "why": "an odd number of digits is not half a byte"
+    },
+    {
+      "tokens": [
+        "seed=0aZ"
+      ],
+      "force": false,
+      "err": "seed must be hex: encoding/hex: invalid byte: U+005A 'Z'",
+      "why": "ALSO odd, and ALSO invalid — and the INVALID BYTE wins. Measured 2026-11-27: Go scans pairs left to right and only reports the length when the trailing byte is itself legal hex. A port that checked the length first would name the wrong fault"
+    },
+    {
+      "tokens": [
+        "seed=0a 0b"
+      ],
+      "force": false,
+      "err": "seed must be hex: encoding/hex: invalid byte: U+0020 ' '",
+      "why": "a space is a byte like any other, named with its code point"
+    },
+    {
+      "tokens": [
+        "seed=0aG0"
+      ],
+      "force": false,
+      "err": "seed must be hex: encoding/hex: invalid byte: U+0047 'G'",
+      "why": "and the FIRST offending byte is the one named, not the last"
+    },
+    {
+      "tokens": [
+        "seed=ä"
+      ],
+      "force": false,
+      "err": "seed must be hex: encoding/hex: invalid byte: U+00C3 'Ã'",
+      "why": "MEASURED, and it is the half a port gets wrong: Go reports the BYTE read as a rune, not the character. 'ä' is two bytes and the error names U+00C3 'Ã', which is byte 0xC3 — so the rule is over bytes, not over chars"
+    },
+    {
+      "tokens": [
+        "seed="
+      ],
+      "force": false,
+      "why": "an empty seed decodes to nothing and is not an error"
+    },
+    {
+      "tokens": [
+        "seed=\u0001a"
+      ],
+      "force": false,
+      "err": "seed must be hex: encoding/hex: invalid byte: U+0001",
+      "why": "A CONTROL BYTE GETS NO QUOTED CHARACTER. The port appended it raw, which both differs from a Go peer and injects a control byte into console output"
+    },
+    {
+      "tokens": [
+        "seed=a"
+      ],
+      "force": false,
+      "err": "seed must be hex: encoding/hex: invalid byte: U+007F",
+      "why": "DEL is not printable either, and it is the boundary above the ASCII range"
+    },
+    {
+      "tokens": [
+        "force=1"
+      ],
+      "force": true,
+      "why": "FORCE HAS ITS OWN TRUTHINESS: \"1\" or \"true\" in any case, and nothing else"
+    },
+    {
+      "tokens": [
+        "force=true"
+      ],
+      "force": true
+    },
+    {
+      "tokens": [
+        "force=TRUE"
+      ],
+      "force": true,
+      "why": "case-folded, unlike the verbs"
+    },
+    {
+      "tokens": [
+        "force=True"
+      ],
+      "force": true
+    },
+    {
+      "tokens": [
+        "force=0"
+      ],
+      "force": false
+    },
+    {
+      "tokens": [
+        "force=yes"
+      ],
+      "force": false,
+      "why": "\"yes\" is NOT true here. A port that accepted it would force an install an operator did not ask to force"
+    },
+    {
+      "tokens": [
+        "force="
+      ],
+      "force": false,
+      "why": "and an empty value is false rather than an error, because the token parsed"
+    },
+    {
+      "tokens": [
+        "profile=Work",
+        "force=1",
+        "backupext=.bak"
+      ],
+      "profile_name": "Work",
+      "backup_ext": ".bak",
+      "force": true,
+      "why": "several tokens apply in order"
+    },
+    {
+      "tokens": [
+        "profile"
+      ],
+      "force": false,
+      "err": "bad option \"profile\" (want key=value)",
+      "why": "a token with no \"=\" names itself in the refusal"
+    },
+    {
+      "tokens": [
+        "colour=blue"
+      ],
+      "force": false,
+      "err": "unknown option \"colour\"",
+      "why": "AN UNKNOWN KEY IS REFUSED, not ignored: a silently dropped option is an install configured differently from what the operator typed"
+    },
+    {
+      "tokens": [
+        "profile=a=b"
+      ],
+      "profile_name": "a=b",
+      "force": false,
+      "why": "SplitN with 2 means the VALUE may contain \"=\" — only the first one splits"
+    }
+  ],
+  "modes": [
+    {
+      "in": "",
+      "mode": "auto",
+      "why": "an absent mode is auto, so the common line needs no token"
+    },
+    {
+      "in": "temp",
+      "mode": "temp"
+    },
+    {
+      "in": "real",
+      "mode": "real"
+    },
+    {
+      "in": "auto",
+      "mode": "auto"
+    },
+    {
+      "in": "Temp",
+      "err": "invalid profile mode \"Temp\" (want temp|real|auto)",
+      "why": "the modes are case-SENSITIVE and the refusal lists the three that exist"
+    },
+    {
+      "in": "permanent",
+      "err": "invalid profile mode \"permanent\" (want temp|real|auto)"
+    }
+  ],
+  "chrome_binaries": [
+    {
+      "goos": "darwin",
+      "candidates": [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+      ],
+      "why": "the app bundles are tried IN ORDER and before $PATH, because a Mac with both installed should get Chrome rather than whichever came first on PATH"
+    },
+    {
+      "goos": "linux",
+      "candidates": [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium-browser",
+        "chromium"
+      ],
+      "why": "PATH names rather than absolute paths: a distribution's package may put the binary anywhere, and LookPath is what answers that"
+    },
+    {
+      "goos": "windows",
+      "candidates": [
+        "%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe",
+        "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe",
+        "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+      ],
+      "why": "ENVIRONMENT-ROOTED, written with the variable names rather than expanded: the expansion is the host's answer and this table is the same on every host"
+    }
+  ],
+  "user_data_dirs": [
+    {
+      "goos": "windows",
+      "candidates": [
+        "%LOCALAPPDATA%\\Google\\Chrome\\User Data"
+      ]
+    },
+    {
+      "goos": "darwin",
+      "candidates": [
+        "$HOME/Library/Application Support/Google/Chrome"
+      ]
+    },
+    {
+      "goos": "linux",
+      "candidates": [
+        "$HOME/.config/google-chrome"
+      ],
+      "why": "the default arm, so every non-windows non-darwin platform lands here"
+    }
+  ],
+  "status_lines": [
+    {
+      "chrome_found": false,
+      "chrome_running": false,
+      "user_data_found": false,
+      "text": "Chrome: not found",
+      "why": "NO TRAILING NEWLINE on this one, and that is not an accident of the code: the early return writes the whole answer, while the normal path builds three lines each ending in \\n. A port that unified them would change what an operator sees"
+    },
+    {
+      "chrome_found": true,
+      "chrome_path": "/usr/bin/google-chrome",
+      "chrome_running": false,
+      "user_data_found": false,
+      "text": "Chrome: /usr/bin/google-chrome\nChrome: not running\nUser data: not found\n"
+    },
+    {
+      "chrome_found": true,
+      "chrome_path": "/usr/bin/google-chrome",
+      "chrome_running": true,
+      "user_data_found": false,
+      "text": "Chrome: /usr/bin/google-chrome\nChrome: running\nUser data: not found\n"
+    },
+    {
+      "chrome_found": true,
+      "chrome_path": "/usr/bin/google-chrome",
+      "chrome_running": true,
+      "user_data_found": true,
+      "user_data_path": "/home/op/.config/google-chrome",
+      "text": "Chrome: /usr/bin/google-chrome\nChrome: running\nUser data: /home/op/.config/google-chrome\n",
+      "why": "THE WORD \"Chrome:\" OPENS TWO DIFFERENT LINES — the path and the running state — which is worth pinning because a port that renamed one would still look right to a reader skimming the output"
+    }
+  ],
+  "verb_order": [
+    {
+      "verb": "deploy",
+      "steps": [
+        "decode_payload",
+        "parse_mode",
+        "parse_options",
+        "chrome_work"
+      ],
+      "why": "EVERYTHING AN OPERATOR TYPED IS CHECKED BEFORE THE HOST IS TOUCHED, so a typo in the payload or in `seed=` is named as a typo"
+    },
+    {
+      "verb": "revert",
+      "steps": [
+        "find_user_data_dir",
+        "parse_options",
+        "chrome_work"
+      ],
+      "why": "AND REVERT IS THE OTHER WAY ROUND, which is the row most worth having here. MEASURED 2026-11-28 with HOME pointed at an empty directory: `revert colour=blue` answers \"Chrome user data dir: …\" and NOT `unknown option \"colour\"`. The host read comes FIRST. A port that followed deploy's shape — as the first version of core-rs/src/tunnel.rs did — gives a different answer from a Go peer for the same line on the same host"
+    },
+    {
+      "verb": "status",
+      "steps": [
+        "find_chrome",
+        "return_early_if_absent",
+        "find_user_data_dir",
+        "chrome_running",
+        "render"
+      ],
+      "why": "CORRECTED 2026-12-08 (review B-M1): this row said `find_chrome, chrome_running, find_user_data_dir, render` and had been false of the reference since the StatusText extraction. deploy.go:153 RETURNS the moment FindChrome fails — `return StatusText(\"\", false, \"\")` — so on a host without Chrome there is NO pgrep and NO stat; and when Chrome is there, `userDataDir` is computed on its own line BEFORE `IsChromeRunning()` is evaluated as StatusText's second argument. THE EARLY RETURN IS THE STEP THAT MATTERS: `chrome_running` spawns pgrep or tasklist, which is a process-creation event an EDR records, and core-rs made it unconditionally until the same day (review B-M9). `status` takes no options at all, so there is nothing to parse"
+    }
+  ]
+}

@@ -1,0 +1,991 @@
+{
+  "note": "Normative. Emitted by cmd/rustvec from pkg/keyderiv and pkg/node. A second implementation is correct when it reproduces this file. HKDF is Expand-only (never Extract), and DeriveTopic ignores its label under a non-empty PSK. This file carries keyderiv vectors (keys, topics) AND mesh-name vectors (stream_labels, streams, kad); the filename says only keyderiv and is kept for the churn a rename would cost. streams are node.DeriveProtocolID per (psk, label) with each label's own empty-PSK fallback. kad.protocol is read back from a real libp2p host after dht.ProtocolExtension(kad.ext), not concatenated here.",
+  "app_salt": "sync-mesh/kdf/v1",
+  "psks": [
+    "correct horse battery staple",
+    "",
+    "x",
+    "p@ss wörd 🦝 \t\n",
+    "spike-psk"
+  ],
+  "labels": [
+    "swarm",
+    "envelope",
+    "knock",
+    "obfs",
+    "topic",
+    "mdns",
+    "rendezvous",
+    "dhtproto",
+    "staging",
+    "polling",
+    "mesh-alarm",
+    "opchat",
+    "opchat-topic",
+    "fs-handshake",
+    "ipc",
+    "proto:sync",
+    "proto:file",
+    "proto:via",
+    "proto:socks"
+  ],
+  "keys": [
+    {
+      "psk": "correct horse battery staple",
+      "label": "swarm",
+      "key32_hex": "7db8733c7fdd398c7e5b295df72f31f1b8df929e88e4aa6a7958c0373c639dee"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "envelope",
+      "key32_hex": "2e0388fe7fce79ca6ca002bcb4e0c6ba6cbef7c8acbc03fda426e515af8b0fe1"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "knock",
+      "key32_hex": "18a5079e76ceefd797fe8c7bd23567777cf971e51b97daaf66948c413b4d96f8"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "obfs",
+      "key32_hex": "952b5d77e0a0e56048a527b4deb0397c4f3fcc6377d9aa86b2d37af6172e622e"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "topic",
+      "key32_hex": "1461a654b14af14ecded6a0bf691c482b49dcaad9c2a360f267a691a5a7838bb"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "mdns",
+      "key32_hex": "7d239e5c4fc4d5997fab8155f6aa4ebf9062b504ef4f90d18618662db9a8a92f"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "rendezvous",
+      "key32_hex": "770232a95f44e5c92136d5e10a6ca219e2b239b47ea4b94d6d60c911fdf1ed8d"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "dhtproto",
+      "key32_hex": "b436ddfd159632458d5a1b46a1799579d679d46d3bbf292025795f0cf1f8014e"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "staging",
+      "key32_hex": "245dcd39fc185f28e581b179ff52bdf2d6377601afd8cf57f64d8284dc3f223d"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "polling",
+      "key32_hex": "de7a1bbd7c5b8c54b6dee985f42937859bed9cec6eed1ceea5f4648471569693"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "mesh-alarm",
+      "key32_hex": "05d07d73cf41f0475495dffd98dde86225724006fab4443f77ff3c947de89df9"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "opchat",
+      "key32_hex": "b6cc5a59c652fe2dafd73fe8a79d98d0d15deb54ac8ab6f35425ea4e6bedfef1"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "opchat-topic",
+      "key32_hex": "74a97c85703d9b5e6a519d07b426fda8de53aa96e749f85feeff45a2f244f3e3"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "fs-handshake",
+      "key32_hex": "4586f0a6e9b6ee937c524506beb1c7c12a7b391534cc4606ff57f4397635e493"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "ipc",
+      "key32_hex": "f3c51c63a5bb768c5747b8b7a0ea04407d4944441116d5a99d4ccd195754552f"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "proto:sync",
+      "key32_hex": "2fae694d8babb1d2d82df98abf2e984f9dacabc26ce90ede7648358888c3a566"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "proto:file",
+      "key32_hex": "737a4173529857f6efad154b60e125a3d77fb7d8f6c87b6eb748f481a76fc9ba"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "proto:via",
+      "key32_hex": "aa5042f5fcadef3f322a878c477611e32661dc1cbc94b548aee6b0aaafe74422"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "proto:socks",
+      "key32_hex": "b1a44e1e24c37a5abe787f2b7d330c1475161e5344251828fd8973050d7963d1"
+    },
+    {
+      "psk": "",
+      "label": "swarm",
+      "key32_hex": "2c30e9d3b434776ca977e7fe81977cb02fab270151662f4324eb27c1cf2633cd"
+    },
+    {
+      "psk": "",
+      "label": "envelope",
+      "key32_hex": "b2b9e71733ed0be29e3bf72d050b1185186be70def9888d241d3190546b1178b"
+    },
+    {
+      "psk": "",
+      "label": "knock",
+      "key32_hex": "b752bf39e50f3bc808bff9bfb07786b526afc248f87f840e841ea6847578f2cd"
+    },
+    {
+      "psk": "",
+      "label": "obfs",
+      "key32_hex": "b19eb14eebb7b4752dd83c5d4b78df711e9e6b036383069f56082e8e9cf48e46"
+    },
+    {
+      "psk": "",
+      "label": "topic",
+      "key32_hex": "6a783a299197074230fa0f53cb54be75d7a0a9d85fd43765c8ce5fc05a41ac13"
+    },
+    {
+      "psk": "",
+      "label": "mdns",
+      "key32_hex": "d9db405bc982943afa2f619c80e46e446a6548fb01dbd9ea72d63c314a245dcd"
+    },
+    {
+      "psk": "",
+      "label": "rendezvous",
+      "key32_hex": "0337a239e63deff0fed85e54b5023de9b2719d426e531bf378e982875ba99986"
+    },
+    {
+      "psk": "",
+      "label": "dhtproto",
+      "key32_hex": "cdf08dea6983563c59ed0bc4c34b87f8ac05cbafcd3cc7a741fa88428eac66ca"
+    },
+    {
+      "psk": "",
+      "label": "staging",
+      "key32_hex": "9f5ddf71a11e9931cf2f583f0b3f3e882bafb6049573b803447d063f70432127"
+    },
+    {
+      "psk": "",
+      "label": "polling",
+      "key32_hex": "c712f9d439fd0740e6558cad1f972adb0c4c517ecaf508b5d5ff48b650185581"
+    },
+    {
+      "psk": "",
+      "label": "mesh-alarm",
+      "key32_hex": "4f66679859e27acac6ff987e13288584c2c789824ff61a0e03ba46784cb9de2d"
+    },
+    {
+      "psk": "",
+      "label": "opchat",
+      "key32_hex": "c7b8ce29a31d3c4f03d638af4964e925389cc0863ba05b4937c33acb4ebe8ba3"
+    },
+    {
+      "psk": "",
+      "label": "opchat-topic",
+      "key32_hex": "c3b70bb26a54f85f26c6c4fb6ed41986222fa2bf0bd3be8a58626ed82018b9cc"
+    },
+    {
+      "psk": "",
+      "label": "fs-handshake",
+      "key32_hex": "b7259650538d94cea951bd6ab54bf5d2543ddb2f84dec1176108bdc37cbe5a72"
+    },
+    {
+      "psk": "",
+      "label": "ipc",
+      "key32_hex": "28d990009fb8b9ee9b640f1f76cee6261198d95e01fd35b79b9cbdb1ceb7b379"
+    },
+    {
+      "psk": "",
+      "label": "proto:sync",
+      "key32_hex": "8ccc6c17920e215e728dd5374fec9381f283d788554f9428ff20abee1ddfcfdb"
+    },
+    {
+      "psk": "",
+      "label": "proto:file",
+      "key32_hex": "fa72e44e3eca42836d6cdc88659743fecf8a49e02b9ec8d1ba8fc37004b403e8"
+    },
+    {
+      "psk": "",
+      "label": "proto:via",
+      "key32_hex": "0ca6338d8a1130de5aa3d38735f55cc02fa58e0cb11d83c2e6557e3544328cc1"
+    },
+    {
+      "psk": "",
+      "label": "proto:socks",
+      "key32_hex": "ba0f8e3a8d3b25e49b556da3e98a2c615b71d65305146631705293beb464c5c6"
+    },
+    {
+      "psk": "x",
+      "label": "swarm",
+      "key32_hex": "f65d1f54f60703a378bb53e8c28c3d64ddbb563fd9b5254426ecf7675afff736"
+    },
+    {
+      "psk": "x",
+      "label": "envelope",
+      "key32_hex": "fc15ecd581099330ac6a2d7d68599fa4517fb6affaeb3c30c44d980230e630e5"
+    },
+    {
+      "psk": "x",
+      "label": "knock",
+      "key32_hex": "d7e606dd64a90ef1f85a7f94bad90bb67689966acd09a309c2c4be77ef4eae94"
+    },
+    {
+      "psk": "x",
+      "label": "obfs",
+      "key32_hex": "56ebac4caa64c5174b65e0a488cbe2846db3a672e5a19e84441ddb3d7ae61380"
+    },
+    {
+      "psk": "x",
+      "label": "topic",
+      "key32_hex": "8cb47bccce1a01b5186196b46c1cccc5f8fc161c2d5581fb3cb9010f6cfcbd55"
+    },
+    {
+      "psk": "x",
+      "label": "mdns",
+      "key32_hex": "b54656cf084f8a7e09c32c7485f4bd97a5c961370cd413355e1176362e1b9bb2"
+    },
+    {
+      "psk": "x",
+      "label": "rendezvous",
+      "key32_hex": "a41210969a7ca0728bf8f2506d5dba586c7d208a318646d56582dfbe7994ec02"
+    },
+    {
+      "psk": "x",
+      "label": "dhtproto",
+      "key32_hex": "3922417501405e952b2ec39a053c896bac3418ce90a1b6241981c02f2050d113"
+    },
+    {
+      "psk": "x",
+      "label": "staging",
+      "key32_hex": "c0fb74f553fab4ea475d726ad367b09090cf7ace39e5c0ac31829b1544ca31df"
+    },
+    {
+      "psk": "x",
+      "label": "polling",
+      "key32_hex": "9a4f7cc4eabc8d9a87a417bcef4e3a3c24b84472526a62ecc6ef252b6aaf19cd"
+    },
+    {
+      "psk": "x",
+      "label": "mesh-alarm",
+      "key32_hex": "bb26e7475853cee8308b65462b825008973529ff785ab2e932a570c08e318002"
+    },
+    {
+      "psk": "x",
+      "label": "opchat",
+      "key32_hex": "371d4892a667e054d00ce56fdcd5018f997e6112de185f666250b3f701d29e54"
+    },
+    {
+      "psk": "x",
+      "label": "opchat-topic",
+      "key32_hex": "28ae3a2a1d7fdf5b5b625e4eebb6a8af0f6bafdd58aa87c083312a8c39989caf"
+    },
+    {
+      "psk": "x",
+      "label": "fs-handshake",
+      "key32_hex": "bf178d6b9d2577873778f128bf2f9b16ab3b8dec8aacc6ec80f15ae42bf655f6"
+    },
+    {
+      "psk": "x",
+      "label": "ipc",
+      "key32_hex": "d0044f9f11c43e06f2d73663254a25fb5becd2afc23817b402fedd4ced983666"
+    },
+    {
+      "psk": "x",
+      "label": "proto:sync",
+      "key32_hex": "82ccbcf9cb2e6889d09005adbe03fbdb733013bfff6b1c711f62dcda763e7644"
+    },
+    {
+      "psk": "x",
+      "label": "proto:file",
+      "key32_hex": "2390bc66f991d6d596e48b7df7ad289854e61d686d23bff02eecf78d7d0372a9"
+    },
+    {
+      "psk": "x",
+      "label": "proto:via",
+      "key32_hex": "dab7ddf98da119bc2311611115d5e1282089fb5c2d3e00cd645b692a2dc60100"
+    },
+    {
+      "psk": "x",
+      "label": "proto:socks",
+      "key32_hex": "4f7ec7d7e71724d603d54ee771bc89540d22079ee1713f2f3e8bf9b4d2c09d43"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "swarm",
+      "key32_hex": "68a8c917d9105da054ef803ac14f48558c9f58e1103d3cfb9bd6a3ca626cc453"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "envelope",
+      "key32_hex": "b76d2b57401e8531e6f8a279804b356ed6b7c45ac3a6fde364564c10c557738a"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "knock",
+      "key32_hex": "749482fdfc5a12a5db5be8aa0d085ff1918c542365006efc92c380e893066b69"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "obfs",
+      "key32_hex": "e126948ec921bbe864433101a8a446184dbcb854ce48b52a00223aa1704db856"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "topic",
+      "key32_hex": "00ca19eeed79dbd1405f4d07bc0235e9ffe3c8fba0e8487ce4608d146784da4c"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "mdns",
+      "key32_hex": "727ecb9cb4712fec873ab5fa06a4007e90d1debd5e02ff66751a65ebb8320288"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "rendezvous",
+      "key32_hex": "3b9d2769bfd67b8621061087986fadeb78198acda229d999a33a4f0953474d17"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "dhtproto",
+      "key32_hex": "ac8a58f9bcc3aea2ae52fe8cfdbf4070a1889b94b7dfb18fb5a78a2d1cc7d705"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "staging",
+      "key32_hex": "5931cf2ac5bc96b5aad909167723ca73a004c78a6c76fa624ad35e98d9874ba5"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "polling",
+      "key32_hex": "99af4a8f9a237d3671075abd344eed898a2bb236bbe278b621122dfb28b7c051"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "mesh-alarm",
+      "key32_hex": "c17282383e65a412f428dee6bdd2e54429330ec672f4842ddc18f09b488a7ae2"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "opchat",
+      "key32_hex": "0ecc8e53a388779b6604cf18688891f1286301588a764224ff7844202dd679a2"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "opchat-topic",
+      "key32_hex": "851a5e7b46aa6bcc1097a7edc58ff130ff0d6bd7c179d4efdfd18651a72eccf3"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "fs-handshake",
+      "key32_hex": "88409c306031be8c94c83bf55234eba16a498d94c701ff5916b1c2d780c2c42e"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "ipc",
+      "key32_hex": "705e13d41130a126add294791dcde82d314c4ff553c17d192d3e07fbdfbd74eb"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "proto:sync",
+      "key32_hex": "54c4ee54ae7c76b5f5502f12a5577bb901748b054fadfcfe16806a714fb1fe4f"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "proto:file",
+      "key32_hex": "15dbab4525b12e1c7af2755646814dcd784b0372eeb9bea52d602e57495972d5"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "proto:via",
+      "key32_hex": "f6c0e73c54b20c2fd96c1055444e27afd28fa09280a3b1e4bbcd091b1b8d1d1e"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "proto:socks",
+      "key32_hex": "7d659e712aab2ac572135049d6d36c7df32079059020348d40df0a36b6e31ece"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "swarm",
+      "key32_hex": "2d5f3a3f43f57b88aad7217fef1bae427b1631a5bf763ff780746be26e461ca0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "envelope",
+      "key32_hex": "41f97d622c3788b771f0b5824f9e3e1ff9080e264ef5df2865680ac3e792dc8d"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "knock",
+      "key32_hex": "313bfaf88053321f7d0f194e46beef2bac39eb0bf6add2a35b0f97d07a1662fa"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "obfs",
+      "key32_hex": "a221acf35424f294c7f8a5fc0abd72e3daabe166d22fa52b7138e4b0961979f1"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "topic",
+      "key32_hex": "bb885d1be2997c8d0027b61dc97d5df7288005bbf1dc2bb6f5952b3f5b829cc8"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "mdns",
+      "key32_hex": "de03d6fc4089387de9130c532ec4292240244869e73ca670fcc556c7b92c2474"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "rendezvous",
+      "key32_hex": "1f39b533b88d24e47809cc1c364b103c513cafb9898d627e2824e561f8b4e4db"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "dhtproto",
+      "key32_hex": "33b4f1260dbd3948013197b9ab82ded05c65d7207c3f38f4457fa761c78b1ae9"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "staging",
+      "key32_hex": "bed3817d9f5f6de47bcf3bac4bd0cecb38133103e230370dcc0cbb8482a16701"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "polling",
+      "key32_hex": "e7aae825b71224a66cbb73dd820f576d8993dc41d553d4b3ff4b06c5f021dda2"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "mesh-alarm",
+      "key32_hex": "1044eb58fdb3e29d681c6f2ed58e1b81baf9cb1fc01b2e5ee24d315842d04d54"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "opchat",
+      "key32_hex": "2d433b558e355014422c89977c002761d1a2119e9c98bf52487f3b56fcb1cc3e"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "opchat-topic",
+      "key32_hex": "68f295de994bf515468b5e99daad37896f87e525a7e23b6ec9123365c162d37d"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "fs-handshake",
+      "key32_hex": "6b6bc21c982550f47ec37d61d5a83b58331e562416a54d6019f96b5b76e63697"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "ipc",
+      "key32_hex": "10b30ac61721489b4eef9e5f5df1e26306935492b39e9a38659b934bf23efe8c"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "proto:sync",
+      "key32_hex": "2a8d73f4767e9daa47b2ac9bea706c8e34cc502052e6f863f739d699effbbcfb"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "proto:file",
+      "key32_hex": "3b93a269f129993fab31e8cf3a2e717bd031153edd7981116ca5f7e33afc8332"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "proto:via",
+      "key32_hex": "df007930aa68282e312875b3e27659abaf6dfbdd7441e076132f14fa0b1fd518"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "proto:socks",
+      "key32_hex": "7883c5d91b95986f50ce796e5bac0c2116a4d1a5fe3162b1b11e355f332a2a50"
+    }
+  ],
+  "topics": [
+    {
+      "psk": "correct horse battery staple",
+      "label": "update/feed/1.0.0",
+      "want": "feed/1461a654b14af14e"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "mesh-alarm",
+      "want": "feed/1461a654b14af14e"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "mesh-control",
+      "want": "feed/1461a654b14af14e"
+    },
+    {
+      "psk": "",
+      "label": "update/feed/1.0.0",
+      "want": "update/feed/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "mesh-alarm",
+      "want": "mesh-alarm"
+    },
+    {
+      "psk": "",
+      "label": "mesh-control",
+      "want": "mesh-control"
+    },
+    {
+      "psk": "x",
+      "label": "update/feed/1.0.0",
+      "want": "feed/8cb47bccce1a01b5"
+    },
+    {
+      "psk": "x",
+      "label": "mesh-alarm",
+      "want": "feed/8cb47bccce1a01b5"
+    },
+    {
+      "psk": "x",
+      "label": "mesh-control",
+      "want": "feed/8cb47bccce1a01b5"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "update/feed/1.0.0",
+      "want": "feed/00ca19eeed79dbd1"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "mesh-alarm",
+      "want": "feed/00ca19eeed79dbd1"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "mesh-control",
+      "want": "feed/00ca19eeed79dbd1"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "update/feed/1.0.0",
+      "want": "feed/bb885d1be2997c8d"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "mesh-alarm",
+      "want": "feed/bb885d1be2997c8d"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "mesh-control",
+      "want": "feed/bb885d1be2997c8d"
+    }
+  ],
+  "stream_labels": [
+    {
+      "label": "capmod",
+      "fallback": "/app/cm/1.0.0"
+    },
+    {
+      "label": "clip",
+      "fallback": "/app/clip/1.0.0"
+    },
+    {
+      "label": "engagement-sync",
+      "fallback": "/rd-engsync/1.0.0"
+    },
+    {
+      "label": "file",
+      "fallback": "/app/file/1.0.0"
+    },
+    {
+      "label": "intercept",
+      "fallback": "/app/xc/1.0.0"
+    },
+    {
+      "label": "logtap",
+      "fallback": "/app/lt/1.0.0"
+    },
+    {
+      "label": "rly-sig",
+      "fallback": "/rly-sig/1.0.0"
+    },
+    {
+      "label": "socks",
+      "fallback": "/libp2p/id/push/1.0.0/aux"
+    },
+    {
+      "label": "stream",
+      "fallback": "/app/stream/1.0.0"
+    },
+    {
+      "label": "sync",
+      "fallback": "/app/sync/1.0.0"
+    },
+    {
+      "label": "via",
+      "fallback": "/app/via/1.0.0"
+    }
+  ],
+  "streams": [
+    {
+      "psk": "correct horse battery staple",
+      "label": "capmod",
+      "fallback": "/app/cm/1.0.0",
+      "want": "/73ee4c1a0d312cd1/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "clip",
+      "fallback": "/app/clip/1.0.0",
+      "want": "/0cc0e150188fe614/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "engagement-sync",
+      "fallback": "/rd-engsync/1.0.0",
+      "want": "/990d3041a61870f7/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "file",
+      "fallback": "/app/file/1.0.0",
+      "want": "/737a4173529857f6/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "intercept",
+      "fallback": "/app/xc/1.0.0",
+      "want": "/1c3f3f6ab5859748/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "logtap",
+      "fallback": "/app/lt/1.0.0",
+      "want": "/2c8296f2c409150f/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "rly-sig",
+      "fallback": "/rly-sig/1.0.0",
+      "want": "/299b35ba1d1c0344/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "socks",
+      "fallback": "/libp2p/id/push/1.0.0/aux",
+      "want": "/b1a44e1e24c37a5a/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "stream",
+      "fallback": "/app/stream/1.0.0",
+      "want": "/25f370229b00345f/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "sync",
+      "fallback": "/app/sync/1.0.0",
+      "want": "/2fae694d8babb1d2/1.0.0"
+    },
+    {
+      "psk": "correct horse battery staple",
+      "label": "via",
+      "fallback": "/app/via/1.0.0",
+      "want": "/aa5042f5fcadef3f/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "capmod",
+      "fallback": "/app/cm/1.0.0",
+      "want": "/app/cm/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "clip",
+      "fallback": "/app/clip/1.0.0",
+      "want": "/app/clip/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "engagement-sync",
+      "fallback": "/rd-engsync/1.0.0",
+      "want": "/rd-engsync/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "file",
+      "fallback": "/app/file/1.0.0",
+      "want": "/app/file/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "intercept",
+      "fallback": "/app/xc/1.0.0",
+      "want": "/app/xc/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "logtap",
+      "fallback": "/app/lt/1.0.0",
+      "want": "/app/lt/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "rly-sig",
+      "fallback": "/rly-sig/1.0.0",
+      "want": "/rly-sig/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "socks",
+      "fallback": "/libp2p/id/push/1.0.0/aux",
+      "want": "/libp2p/id/push/1.0.0/aux"
+    },
+    {
+      "psk": "",
+      "label": "stream",
+      "fallback": "/app/stream/1.0.0",
+      "want": "/app/stream/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "sync",
+      "fallback": "/app/sync/1.0.0",
+      "want": "/app/sync/1.0.0"
+    },
+    {
+      "psk": "",
+      "label": "via",
+      "fallback": "/app/via/1.0.0",
+      "want": "/app/via/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "capmod",
+      "fallback": "/app/cm/1.0.0",
+      "want": "/6faf08ae234ef1e8/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "clip",
+      "fallback": "/app/clip/1.0.0",
+      "want": "/315d9d4446f7edd6/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "engagement-sync",
+      "fallback": "/rd-engsync/1.0.0",
+      "want": "/112b1f1a557a2b9d/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "file",
+      "fallback": "/app/file/1.0.0",
+      "want": "/2390bc66f991d6d5/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "intercept",
+      "fallback": "/app/xc/1.0.0",
+      "want": "/1b017a7205b3beaa/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "logtap",
+      "fallback": "/app/lt/1.0.0",
+      "want": "/64cc7721418caa53/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "rly-sig",
+      "fallback": "/rly-sig/1.0.0",
+      "want": "/53a4ccec04e2c3e5/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "socks",
+      "fallback": "/libp2p/id/push/1.0.0/aux",
+      "want": "/4f7ec7d7e71724d6/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "stream",
+      "fallback": "/app/stream/1.0.0",
+      "want": "/fa93ebe7dd9f7b76/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "sync",
+      "fallback": "/app/sync/1.0.0",
+      "want": "/82ccbcf9cb2e6889/1.0.0"
+    },
+    {
+      "psk": "x",
+      "label": "via",
+      "fallback": "/app/via/1.0.0",
+      "want": "/dab7ddf98da119bc/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "capmod",
+      "fallback": "/app/cm/1.0.0",
+      "want": "/ac92a5d119290178/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "clip",
+      "fallback": "/app/clip/1.0.0",
+      "want": "/434d176000e8467e/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "engagement-sync",
+      "fallback": "/rd-engsync/1.0.0",
+      "want": "/227978ee96cf48a1/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "file",
+      "fallback": "/app/file/1.0.0",
+      "want": "/15dbab4525b12e1c/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "intercept",
+      "fallback": "/app/xc/1.0.0",
+      "want": "/5719fbb463f5dfc7/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "logtap",
+      "fallback": "/app/lt/1.0.0",
+      "want": "/83a500bbc53c7bf3/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "rly-sig",
+      "fallback": "/rly-sig/1.0.0",
+      "want": "/24663dece6ac767b/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "socks",
+      "fallback": "/libp2p/id/push/1.0.0/aux",
+      "want": "/7d659e712aab2ac5/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "stream",
+      "fallback": "/app/stream/1.0.0",
+      "want": "/c9c2e23f4581d811/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "sync",
+      "fallback": "/app/sync/1.0.0",
+      "want": "/54c4ee54ae7c76b5/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "label": "via",
+      "fallback": "/app/via/1.0.0",
+      "want": "/f6c0e73c54b20c2f/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "capmod",
+      "fallback": "/app/cm/1.0.0",
+      "want": "/071910c6e63aa294/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "clip",
+      "fallback": "/app/clip/1.0.0",
+      "want": "/4048f691313aa341/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "engagement-sync",
+      "fallback": "/rd-engsync/1.0.0",
+      "want": "/78f02f96442b8751/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "file",
+      "fallback": "/app/file/1.0.0",
+      "want": "/3b93a269f129993f/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "intercept",
+      "fallback": "/app/xc/1.0.0",
+      "want": "/91e1ad37c174000a/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "logtap",
+      "fallback": "/app/lt/1.0.0",
+      "want": "/b3f006e9698282e7/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "rly-sig",
+      "fallback": "/rly-sig/1.0.0",
+      "want": "/abff1eff53b0ec29/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "socks",
+      "fallback": "/libp2p/id/push/1.0.0/aux",
+      "want": "/7883c5d91b95986f/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "stream",
+      "fallback": "/app/stream/1.0.0",
+      "want": "/89984f891bbfbe34/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "sync",
+      "fallback": "/app/sync/1.0.0",
+      "want": "/2a8d73f4767e9daa/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "label": "via",
+      "fallback": "/app/via/1.0.0",
+      "want": "/df007930aa68282e/1.0.0"
+    }
+  ],
+  "kad": [
+    {
+      "psk": "correct horse battery staple",
+      "ext": "/b436ddfd1596",
+      "protocol": "/ipfs/b436ddfd1596/kad/1.0.0"
+    },
+    {
+      "psk": "",
+      "ext": "/sync",
+      "protocol": "/ipfs/sync/kad/1.0.0"
+    },
+    {
+      "psk": "x",
+      "ext": "/392241750140",
+      "protocol": "/ipfs/392241750140/kad/1.0.0"
+    },
+    {
+      "psk": "p@ss wörd 🦝 \t\n",
+      "ext": "/ac8a58f9bcc3",
+      "protocol": "/ipfs/ac8a58f9bcc3/kad/1.0.0"
+    },
+    {
+      "psk": "spike-psk",
+      "ext": "/33b4f1260dbd",
+      "protocol": "/ipfs/33b4f1260dbd/kad/1.0.0"
+    }
+  ]
+}

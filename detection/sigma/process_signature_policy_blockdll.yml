@@ -1,0 +1,146 @@
+title: Process Signature Policy Set on Self (BlockDLL / Non-Microsoft Image Load Refused)
+id: 8f16d3b2-45e9-4a71-b02c-9e7148c6a530
+status: experimental
+description: |
+  Detects a process applying ProcessSignaturePolicy / MicrosoftSignedOnly to
+  itself — the mechanism `launch.block_non_ms_signed_dlls` now actually applies
+  (pkg/evasion/launch.go, blockdll_windows.go).
+
+  WHY AN ATTACKER DOES IT. Almost every user-mode EDR works by injecting its own
+  DLL and hooking from inside the process. That DLL is signed by the vendor, not
+  by Microsoft, so this policy makes the kernel REFUSE it. The hooks are never
+  installed, rather than installed and then patched out — which is quieter than
+  unhooking, because there is no modified prologue left for a memory scan to
+  find afterwards. It is also fully documented and supported, so nothing about
+  the call itself is anomalous in isolation.
+
+  WHICH IS WHY THE DETECTION IS THE CONSEQUENCE, NOT THE CALL. Two signals, and
+  the second is the good one:
+
+    1. The policy being set. Legitimate users of it exist and are a short,
+       stable list — Microsoft's own hardened processes, some browsers' child
+       processes. Anything else setting it on itself is worth a look.
+    2. AN IMAGE-LOAD REFUSAL FOR THE SECURITY PRODUCT'S OWN DLL. When the policy
+       is on, the EDR's injection attempt fails, and that failure is logged by
+       the kernel as a blocked image load (Code Integrity / EID 3033 in the
+       CodeIntegrity operational log, and as an ImageLoad failure in sensors
+       that report them). A process that refuses its own antivirus is a very
+       short list of things, and none of them are normal.
+
+  THE SELF-INFLICTED TELL. This is the honest part for the offensive side: the
+  policy is IRREVERSIBLE for the process lifetime and it blocks every later
+  non-Microsoft image load — including libraries the attacker's own framework
+  may want to load into the same process. A rascal that set this policy and is
+  then asked to load a capture library will fail that task. So the technique
+  trades one artifact (hook patching) for another (a refused load, plus reduced
+  capability), and the evasion builder's rest-gaps say so.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Rule 1 needs API or EDR telemetry carrying SetProcessMitigationPolicy.
+      Sysmon does not emit it. The field names are illustrative.
+    * Rule 2 needs the CodeIntegrity operational log enabled, or a sensor that
+      reports FAILED image loads. Most estates log successful loads only, which
+      is exactly why this technique is quiet in practice.
+    * A process can also be launched with the policy via
+      PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, in which case no in-process call
+      happens at all and rule 1 is blind. That is the classic `blockdlls`
+      spawn-time form; rule 2 still fires because the refusal is the same.
+  SCHEMA CAVEAT: rule 1 models API/EDR telemetry; rule 2 models the Windows
+  CodeIntegrity operational channel.
+references:
+  - pkg/evasion/blockdll_windows.go
+  - pkg/evasion/launch.go
+  - https://attack.mitre.org/techniques/T1562/
+  - https://attack.mitre.org/techniques/T1055/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+logsource:
+  product: windows
+  category: api_call
+detection:
+  set_policy:
+    ApiName: 'SetProcessMitigationPolicy'
+  signature_policy:
+    # ProcessSignaturePolicy == 8; MicrosoftSignedOnly is bit 0.
+    PolicyId: 8
+  filter_known_good:
+    Image|endswith:
+      - '\msedge.exe'
+      - '\chrome.exe'
+      - '\firefox.exe'
+      - '\svchost.exe'
+      - '\RuntimeBroker.exe'
+  condition: set_policy and signature_policy and not filter_known_good
+fields:
+  - Image
+  - ApiName
+  - PolicyId
+  - ProcessId
+  - User
+falsepositives:
+  - Browsers and Microsoft components that harden their own child processes.
+    Listed in the filter; extend per estate rather than lowering the level.
+level: medium
+tags:
+  - attack.defense-evasion
+  - attack.t1562
+  - attack.t1055
+---
+title: Image Load Blocked by Code Integrity — a Process Refusing Its Own Security Product
+id: a3c57e90-2b48-41df-85a6-6f0e2b19d473
+status: experimental
+description: |
+  The consequence half, and the stronger of the two: a process with
+  MicrosoftSignedOnly in force causes the kernel to REFUSE the security
+  product's own DLL, and that refusal is logged.
+
+  This is the rule to build an alert on. The policy call can be made at spawn
+  time with PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, in which case nothing
+  in-process is observable at all — but the refused load happens either way,
+  because the EDR still tries to inject.
+
+  WHAT TO MATCH ON. CodeIntegrity operational EID 3033 ("a process blocked an
+  image that did not meet the signing level requirements") names the blocked
+  file. Alert when that file belongs to a security product, which is a list the
+  estate already has: it is the vendor DLL every other process on the host loads
+  successfully.
+
+  HONEST LIMITS:
+    * The CodeIntegrity operational log is not enabled by default in many
+      estates. Without it this technique leaves no reliable trace, which is the
+      single most important thing on this page.
+    * The event does not say the policy was set maliciously; a legitimately
+      hardened process produces the same refusal for the same DLL. The
+      discriminator is WHICH process, and that is an estate baseline rather than
+      a rule constant.
+    * Kernel-mode sensors are unaffected by this policy. An EDR with a driver
+      still sees process and image events; what it loses is the in-process
+      user-mode visibility. So this technique blinds the hooks, not the sensor.
+  SCHEMA CAVEAT: models the Microsoft-Windows-CodeIntegrity/Operational channel.
+references:
+  - pkg/evasion/blockdll_windows.go
+author: raccoons-den (paired detection)
+date: 2026/10/13
+logsource:
+  product: windows
+  service: codeintegrity-operational
+detection:
+  blocked_image:
+    EventID:
+      - 3033
+      - 3034
+  condition: blocked_image
+fields:
+  - EventID
+  - ProcessNameBuffer
+  - FileNameBuffer
+  - RequiredSigningLevel
+  - FailedCertificateHash
+falsepositives:
+  - Legitimately hardened processes refusing a third-party plug-in or shell
+    extension. Baseline which processes produce these and on which files; a NEW
+    process refusing the estate's EDR DLL is the signal.
+level: high
+tags:
+  - attack.defense-evasion
+  - attack.t1562

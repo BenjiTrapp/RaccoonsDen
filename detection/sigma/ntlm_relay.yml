@@ -1,0 +1,241 @@
+title: NTLM Relay — Server-Challenge Reuse Across Two Connections
+id: 3f9b1c74-2ad6-4e51-b8c2-9d7a41e0c512
+status: experimental
+description: |
+  Detects the in-memory NTLM relay (pkg/relay): a rogue front-end terminates a
+  victim's NTLMSSP handshake and forwards the tokens live into a SEPARATE
+  authenticated session against the real target ("browse as the victim" via the
+  SOCKS hijack). Because the relay is transparent, the SAME 8-byte NTLM server
+  challenge (the CHALLENGE/Type-2 field) appears on BOTH legs:
+    (1) target → relay  (the genuine challenge the relay solicited), and
+    (2) relay → victim  (the challenge relayed back verbatim).
+  A given server challenge is meant to be unique per authentication; observing
+  one identical challenge presented by two different server IPs within a short
+  window is the canonical relay IOC — it cannot occur in benign NTLM.
+
+  This rule keys on Zeek's ntlm.log (which exposes the server_challenge on the
+  CHALLENGE message). It is transport-agnostic: it fires on the challenge reuse
+  regardless of whether the relay's capture leg is HTTP (Stage 1) or SMB2.
+references:
+  - pkg/relay/ntlmssp.go          # ServerChallenge() extracts the correlated field
+  - pkg/relay/session.go          # the relayed challenge is stored for audit correlation
+  - https://attack.mitre.org/techniques/T1557/001/
+  - https://attack.mitre.org/techniques/T1550/002/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: zeek
+  service: ntlm
+detection:
+  # Correlation is expressed as a note for the SIEM (Sigma's condition grammar
+  # cannot express "same field value across two events from different hosts").
+  # Implement as a stateful/aggregation rule: group by server_challenge, alert
+  # when distinct(id.resp_h) >= 2 within 5 minutes.
+  challenge_present:
+    type: 'CHALLENGE'
+  condition: challenge_present
+  # PSEUDOCODE (SIEM correlation):
+  #   count(distinct id.resp_h) by server_challenge over 5m >= 2  → ALERT
+fields:
+  - server_challenge
+  - id.orig_h
+  - id.resp_h
+  - hostname
+  - domainname
+falsepositives:
+  - Extremely rare. A CSPRNG server challenge colliding legitimately is
+    ~1/2^64. Load-balanced identical backends behind one VIP normally share the
+    resp_h; genuinely distinct resp_h sharing a challenge is the relay.
+level: high
+tags:
+  - attack.credential_access
+  - attack.lateral_movement
+  - attack.t1557.001
+  - attack.t1550.002
+---
+title: NTLM Relay — Rogue Capture Front-End / Coercion Precursor
+id: 8c2e0d9a-6b41-4f77-9a3e-1c05b7e2f4d0
+status: experimental
+description: |
+  Complements the challenge-reuse rule with the behavioural precursors of the
+  relay's capture leg (pkg/relay/http_capture.go). The relay is worthless
+  without COERCION to drive a privileged victim at the rogue front-end; that
+  coercion is the loud, catchable step (the relay module itself does not perform
+  it — documented rest-gap). Hunt for:
+    (1) inbound NTLM authentication to a host that is not a known auth endpoint
+        (a workstation/ephemeral IP suddenly receiving NTLMSSP NEGOTIATE), and
+    (2) an authenticated NTLM session whose subsequent traffic egresses to a
+        DIFFERENT destination than the authenticating client expected — the
+        hijack forwarding operator requests over the victim's session.
+  The -k kernel-mode-auth workaround also emits a tell: repeated anonymous
+  probes to static paths (*.css/*.js/*.png) from the SAME source immediately
+  before authenticated requests to protected paths on that host.
+references:
+  - pkg/relay/http_capture.go
+  - pkg/relay/http_target.go      # serveIfPublic() = the -k anonymous-probe tell
+  - https://attack.mitre.org/techniques/T1187/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: zeek
+  service: http
+detection:
+  http_ntlm:
+    # WWW-Authenticate/Authorization negotiation carrying the NTLM scheme.
+    server_header|contains: 'WWW-Authenticate: NTLM'
+  anon_static_probe:
+    uri|endswith:
+      - '.css'
+      - '.js'
+      - '.png'
+      - '.ico'
+  # Sequence "anonymous static probes then NTLM auth to a protected path from the
+  # same src" is the -k signature — express as a SIEM sequence/EQL rule.
+  condition: http_ntlm and anon_static_probe
+fields:
+  - id.orig_h
+  - id.resp_h
+  - host
+  - uri
+  - status_code
+falsepositives:
+  - Normal browsing fetches static assets and can trigger NTLM on intranet
+    sites; the discriminator is the precursor coercion event (PetitPotam /
+    PrinterBug / Responder) and an unexpected auth endpoint. Baseline your real
+    NTLM endpoints and alert on new ones.
+level: medium
+tags:
+  - attack.credential_access
+  - attack.lateral_movement
+  - attack.t1187
+  - attack.t1557.001
+---
+title: NTLM Relay — Rogue SMB2 Capture Front-End
+id: 5a7f3c21-9e84-4b0d-8c62-3d1a06f9e5b4
+status: experimental
+description: |
+  Detects the SMB2 capture leg of the relay (pkg/relay/smb2_capture.go): a rogue
+  SMB2 server that a COERCED Windows host connects to and authenticates against
+  with NTLM inside SPNEGO. The relayed NTLM tokens go into the same RelaySession
+  as the HTTP path (challenge-reuse rule above still applies). SMB-side tells the
+  rogue front-end produces:
+    (1) Inbound SMB2 SESSION_SETUP with NTLMSSP (SPNEGO) to a host that is NOT a
+        known file/DC server — a workstation or ephemeral IP suddenly acting as
+        an SMB *server* accepting authentication.
+    (2) The server offers a bare, minimal negotiation: dialect SMB 2.0.2 only,
+        signing NOT required, no SMB3 negotiate contexts / encryption. Modern
+        Windows servers negotiate 3.x with signing — a 2.0.2-only, unsigned
+        SESSION_SETUP acceptor is anomalous.
+    (3) Correlated with a coercion trigger (MS-EFSR/MS-RPRN/MS-DFSNM RPC call, or
+        a DFS/WebDAV path) landing on that same rogue endpoint immediately prior.
+  Because the front-end is SMB 2.0.2-only and unsigned (a documented interop
+  rest-gap of the implementation), that very limitation is itself a signature.
+references:
+  - pkg/relay/smb2_capture.go     # SMB 2.0.2-only, signing-not-required rogue server
+  - pkg/relay/spnego.go           # NTLM-in-SPNEGO unwrap on SESSION_SETUP
+  - https://attack.mitre.org/techniques/T1557/001/
+  - https://attack.mitre.org/techniques/T1187/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: zeek
+  service: smb
+detection:
+  smb2_session_setup:
+    command: 'SESSION_SETUP'
+  # Server-side signals from the NEGOTIATE response (Zeek smb2 negotiate fields):
+  negotiate_weak:
+    dialect: '2.0.2'
+    signing_required: false
+  condition: smb2_session_setup or negotiate_weak
+  # SIEM correlation (Sigma grammar cannot express the host-role anomaly):
+  #   SESSION_SETUP+NTLMSSP where id.resp_h NOT in known_smb_servers,
+  #   AND the same conn's NEGOTIATE offered dialect=2.0.2 & signing_required=false,
+  #   AND (optional) a coercion RPC to id.resp_h within 60s  → ALERT
+fields:
+  - id.orig_h
+  - id.resp_h
+  - dialect
+  - signing_required
+  - hostname
+falsepositives:
+  - Legacy SMB 2.0.2 file servers (Windows Server 2008/older NAS) legitimately
+    negotiate 2.0.2 without required signing; baseline known SMB servers and
+    alert on NEW hosts accepting SMB authentication, especially workstations.
+level: high
+tags:
+  - attack.credential_access
+  - attack.lateral_movement
+  - attack.t1187
+  - attack.t1557.001
+---
+title: NTLM Relay — LDAP Relay to RBCD / Shadow-Credentials Write
+id: b4d9f2e6-71c3-4a58-9f10-2e6a8c47d0b3
+status: experimental
+description: |
+  Detects the LDAP relay leg (pkg/relay/ldap_target.go): a coerced victim's NTLM
+  is relayed into a SASL GSS-SPNEGO bind against a Domain Controller, and while
+  bound as the victim the relay performs a single high-value directory write:
+    (1) RBCD — replacing msDS-AllowedToActOnBehalfOfOtherIdentity on a computer
+        object with a security descriptor granting an attacker-controlled SID
+        (the relay writes SDDL "O:BAD:(A;;GA;;;<SID>)"), enabling S4U2Proxy
+        impersonation of any user to that host; or
+    (2) Shadow-Credentials — writing msDS-KeyCredentialLink (attacker key), for
+        PKINIT + UnPAC-the-hash. (This module implements RBCD; the KeyCred blob
+        is a documented rest-gap — but the DETECTION should cover both, since a
+        real intrusion will use whichever the DC allows.)
+  The catchable signal is a DirectoryServices modify to one of these two
+  attributes arriving on a connection whose bind was NTLM (not Kerberos) and
+  whose source is not a normal administrative host — the write is the objective,
+  and it is rare and privileged.
+
+  Requires the DC NOT to enforce LDAP signing / channel binding (LDAPS+CBT): a
+  hardened DC rejects the unsigned relayed bind outright (the LDAP analogue of
+  EPA). Enforcing LDAP signing + channel binding is the PRIMARY prevention;
+  this rule is the detection for environments where it is not yet enforced.
+references:
+  - pkg/relay/ldap_target.go      # SASL GSS-SPNEGO bind + RBCD modify
+  - pkg/relay/spnego.go           # client-side NTLM-in-SPNEGO wrap
+  - https://attack.mitre.org/techniques/T1557/001/
+  - https://attack.mitre.org/techniques/T1187/
+  - https://attack.mitre.org/techniques/T1098/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: windows
+  service: security
+detection:
+  # AD object modification (4662) touching the RBCD or KeyCredential attribute.
+  # Property GUIDs: msDS-AllowedToActOnBehalfOfOtherIdentity =
+  # 3f78c3e5-f79a-46bd-a0b8-9d18116ddc79; msDS-KeyCredentialLink =
+  # 5b47d60f-6090-40b2-9f37-2a4de88f3063.
+  audit_4662:
+    EventID: 4662
+  rbcd_attr:
+    Properties|contains: '3f78c3e5-f79a-46bd-a0b8-9d18116ddc79'
+  keycred_attr:
+    Properties|contains: '5b47d60f-6090-40b2-9f37-2a4de88f3063'
+  condition: audit_4662 and (rbcd_attr or keycred_attr)
+  # SIEM correlation for the RELAY (vs. a legitimate admin using these attrs):
+  #   the modifying logon should be NTLM (LogonType/AuthPackage=NTLM, not
+  #   Kerberos) AND the source host not in known_tier0_admin_hosts, AND a
+  #   coercion trigger (MS-EFSR/MS-RPRN) landed on the relay endpoint just prior.
+fields:
+  - SubjectUserName
+  - ObjectName
+  - Properties
+  - IpAddress
+falsepositives:
+  - Legitimate configuration of resource-based constrained delegation by admins
+    (e.g. cluster/2019 setups) or Windows Hello for Business key registration
+    writing msDS-KeyCredentialLink. Discriminate on Kerberos-vs-NTLM auth of the
+    writing logon and whether the source is a sanctioned admin host; baseline the
+    rare set of principals that legitimately write these attributes.
+level: high
+tags:
+  - attack.credential_access
+  - attack.lateral_movement
+  - attack.privilege_escalation
+  - attack.t1187
+  - attack.t1557.001
+  - attack.t1098

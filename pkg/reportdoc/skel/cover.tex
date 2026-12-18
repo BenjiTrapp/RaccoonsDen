@@ -1,0 +1,154 @@
+% ── cover.tex — the title page, AS A TEMPLATE ───────────────────────────
+%
+% WHY IT IS ITS OWN FILE. It was buried in preamble.tex, which is where packages
+% and page geometry live and not where anyone looks for a design. The cover is
+% the one page a client sees first and the one an engagement is most likely to
+% want changed, so it belongs beside the chapters as something you open and edit.
+%
+% It is AUTHORED: Sync and a re-brand never rewrite it. Everything it says about
+% identity comes from config.tex, so re-branding a report does not need this file
+% touched at all.
+%
+% TWO RENDERERS DRAW THIS PAGE, and that is the one thing to know before editing.
+% \rdFigure{cover} means: the console draws the page natively from the identity
+% macros, and a real TeX engine expands the TikZ below. They are kept
+% deliberately close — same geometry, same grid pitch, same badge size — because
+% a cover that changes shape depending on which engine compiled it is the first
+% difference a client would notice, and a test pins the millimetre landmarks in
+% both.
+%
+% SO AN EDIT HERE CHANGES THE TeX OUTPUT ONLY. If you want your own cover in BOTH
+% engines, delete the \rdFigure{cover}{…} wrapper and leave your TikZ as the
+% body: the console then walks the TikZ itself, drawing what it supports and
+% naming the rest in the compile log, instead of substituting its own page.
+
+% \rdTitlePage — the cover.
+%
+% The grid is not decoration for its own sake: a flat dark rectangle reads as an
+% unfinished template, and the measuring grid plus the corner brackets are the
+% cheapest way to make the page look deliberate without inventing a logo the
+% client did not give us. It is switchable (\rdCoverGrid), because a client with
+% a house style will have an opinion and a cover carrying a logo wants less
+% behind it.
+%
+% TWO RENDERERS DRAW THIS PAGE. The console's own renderer draws it natively
+% from \rdFigure{cover}; a real TeX engine expands the TikZ below. They are kept
+% deliberately close — same panel geometry, same grid pitch, same bracket size —
+% because a cover that changes shape depending on which engine compiled it is
+% the one difference a client would notice first.
+\newcommand{\rdTitlePage}{%
+    \begin{titlepage}
+    \thispagestyle{rdcoverpage}
+    \rdFigure{cover}{%
+      \begin{tikzpicture}[remember picture,overlay]
+        % ── full-bleed ground ──
+        \fill[rdcoverdark] (current page.south west) rectangle (current page.north east);
+        \shade[top color=rdcover,bottom color=rdcoverdark]
+              (current page.south west) rectangle (current page.north east);
+
+        % ── measuring grid ──
+        % Two pitches so the eye finds a structure rather than noise, and faint
+        % enough to sit behind type. Clipped to the page, not to a panel: this
+        % cover is full-bleed.
+        \ifnum\rdCoverGrid=1
+          \begin{scope}
+            \clip (current page.south west) rectangle (current page.north east);
+            \draw[rdcover!93!white,line width=0.2pt,step=0.6cm]
+              (current page.south west) grid (current page.north east);
+            \draw[rdcover!86!white,line width=0.35pt,step=1.8cm]
+              (current page.south west) grid (current page.north east);
+          \end{scope}
+        \fi
+
+        % ── the two accent rules: one at the head, one under the badge ──
+        % BOTH ARE LEVEL. The head rule used to be a deliberately slanted wedge
+        % — "something that cut into the page" — and on a real cover it did not
+        % read as a design: it read as a printing error, next to a second rule
+        % 60mm below it that was straight. Two rules at different angles look
+        % like one of them is wrong, and the reader cannot tell which.
+        \fill[rdcoveraccent,opacity=0.9]
+             ($(current page.north west)+(0,-2mm)$) rectangle
+             ($(current page.north east)+(0,-6mm)$);
+        \fill[rdcoveraccent]
+             ($(current page.north west)+(0,-30mm)$) rectangle
+             ($(current page.north east)+(0,-32mm)$);
+
+        % ── classification, at the very head ──
+        % The TLP label in its own standard colour, then the handling caveat in
+        % white. Two pieces rather than one string because a TLP level is not
+        % free text: FIRST's TLP 2.0 defines five of them and asks for the label
+        % to carry its colour, so the level has to be KNOWN rather than parsed
+        % out of a sentence an operator typed.
+        \node[anchor=north,font=\bfseries\footnotesize]
+             at ($(current page.north)+(0,-14mm)$)
+             {\rdIfSet{\rdTLP}{\textcolor{rdtlp}{\rdTLP}\hspace{0.7em}%
+                \textcolor{rdcovergray}{\textbar}\hspace{0.7em}}{}%
+              \textcolor{white}{\rdClassification}};
+
+        % ── logo badge ──
+        % The white disc exists so a dark logo reads on a dark ground. The ring
+        % is drawn at the same radius in both renderers; a badge that changed
+        % size depending on the engine is the first thing a client would notice.
+        \node[circle,fill=white,minimum size=46mm] (rdbadge)
+             at ($(current page.north)+(0,-78mm)$) {};
+        \rdIfSet{\rdLogo}{%
+          \node at (rdbadge) {\rdImage{width=34mm}{\rdLogo}};}{}
+        \draw[rdcoveraccent,line width=1pt] (rdbadge) circle (23.5mm);
+
+        % ── title block ──
+        \node[anchor=north,text=white,font=\bfseries\Huge,align=center,
+              text width=0.84\paperwidth]
+             at ($(current page.north)+(0,-128mm)$) {\rdTitle};
+        \rdIfSet{\rdSubtitle}{%
+          \node[anchor=north,text=rdcoveraccent,font=\itshape\large,align=center,
+                text width=0.78\paperwidth]
+               at ($(current page.north)+(0,-156mm)$) {\rdSubtitle};}{}
+        \rdIfSet{\rdOperation}{%
+          \node[anchor=north,text=rdcoversilver,font=\itshape\normalsize]
+               at ($(current page.north)+(0,-166mm)$) {\rdOperation};}{}
+
+        % ── separator ──
+        % 186mm, NOT 182. At 182 the rule sat about 3mm under the descenders of
+        % a long operation name — it did not collide, but it read as if it
+        % underlined the operation instead of dividing the title block from the
+        % meta block. Both renderers carry the same number and a test pins it.
+        \draw[rdcovergray,line width=0.6pt]
+             ($(current page.north)+(-55mm,-178mm)$) --
+             ($(current page.north)+(55mm,-178mm)$);
+
+        % ── engagement meta ──
+        \rdIfSet{\rdCompany}{%
+          \node[anchor=north,text=rdcoversilver,font=\normalsize]
+               at ($(current page.north)+(0,-186mm)$)
+               {Client / Target: \texttt{\rdCompany}};}{}
+        \rdIfSet{\rdAssessment}{%
+          \node[anchor=north,text=rdcoversilver,font=\normalsize]
+               at ($(current page.north)+(0,-196mm)$)
+               {Engagement ID: \texttt{\rdAssessment}};}{}
+        \rdIfSet{\rdReportDate}{%
+          \node[anchor=north,text=rdcovergray,font=\small]
+               at ($(current page.north)+(0,-206mm)$) {\rdReportDate};}{}
+        % The C2 platform. It stays on the cover because a reader reconciling
+        % this report with their own telemetry needs to know which framework
+        % produced the traffic before they read a single finding.
+        \rdIfSet{\rdCommandControl}{%
+          \node[anchor=north,text=rdcoveraccent,font=\footnotesize\ttfamily]
+               at ($(current page.north)+(0,-216mm)$) {C2: \rdCommandControl};}{}
+
+        % ── footer band ──
+        \fill[rdcoverdark] (current page.south west) rectangle
+             ($(current page.south east)+(0,34mm)$);
+        \draw[rdcoveraccent,line width=0.8pt]
+             ($(current page.south west)+(0,34mm)$) --
+             ($(current page.south east)+(0,34mm)$);
+        \rdIfSet{\rdAuthor}{%
+          \node[anchor=south west,text=white,font=\bfseries\normalsize]
+               at ($(current page.south west)+(16mm,18mm)$) {\rdAuthor};}{}
+        \rdIfSet{\rdTeam}{%
+          \node[anchor=south west,text=rdcovergray,font=\small]
+               at ($(current page.south west)+(16mm,11mm)$) {\rdTeam};}{}
+        \rdIfSet{\rdWebsite}{%
+          \node[anchor=south east,text=rdcovergray,font=\footnotesize]
+               at ($(current page.south east)+(-16mm,14mm)$) {\rdWebsite};}{}
+      \end{tikzpicture}}
+    \end{titlepage}}

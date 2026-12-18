@@ -1,0 +1,139 @@
+title: Interactive SMB Client — Remote File Write / Delete / Rename (Lateral Tool Transfer)
+id: 3d9b6e04-7a51-4c2f-8e63-9f1c0a7d4b25
+status: experimental
+description: |
+  Detects the file-server-side footprint of the WRITE/DESTRUCTIVE half of the
+  Raccoon's Den `smb` peer command and its "SMB Browser" web card
+  (pkg/command/smb.go put/mkdir/rm/rmdir/mv → pkg/lateral SMBPut/SMBMkdir/
+  SMBRemove/SMBRemoveDir/SMBRename): after authenticating over NTLMv2 (or NT-hash
+  pass-the-hash), the client writes a file into a share (staging a tool /
+  exfil-in-reverse), creates a directory, or deletes/renames content. These are
+  the framework's scope-gated ops (default-deny once an engagement scope is set).
+
+  THE SIGNAL (on the file server hosting the share):
+    A remote client opens a file with WriteData/AppendData and writes it (tool
+    drop), or issues DELETE / RENAME on share objects — from a host or account
+    that does not normally write there. A written PE/script followed shortly by a
+    remote service/process creation is a strong lateral-tool-transfer chain.
+
+  HONEST SCOPE (load-bearing caveats):
+    * A single SMB write/delete is indistinguishable from legitimate file activity
+      in isolation; fidelity comes from CONTEXT (who/where) and CHAINS (a write to
+      an admin/hidden share, or a write immediately followed by remote execution).
+    * Pass-the-hash is not visible at the file-server layer (normal NTLMv2). Pair
+      with authentication anomalies for PtH context.
+    * The framework gates these ops behind an operator-set scope (default-deny),
+      but a defender cannot see that gate — this rule models the on-wire result.
+    * Requires "Detailed File Share" (5145) and/or object-access (4663) auditing
+      with WRITE/DELETE ACEs, or equivalent EDR/NAS telemetry.
+  PREREQUISITES:
+    Windows Security "Detailed File Share" (5145) auditing on the file server, and
+    (for 4663) SACLs granting audit on WriteData/Delete for the monitored shares —
+    or equivalent EDR/NAS write/delete telemetry. Baseline the accounts that
+    legitimately write to each share.
+references:
+  - pkg/command/smb.go
+  - pkg/lateral/shares.go
+  - controller/smbweb.go
+  - https://attack.mitre.org/techniques/T1021/002/      # Remote Services: SMB/Windows Admin Shares
+  - https://attack.mitre.org/techniques/T1570/          # Lateral Tool Transfer
+  - https://attack.mitre.org/techniques/T1485/          # Data Destruction (rm/rmdir)
+author: raccoons-den (paired detection)
+date: 2026/09/29
+logsource:
+  product: windows
+  service: security
+detection:
+  file_share_op:
+    EventID:
+      - 5145      # detailed file share (per-access)
+      - 4663      # an attempt was made to access an object
+  write_or_destroy:
+    AccessMask|contains:
+      - '0x2'      # WriteData / AddFile
+      - '0x4'      # AppendData / AddSubdirectory
+      - '0x10000'  # DELETE
+    AccessList|contains:
+      - '%%4417'   # WriteData (or AddFile)
+      - '%%4418'   # AppendData (or AddSubdirectory)
+      - '%%1537'   # DELETE
+  expected_infra:
+    SubjectUserName|endswith:
+      - '$'          # machine accounts — tune per env
+    SubjectUserName|contains:
+      - 'backup'
+      - 'svc_'
+      - 'sccm'
+  condition: file_share_op and write_or_destroy and not expected_infra
+fields:
+  - SubjectUserName
+  - SubjectDomainName
+  - IpAddress
+  - ShareName
+  - RelativeTargetName
+  - AccessList
+falsepositives:
+  - Deployment / patch / config-management service accounts writing to shares
+    (SCCM, Ansible, login scripts) — allow-list them
+  - Users saving files to their own home / department shares (context: account + share)
+  - Backup restore operations writing files back
+level: medium
+tags:
+  - attack.lateral-movement
+  - attack.impact
+  - attack.t1021.002
+  - attack.t1570
+  - attack.t1485
+---
+title: Write or delete inside an admin share (high fidelity staging tell)
+id: a3f6b081-5c74-4e29-b7d0-82e14f5c6d9b
+status: experimental
+description: |
+  The narrow half of the SMB write detection: a write, append or delete inside
+  `C$` or `ADMIN$`. Writing a payload into an admin share is the classic staging
+  step before remote execution, and unlike a write to an ordinary file share it
+  has almost no benign explanation outside of software deployment.
+
+  Split out because the selection was defined in the sibling rule and never
+  referenced by its condition — the broad rule alerts on any write to any share
+  with the same severity, which is why it needs per-environment tuning and this
+  one does not.
+references:
+  - pkg/lateral/README.md
+  - https://attack.mitre.org/techniques/T1021/002/
+  - https://attack.mitre.org/techniques/T1570/
+author: raccoons-den (paired detection)
+date: 2026/10/13
+tags:
+  - attack.lateral_movement
+  - attack.t1021.002
+  - attack.t1570
+logsource:
+  product: windows
+  service: security
+detection:
+  file_share_op:
+    EventID:
+      - 5145
+      - 4663
+  write_or_destroy:
+    AccessList|contains:
+      - '%%4417'   # WriteData (or AddFile)
+      - '%%4418'   # AppendData (or AddSubdirectory)
+      - '%%1537'   # DELETE
+  admin_share:
+    ShareName|endswith:
+      - '\C$'
+      - '\ADMIN$'
+  expected_infra:
+    SubjectUserName|endswith: '$'
+  condition: file_share_op and write_or_destroy and admin_share and not expected_infra
+fields:
+  - SubjectUserName
+  - ShareName
+  - RelativeTargetName
+  - IpAddress
+  - AccessList
+falsepositives:
+  - Software deployment (SCCM, PDQ, Ansible over WinRM+SMB) writes into admin shares by design; allowlist the deploying identity, not the share
+level: high

@@ -1,0 +1,35 @@
+# Cross-building the core for the lab's Linux targets, from any host.
+#
+# WHY THIS FILE EXISTS. Everything in the dependency tree compiles for
+# *-unknown-linux-musl out of the box, including `ring` (which arrives
+# transitively: libp2p-noise pins snow's `ring-resolver` and Cargo features are
+# additive, so it cannot be opted out of from here). What does NOT work on a
+# macOS host is the LINK step: cargo reaches for `cc`, which is Apple's clang,
+# and Apple's `ld` rejects every GNU option rustc passes it --
+# `--fix-cortex-a53-843419`, `--as-needed`, `-Bstatic`, `--gc-sections`.
+#
+# `rust-lld` is shipped with the toolchain and understands them. Naming it
+# without a path works because rustc resolves it from its own sysroot, so this
+# file is host-independent: it needs no cross-compiler, no musl sysroot and no
+# Homebrew tap.
+#
+# MEASURED on darwin/arm64 (2026-11-19), from a warm dependency cache:
+#   aarch64-unknown-linux-musl  16.3 s  ->  5.38 MiB  static ELF, stripped
+# and the artifact runs under `docker --platform linux/arm64` on alpine:3,
+# where it refuses an unconfigured image exactly as it does natively.
+#
+# On a Linux host these sections are harmless: the same rust-lld is used and the
+# result is the same static binary.
+#
+# RUN THE BUILD FROM THIS DIRECTORY. Cargo discovers config from the CURRENT
+# WORKING DIRECTORY upward, not from the manifest's directory -- so
+# `cargo build --manifest-path core-rs/Cargo.toml --target …` from the
+# repository root does NOT read this file and fails on Apple's linker, while
+# `cd core-rs && cargo build --target …` works. Measured both ways, because the
+# failure is a wall of linker options that says nothing about the cause.
+
+[target.aarch64-unknown-linux-musl]
+rustflags = ["-C", "linker=rust-lld", "-C", "linker-flavor=ld.lld"]
+
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-C", "linker=rust-lld", "-C", "linker-flavor=ld.lld"]

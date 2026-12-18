@@ -1,0 +1,6 @@
+# Build artifacts — the pipeline is source-only in git (like payloads/tlscapture,
+# loader/nim). The compiled/mutated images are per-build and MUST NOT be committed.
+junk.h
+*.efi
+*.o
+*.obj

@@ -1,0 +1,87 @@
+title: NTLM Relay Reconnaissance — SMB2 Negotiate-Only Signing Sweep
+id: b1d47f60-9c3e-4a28-8f15-6e0a2d7c4b91
+status: experimental
+description: |
+  Detects the relay-recon scanner (pkg/relayscan): it enumerates hosts to find
+  SMB relay targets by sending an SMB2 NEGOTIATE and reading the server's
+  SecurityMode signing flag — WITHOUT proceeding to SESSION_SETUP or a tree
+  connect. The behavioural tell is a "negotiate-only" pattern fanned out across
+  many hosts from a single source in a short window:
+    - many distinct id.resp_h receive an SMB2 NEGOTIATE from one id.orig_h,
+    - each connection tears down after NEGOTIATE (no SESSION_SETUP / no auth).
+  This is the classic pre-relay target-selection sweep (cf. RelayKing / a
+  ntlmrelayx target-list build). It is intentionally noisy; the scanner's own
+  docs warn it is not OPSEC-quiet.
+references:
+  - pkg/relayscan/smb2.go
+  - https://attack.mitre.org/techniques/T1590/
+  - https://attack.mitre.org/techniques/T1046/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: zeek
+  service: smb
+detection:
+  smb_negotiate:
+    # Zeek smb_state / smb2 negotiate without a following authenticated session.
+    command: 'NEGOTIATE'
+  condition: smb_negotiate
+  # SIEM correlation (Sigma condition grammar cannot express the fan-out):
+  #   count(distinct id.resp_h) by id.orig_h where command=NEGOTIATE
+  #     AND no SESSION_SETUP on the same conn  over 5m  >= 20  → ALERT
+fields:
+  - id.orig_h
+  - id.resp_h
+  - dialect
+  - signing_required
+falsepositives:
+  - Vulnerability scanners and asset-inventory tools also negotiate broadly;
+    baseline known scanner sources. Endpoint agents polling a fixed set of file
+    servers hit few distinct resp_h and complete SESSION_SETUP.
+level: medium
+tags:
+  - attack.reconnaissance
+  - attack.discovery
+  - attack.t1590
+  - attack.t1046
+---
+title: NTLM Relay Reconnaissance — HTTP NTLM-Endpoint Probing
+id: e5a2c9b8-3f14-4d67-9b0a-2c8e1f4d70a3
+status: experimental
+description: |
+  Complements the SMB sweep: pkg/relayscan also probes HTTP(S) endpoints with an
+  unauthenticated GET and inspects the 401 WWW-Authenticate header for
+  NTLM/Negotiate to flag relay-candidate web apps. Fan-out of anonymous GETs
+  yielding 401-NTLM across many hosts/vhosts from one source is the web-side
+  target-selection tell.
+references:
+  - pkg/relayscan/http.go
+  - https://attack.mitre.org/techniques/T1590/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: zeek
+  service: http
+detection:
+  unauth_ntlm_401:
+    status_code: 401
+    server_header|contains: 'WWW-Authenticate: NTLM'
+  no_auth_sent:
+    # The probe never sends credentials.
+    client_header|contains: 'Authorization'
+  condition: unauth_ntlm_401 and not no_auth_sent
+  # SIEM: count(distinct host) by id.orig_h with the above over 5m  → ALERT
+fields:
+  - id.orig_h
+  - id.resp_h
+  - host
+  - uri
+  - status_code
+falsepositives:
+  - A user first hitting an intranet NTLM site produces a single 401 before the
+    browser auto-authenticates; the discriminator is the many-hosts fan-out with
+    no follow-up Authorization.
+level: low
+tags:
+  - attack.reconnaissance
+  - attack.t1590

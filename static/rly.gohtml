@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Guided relay posture | Raccoon's Den</title>
+    <link rel="icon" type="image/png" href="/static/rascal.png">
+    <style>
+        /* The console's palette, variable for variable, so the operator's
+           accent choice reaches this page too (the script at the end of the
+           body adopts it) and static/contrast_test.go measures one palette
+           rather than a second one invented here. */
+        :root {
+            --primary: #00ff88;
+            --primary-rgb: 0, 255, 136;
+            --secondary: #00ffcc;
+            --bg-dark: #0a0a0f;
+            --bg-medium: #111118;
+            --bg-panel: #13131c;
+            --bg-input: #0c0c12;
+            --border: rgba(255,255,255,0.06);
+            --border-light: #3a3a50;
+            --text: #e0e0e0;
+            --text-muted: #a0a0b8;
+            --text-dim: #8a8aa0;
+            --danger: #ff4466;
+            --warning: #ffaa00;
+            --success: #00ff88;
+            --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Monaco', monospace;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: var(--bg-dark);
+            color: var(--text);
+            font-family: var(--mono);
+            font-size: 14px;
+            line-height: 1.5;
+            padding-bottom: 60px;
+        }
+        .topbar {
+            display: flex; align-items: center; justify-content: space-between; gap: 16px;
+            padding: 10px 18px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+            position: sticky; top: 0; z-index: 5;
+        }
+        .topbar .brand .mod { font-weight: 700; color: var(--primary); }
+        .topbar .brand .sub { display: block; font-size: 0.72rem; color: var(--text-muted); }
+        .topbar nav { display: flex; gap: 14px; }
+        .topbar nav a { color: var(--text-muted); text-decoration: none; font-size: 0.8rem; }
+        .topbar nav a:hover { color: var(--primary); }
+        /* Embedded: the console card already carries a title bar and the
+           navigation, so repeating them inside the iframe is clutter. Same
+           mechanism as /evasion — one convention, not two. */
+        body.embedded .topbar nav a[href="/"],
+        body.embedded .topbar nav a[href="/files"],
+        body.embedded .topbar nav a[href="/evasion"],
+        body.embedded .topbar nav a[href="/topology"] { display: none; }
+        body.embedded .topbar .brand { display: none; }
+
+        #layout { max-width: 980px; margin: 0 auto; padding: 18px; }
+
+        /* The disclosure block. It is the first thing on the page because it
+           answers the question an operator asks first: does any of this touch a
+           host? Its text is FETCHED (/api/rly/steps) and never written here. */
+        .disclosure {
+            border: 1px solid var(--border-light); border-left: 3px solid var(--warning);
+            border-radius: 6px; background: rgba(255, 170, 0, 0.06);
+            padding: 12px 14px; margin-bottom: 18px;
+        }
+        .disclosure h2 {
+            font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em;
+            color: var(--warning); margin-bottom: 6px;
+        }
+        .disclosure p { font-size: 0.8rem; color: var(--text); margin-bottom: 8px; }
+        .disclosure p:last-child { margin-bottom: 0; }
+        .disclosure p.pending { color: var(--text-dim); font-style: italic; }
+
+        .section {
+            border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel);
+            margin-bottom: 14px; overflow: hidden;
+        }
+        .section > h3 {
+            display: flex; align-items: baseline; gap: 10px;
+            font-size: 0.92rem; padding: 10px 14px; background: var(--bg-medium);
+            border-bottom: 1px solid var(--border); color: var(--text);
+        }
+        .section > h3 .num {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto;
+            background: rgba(var(--primary-rgb), 0.14); color: var(--primary);
+            font-size: 0.72rem; font-weight: 700;
+        }
+        .section > .body { padding: 12px 14px; }
+        .why { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 10px; }
+        .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        label.field { min-width: 96px; font-size: 0.76rem; color: var(--text-muted); }
+        input[type="text"], select {
+            background: var(--bg-input); color: var(--text); border: 1px solid var(--border);
+            border-radius: 5px; padding: 6px 9px; font-size: 0.82rem; min-width: 220px;
+            font-family: var(--mono);
+        }
+        input.bad, select.bad { border-color: var(--danger); }
+        .hint { font-size: 0.74rem; color: var(--text-dim); }
+        .btn {
+            background: var(--primary); color: #04120a; border: none; border-radius: 5px;
+            padding: 7px 14px; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+        }
+        .btn.secondary { background: transparent; color: var(--text-muted); border: 1px solid var(--border-light); }
+        .btn:hover { filter: brightness(1.1); }
+
+        /* The lint tiers, styled as the evasion builder's pane styles them, so
+           a finding reads the same in both places. */
+        .lint { list-style: none; display: flex; flex-direction: column; gap: 5px; margin-top: 10px; }
+        .lint li {
+            font-size: 0.76rem; padding: 6px 9px; border-radius: 0 3px 3px 0;
+            border-left: 2px solid var(--border-light); color: var(--text);
+        }
+        .lint li.lint-error { color: var(--danger); border-color: var(--danger); background: rgba(255, 68, 102, 0.06); }
+        .lint li.lint-warn { color: var(--warning); border-color: var(--warning); background: rgba(255, 170, 0, 0.06); }
+        .lint li.lint-info { color: var(--text-muted); border-color: var(--border-light); background: rgba(255, 255, 255, 0.02); }
+        .lint li b { display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; }
+
+        /* A warning that belongs to one control. It is a BLOCK INSIDE THE
+           SECTION on purpose: static/rly_page_test.go asserts the containment,
+           because a warning an operator scrolls past has not warned anybody,
+           and that placement is the reason this page exists instead of another
+           paragraph in the flag reference. */
+        .warn-at-control {
+            margin-top: 10px; padding: 8px 10px; font-size: 0.76rem;
+            color: var(--warning); background: rgba(255, 170, 0, 0.06);
+            border-left: 2px solid var(--warning); border-radius: 0 3px 3px 0;
+        }
+        .warn-at-control .src { display: block; color: var(--text-dim); font-size: 0.7rem; margin-top: 4px; }
+
+        #rly-drift:not(:empty) {
+            margin: 12px 0; padding: 8px 10px; font-size: 0.78rem; color: var(--danger);
+            border: 1px dashed var(--danger); border-radius: 5px;
+        }
+        #rly-error:not(:empty) {
+            margin: 10px 0; padding: 9px 11px; font-size: 0.8rem; color: var(--danger);
+            border: 1px solid var(--danger); border-radius: 5px; background: rgba(255, 68, 102, 0.06);
+        }
+        pre.out {
+            background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px;
+            padding: 10px 12px; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word;
+            color: var(--text); font-family: var(--mono);
+        }
+        .out-label { font-size: 0.72rem; color: var(--text-muted); margin: 10px 0 4px; }
+        .overrides { list-style: none; display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+        .overrides li {
+            font-size: 0.76rem; color: var(--warning); border-left: 2px solid var(--warning);
+            padding: 3px 8px; background: rgba(255, 170, 0, 0.06); border-radius: 0 3px 3px 0;
+        }
+        footer {
+            max-width: 980px; margin: 18px auto 0; padding: 0 18px;
+            font-size: 0.72rem; color: var(--text-dim);
+        }
+        footer a { color: var(--text-muted); }
+    </style>
+</head>
+
+<body>
+    <div class="topbar">
+        <div class="brand">
+            <span class="mod">&#x1F99D; Guided relay posture</span>
+            <span class="sub">four decisions, in order (authorized red-team tooling)</span>
+        </div>
+        <nav>
+            <a href="/">&#x2190; Graph</a>
+            <a href="/evasion">Evasion Builder</a>
+            <a href="/files">Files</a>
+            <a href="/topology">Topology</a>
+        </nav>
+    </div>
+
+    <div id="layout">
+        <!-- EVERY SENTENCE IN THIS BLOCK IS FETCHED. The authority is
+             controller/rlysteps.go's rlyHonesty, it travels in
+             /api/rly/steps and in every /api/rly/plan response, and
+             controller/rly_test.go fails if it is pasted into this file or if
+             any surface denies dispatching without naming the one read-only
+             `info` this feature sends. The placeholders below therefore make no
+             claim of their own: an empty disclosure that reads as an all-clear
+             is the defect, so the pending text says what it is waiting for. -->
+        <div class="disclosure" id="rly-disclosure">
+            <h2>What this page does, and what it does not</h2>
+            <p class="pending" id="rly-honesty-applied">Loading the disclosure from /api/rly/steps&hellip;</p>
+            <p class="pending" id="rly-honesty-dispatch">Loading the dispatch disclosure from /api/rly/steps&hellip;</p>
+        </div>
+
+        <div id="rly-drift"></div>
+
+        <div id="rly-steps">
+            <!-- One section per step. The LABEL, the REASON, the vocabulary and
+                 (for two of them) the warning are all filled from the feed;
+                 what is written here is the control and its wiring. The
+                 sections are also re-ordered into the feed's order on load, so
+                 the sequence an operator walks is the Go table's sequence and
+                 not this file's. -->
+            <section class="section" id="sec-peer">
+                <h3><span class="num" id="rly-num-peer">&middot;</span><span id="rly-label-peer">&nbsp;</span></h3>
+                <div class="body">
+                    <p class="why" id="rly-why-peer">&nbsp;</p>
+                    <div class="row">
+                        <label class="field" for="rly-ctl-peer">peer</label>
+                        <input type="text" id="rly-ctl-peer" placeholder="12D3KooW…" spellcheck="false">
+                    </div>
+                    <div class="hint">Recorded for your own reference. Reading the peer's actual
+                        transport is `rly step 1 &lt;peerID&gt;` in the console &mdash; see the
+                        disclosure at the top of this page for what that costs and what it buys.</div>
+                </div>
+            </section>
+
+            <section class="section" id="sec-signal">
+                <h3><span class="num" id="rly-num-signal">&middot;</span><span id="rly-label-signal">&nbsp;</span></h3>
+                <div class="body">
+                    <p class="why" id="rly-why-signal">&nbsp;</p>
+                    <div class="row">
+                        <label class="field" for="rly-ctl-signal">-rly-signal</label>
+                        <select id="rly-ctl-signal"></select>
+                    </div>
+                </div>
+            </section>
+
+            <!-- THE WARNING LIVES IN HERE, beside the switch it is about. -->
+            <section class="section" id="sec-lifetime">
+                <h3><span class="num" id="rly-num-lifetime">&middot;</span><span id="rly-label-lifetime">&nbsp;</span></h3>
+                <div class="body">
+                    <p class="why" id="rly-why-lifetime">&nbsp;</p>
+                    <div class="row">
+                        <label class="field" for="rly-ctl-lifetime">-rly-lifetime</label>
+                        <select id="rly-ctl-lifetime"></select>
+                    </div>
+                    <div class="warn-at-control" id="rly-warn-lifetime">
+                        <span class="src">pkg/evasion's own lint for this choice, loading&hellip;</span>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section" id="sec-preset">
+                <h3><span class="num" id="rly-num-preset">&middot;</span><span id="rly-label-preset">&nbsp;</span></h3>
+                <div class="body">
+                    <p class="why" id="rly-why-preset">&nbsp;</p>
+                    <div class="row">
+                        <label class="field" for="rly-ctl-preset">--profile</label>
+                        <select id="rly-ctl-preset"></select>
+                    </div>
+                    <div class="warn-at-control" id="rly-warn-preset">
+                        <span class="src">pkg/evasion's own lint for this transport, loading&hellip;</span>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <div class="row" style="margin:14px 0">
+            <button class="btn" id="rly-render" onclick="rlyRender()">Render the posture</button>
+            <button class="btn secondary" id="rly-copy" onclick="rlyCopyFlags()">Copy the flags</button>
+            <span class="hint" id="rly-render-state"></span>
+        </div>
+        <div id="rly-error"></div>
+
+        <section class="section" id="sec-posture">
+            <h3><span class="num">&#x2713;</span>The posture these four answers amount to</h3>
+            <div class="body">
+                <div class="out-label">rascal flags</div>
+                <pre class="out" id="rly-flags">&mdash;</pre>
+                <div class="out-label">kit recipe</div>
+                <pre class="out" id="rly-recipe">&mdash;</pre>
+                <!-- THE PRESET LINK. Both the link and the account of what it
+                     carries are FETCHED with the posture (/api/rly/plan), from
+                     controller/presetlink.go — the same encoder `rly step`
+                     prints in the console, so the two surfaces hand over one
+                     posture. A refusal arrives in link_error and is rendered
+                     here in the link's place: an empty box and a refused link
+                     look identical and mean opposite things. -->
+                <div class="out-label">preset link, for a colleague
+                    <button class="btn secondary" onclick="rlyCopyLink()">Copy</button>
+                </div>
+                <pre class="out" id="rly-link">&mdash;</pre>
+                <p class="why" id="rly-link-note"></p>
+                <ul class="overrides" id="rly-overrides"></ul>
+                <ul class="lint" id="rly-lint"></ul>
+                <p class="why" id="rly-posture-applied" style="margin-top:12px"></p>
+            </div>
+        </section>
+    </div>
+
+    <footer>
+        <span>`rly step` in the console walks the same four decisions and reads the peer's
+            transport; `help rly` carries the flag reference.</span>
+    </footer>
+
+    <script>
+        // ── Embedded rendering ───────────────────────────────────────────────
+        // The console hosts this page in an iframe card. Same query parameter
+        // and same class as /evasion: one mechanism for one behaviour.
+        var RLY_EMBEDDED = /[?&]embedded=1/.test(location.search);
+        try { if (RLY_EMBEDDED && document.body) document.body.classList.add('embedded'); } catch (e) {}
+
+        // ── The operator's accent ────────────────────────────────────────────
+        // Adopted from the same localStorage pref the main console writes, so
+        // an embedded card matches its parent instead of staying default-green.
+        (function () {
+            var PREFS_KEY = 'raccden-prefs';
+            function applyAccent() {
+                var accent;
+                try {
+                    var s = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+                    if (typeof s.accent === 'string' && /^#[0-9a-f]{6}$/i.test(s.accent)) accent = s.accent;
+                } catch (e) { return; }
+                if (!accent) return;
+                var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(accent);
+                var root = document.documentElement.style;
+                root.setProperty('--primary', accent);
+                root.setProperty('--success', accent);
+                if (m) {
+                    root.setProperty('--primary-rgb',
+                        parseInt(m[1], 16) + ', ' + parseInt(m[2], 16) + ', ' + parseInt(m[3], 16));
+                }
+            }
+            applyAccent();
+            window.addEventListener('storage', function (e) { if (e.key === PREFS_KEY) applyAccent(); });
+        })();
+
+        // ── The feed ─────────────────────────────────────────────────────────
+        // This page holds no step, no reason, no vocabulary, no warning and no
+        // disclosure of its own. All of it arrives here, from the one table in
+        // Go that the terminal's `rly step` also renders.
+        var RLY_FEED = null;
+
+        function rlyEl(id) { return document.getElementById(id); }
+
+        function rlyNote(id, text) {
+            var el = rlyEl(id);
+            if (!el) { return; }
+            el.textContent = text;
+            el.classList.remove('pending');
+        }
+
+        async function rlyLoad() {
+            var feed;
+            try {
+                var resp = await fetch('/api/rly/steps');
+                if (!resp.ok) { throw new Error('HTTP ' + resp.status); }
+                feed = await resp.json();
+            } catch (e) {
+                // A FAILED LOAD MUST NOT READ AS AN ALL-CLEAR. The page cannot
+                // say what this feature does or does not do without the feed,
+                // so it says that, and points at the surface that can.
+                rlyNote('rly-honesty-applied',
+                    'The disclosure for this page could not be loaded from /api/rly/steps (' + e.message + ').');
+                rlyNote('rly-honesty-dispatch',
+                    'Read that as missing information and not as an all-clear: run `rly step` or ' +
+                    '`help rly` in the console, which carry the same account of what this feature ' +
+                    'reads from a peer and what it leaves alone.');
+                rlyEl('rly-disclosure').style.borderLeftColor = 'var(--danger)';
+                return;
+            }
+            RLY_FEED = feed;
+
+            var honesty = feed.honesty || {};
+            rlyNote('rly-honesty-applied', honesty.applied || '');
+            rlyNote('rly-honesty-dispatch', honesty.dispatch || '');
+
+            var drift = [];
+            var host = rlyEl('rly-steps');
+            (feed.steps || []).forEach(function (s, i) {
+                var label = rlyEl('rly-label-' + s.id);
+                var why = rlyEl('rly-why-' + s.id);
+                var num = rlyEl('rly-num-' + s.id);
+                var sec = rlyEl('sec-' + s.id);
+                if (!label || !why || !sec) {
+                    drift.push('the feed carries a step "' + s.id + '" this page has no section for');
+                    return;
+                }
+                label.textContent = s.label;
+                why.textContent = s.why;
+                if (num) { num.textContent = i + 1; }
+                // The feed's ORDER, applied to the document: the sequence is
+                // the product here, and a page that rendered the four steps in
+                // its own order would be a second opinion about it.
+                host.appendChild(sec);
+            });
+            // The other direction: a section with no step behind it would show
+            // an empty card forever.
+            ['peer', 'signal', 'lifetime', 'preset'].forEach(function (id) {
+                var known = (feed.steps || []).some(function (s) { return s.id === id; });
+                if (!known) { drift.push('this page has a section "' + id + '" the feed does not carry'); }
+            });
+            if (drift.length) {
+                rlyEl('rly-drift').textContent = 'The step table and this page have drifted: ' +
+                    drift.join('; ') + '. The table in controller/rlysteps.go is the authority.';
+            }
+
+            var choices = feed.choices || {};
+            rlyFillChoices('rly-ctl-signal', choices.signal || []);
+            rlyFillChoices('rly-ctl-lifetime', choices.lifetime || []);
+            rlyFillChoices('rly-ctl-preset', choices.preset || []);
+
+            // The two warnings, in pkg/evasion's words, beside their controls.
+            var warnings = feed.warnings || {};
+            rlyFillWarning('rly-warn-lifetime', warnings.lifetime,
+                'the rly_lifetime lint, pkg/evasion');
+            rlyFillWarning('rly-warn-preset', warnings.preset,
+                'the transport lint, pkg/evasion — it applies to every relay profile');
+        }
+
+        function rlyFillChoices(id, values) {
+            var sel = rlyEl(id);
+            if (!sel) { return; }
+            sel.innerHTML = '';
+            values.forEach(function (v) {
+                var o = document.createElement('option');
+                o.value = v;
+                o.textContent = v;
+                sel.appendChild(o);
+            });
+            if (!values.length) {
+                var o = document.createElement('option');
+                o.value = '';
+                o.textContent = '(the feed offered none)';
+                sel.appendChild(o);
+            }
+        }
+
+        // rlyFillWarning writes a warning next to its control, with its SOURCE
+        // named. An empty one is reported as a missing warning rather than
+        // rendered as blank space, because "no warning" and "warning lost on
+        // the way here" look identical to the operator and mean opposite
+        // things.
+        function rlyFillWarning(id, text, source) {
+            var el = rlyEl(id);
+            if (!el) { return; }
+            el.textContent = '';
+            var body = document.createElement('span');
+            body.className = 'msg';
+            if (text) {
+                body.textContent = text;
+            } else {
+                body.textContent = 'This control has an OPSEC cost and the feed carried no lint for ' +
+                    'it. Treat that as a missing warning: read `help rly` and the lint pane in the ' +
+                    'Evasion Builder before you choose.';
+                el.style.borderLeftColor = 'var(--danger)';
+            }
+            el.appendChild(body);
+            var src = document.createElement('span');
+            src.className = 'src';
+            src.textContent = source;
+            el.appendChild(src);
+        }
+
+        // ── The posture ──────────────────────────────────────────────────────
+        // Built by the controller from the rascal's own NetworkConfig, because
+        // a posture assembled in the browser would be a second renderer that
+        // can disagree with the one `rly step` prints.
+        async function rlyRender() {
+            var err = rlyEl('rly-error');
+            err.textContent = '';
+            ['rly-ctl-peer', 'rly-ctl-signal', 'rly-ctl-lifetime', 'rly-ctl-preset'].forEach(function (id) {
+                var el = rlyEl(id);
+                if (el) { el.classList.remove('bad'); }
+            });
+            rlyEl('rly-render-state').textContent = 'rendering…';
+
+            var body = {
+                peer: rlyEl('rly-ctl-peer').value.trim(),
+                signal: rlyEl('rly-ctl-signal').value,
+                lifetime: rlyEl('rly-ctl-lifetime').value,
+                preset: rlyEl('rly-ctl-preset').value
+            };
+            var resp, data;
+            try {
+                resp = await fetch('/api/rly/plan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                data = await resp.json();
+            } catch (e) {
+                rlyEl('rly-render-state').textContent = '';
+                err.textContent = 'The posture could not be rendered: ' + e.message;
+                return;
+            }
+            rlyEl('rly-render-state').textContent = '';
+
+            if (!resp.ok) {
+                // THE REFUSAL IS THE RASCAL'S OWN, carried through verbatim —
+                // it names the valid values and the reason the invalid one is
+                // refused. Rewording it here would lose the reason, and
+                // coercing the value would hand the operator flags that cannot
+                // launch.
+                err.textContent = (data && data.error) ? data.error : ('HTTP ' + resp.status);
+                var marks = {
+                    rly_signal: 'rly-ctl-signal',
+                    rly_lifetime: 'rly-ctl-lifetime',
+                    preset: 'rly-ctl-preset'
+                };
+                var mark = data && marks[data.field];
+                if (mark && rlyEl(mark)) { rlyEl(mark).classList.add('bad'); }
+                rlyEl('rly-flags').textContent = '—';
+                rlyEl('rly-recipe').textContent = '—';
+                rlyEl('rly-link').textContent = '—';
+                rlyEl('rly-link-note').textContent = '';
+                rlyEl('rly-overrides').innerHTML = '';
+                rlyEl('rly-lint').innerHTML = '';
+                rlyEl('rly-posture-applied').textContent = '';
+                return;
+            }
+
+            rlyEl('rly-flags').textContent = data.flag_line || (data.flags || []).join(' ');
+            rlyEl('rly-recipe').textContent = data.recipe || '';
+            // The link, or the reason there is none. data.link_note is the
+            // controller's own account of what a link carries; this page writes
+            // no version of it.
+            rlyEl('rly-link').textContent = data.link || data.link_error || '—';
+            rlyEl('rly-link-note').textContent = data.link
+                ? (data.link_note || '')
+                : 'No link was offered for this posture, so treat the line above as a refusal and ' +
+                  'hand over the flags instead.';
+
+            var ov = rlyEl('rly-overrides');
+            ov.innerHTML = '';
+            (data.overrides || []).forEach(function (o) {
+                var li = document.createElement('li');
+                li.textContent = o;
+                ov.appendChild(li);
+            });
+
+            // EVERY severity, info included: the exposure this transport
+            // carries is an info-level finding by design, so a pane that
+            // filtered to errors and warnings would drop the one sentence that
+            // says the technique is published and signatured.
+            var lint = rlyEl('rly-lint');
+            lint.innerHTML = '';
+            (data.lint || []).forEach(function (f) {
+                var li = document.createElement('li');
+                li.className = 'lint-' + f.severity;
+                var head = document.createElement('b');
+                head.textContent = f.severity + ' · ' + f.field;
+                li.appendChild(head);
+                var msg = document.createElement('span');
+                msg.textContent = f.message;
+                li.appendChild(msg);
+                lint.appendChild(li);
+            });
+
+            // The disclosure travels WITH the posture, from the same authority,
+            // so the pane an operator copies out of carries it too.
+            var h = data.honesty || {};
+            rlyEl('rly-posture-applied').textContent = [h.applied, h.dispatch].filter(Boolean).join(' ');
+        }
+
+        function rlyCopyFlags() {
+            var text = rlyEl('rly-flags').textContent;
+            if (!text || text === '—') { return; }
+            try {
+                navigator.clipboard.writeText(text);
+                rlyEl('rly-render-state').textContent = 'flags copied';
+            } catch (e) {
+                rlyEl('rly-render-state').textContent = 'could not copy: ' + e.message;
+            }
+        }
+
+        // rlyCopyLink copies the preset link. It refuses to copy the refusal
+        // text that can stand in the same box — copying "refused whole: …" into
+        // a chat window as if it were a link is a confusion with no upside.
+        function rlyCopyLink() {
+            var text = rlyEl('rly-link').textContent;
+            if (!text || text === '—' || text.indexOf('/') !== 0) {
+                rlyEl('rly-render-state').textContent = 'there is no link to copy';
+                return;
+            }
+            try {
+                navigator.clipboard.writeText(text);
+                rlyEl('rly-render-state').textContent = 'link copied — it opens under this console\u2019s own origin';
+            } catch (e) {
+                rlyEl('rly-render-state').textContent = 'could not copy: ' + e.message;
+            }
+        }
+
+        rlyLoad();
+    </script>
+</body>
+
+</html>

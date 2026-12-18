@@ -1,0 +1,90 @@
+title: Passive Network Intel — AF_PACKET raw capture socket (Linux)
+id: 7c1e5a9b-2f04-4d6a-8b3c-9a1e77d0f4e2
+status: experimental
+description: |
+  Detects the passive network-intelligence collector (blueprint Sprint 6.2,
+  pkg/netintel): the implant opens an AF_PACKET SOCK_RAW socket to sniff
+  LLDP / CDP / DTP / 802.1Q / 802.1X(EAPOL) / ARP / DNS off the local segment and
+  NEVER transmits — it is receive-only.
+
+  HONESTY NOTE — why this is a HOST rule, not a network rule:
+    Passive collection sends zero packets, so there is NO on-wire IOC to alert on
+    (that is precisely the technique's OpSec value). The only durable signal is on
+    the host: opening a packet-capture socket is a privileged, relatively rare act.
+    A network sensor cannot see this; you need syscall/EDR telemetry.
+
+    This applies to the L2 segmentation collectors too, and is worth stating
+    because their SUBJECT MATTER invites a network rule that cannot work. A
+    `netintel dtp` run looks for DTP frames the switch is already broadcasting; it
+    does not emit a DTP-Desirable frame, does not negotiate a trunk, and does not
+    double-tag anything. There is consequently nothing for a switch-syslog or IDS
+    rule to fire on — no %DTP-5-TRUNKPORTON, no port-flap, no CDP/DTP neighbour
+    change. If you want detection for the ACTIVE versions of those techniques,
+    this is not that rule, and this repo does not implement them.
+
+  THE SIGNAL:
+    A process calls socket(AF_PACKET=17, SOCK_RAW=3, ...). This requires CAP_NET_RAW
+    (root or a granted capability). On most servers, only tcpdump/wireshark/dhclient
+    and a handful of monitoring agents ever do this — an unexpected long-running
+    binary opening AF_PACKET is the anomaly. gopacket/libpcap-based tools trip the
+    same rule; so does this pure-Go collector (it uses the raw socket directly, no
+    libpcap).
+
+    A SECOND, NARROWER SIGNAL (optional, see the setsockopt selection below):
+    the collector enables PACKET_AUXDATA (SOL_PACKET=263, optname=8) so the kernel
+    hands back the 802.1Q tag it stripped from each frame. Capture tools that only
+    want payloads do not need this; tooling that specifically wants VLAN tags does.
+    It is a weak discriminator on its own — tcpdump sets it too — but it narrows
+    "something is capturing" towards "something is interested in L2 segmentation".
+
+  PREREQUISITES (honest, and this rule WILL need tuning):
+    * auditd with a syscall rule for socket(2), e.g.:
+        -a always,exit -F arch=b64 -S socket -F a0=17 -F key=af_packet_raw
+      (a0=17 is AF_PACKET; add -F a1=3 to narrow to SOCK_RAW). Field names below
+      follow the auditd SYSCALL record; map to your EDR's socket-open event as
+      needed. Sysmon-for-Linux does NOT currently emit a socket-open event, so
+      auditd (or an eBPF sensor) is required.
+    * For the PACKET_AUXDATA variant, auditd must also record setsockopt(2):
+        -a always,exit -F arch=b64 -S setsockopt -F key=packet_auxdata
+      This is a noisy syscall to audit broadly — enable it only if you are
+      hunting capture tooling specifically.
+    * Because the family/type live in the syscall ARGUMENTS, a SIEM that does not
+      parse a0/a1 must instead alert on the auditd key set by the rule above.
+references:
+  - pkg/netintel/sniff_linux.go        # unix.Socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL)) + PACKET_AUXDATA
+  - pkg/netintel/dtp.go                # hand-written DTP TLV parser (gopacket has no DTP layer)
+  - pkg/netintel/netintel.go
+  - pkg/command/netintel.go
+  - https://attack.mitre.org/techniques/T1040/    # Network Sniffing
+author: raccoons-den (paired detection)
+date: 2026/09/04
+modified: 2026/10/17
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    type: 'SYSCALL'
+    syscall: 'socket'
+    a0: 17          # AF_PACKET
+  # a1 carries the socket type; SOCK_RAW is 3. Kept separate so environments that
+  # do not record a1 can drop it and rely on a0 + the auditd key alone.
+  raw_type:
+    a1: 3           # SOCK_RAW
+  condition: selection and raw_type
+fields:
+  - exe
+  - comm
+  - ppid
+  - auid
+  - key
+falsepositives:
+  - Legitimate packet-capture / network tooling — tcpdump, wireshark/dumpcap,
+    dhclient, and monitoring agents (suricata, zeek, netdata, packetbeat) all open
+    AF_PACKET sockets. Baseline these `exe` paths; the residual — an unexpected or
+    freshly-dropped binary opening a raw capture socket — is the signal.
+level: medium
+tags:
+  - attack.discovery
+  - attack.credential_access
+  - attack.t1040

@@ -1,0 +1,753 @@
+{
+  "note": "Conformance vectors for the dll-proxy family's decisions and its PE reading (pkg/command/persist_dll_pure.go). NORMATIVE: an implementation is correct when it puts every `path_rules` row through clean, dir, base and volume to the same four answers, answers every `path_comparisons` row the same two ways, decomposes every `forward_modules` row the same, produces every `library_problems` problem string and its `readable` flag, and reads every `pe_fixtures` file to the same machine, forwarders and marker — or refuses it. WHY THIS FILE CARRIES MORE WEIGHT THAN THE OTHERS: there is NO WINDOWS HOST for this work. A declaration behind //go:build windows can be COMPILED from a Mac but not RUN, so nothing about its behaviour can be established. Everything here needs no Windows API, so both implementations are held to it on the hosts that exist. MEASURED SCOPE: of the family's 1,440 lines, 363 are these decisions and 918 are file I/O that runs against a scratch directory on any host. 109 lines are genuinely Windows-only — the directory-writability probe and the scan's trigger enumeration — and those are the only part whose behaviour this work cannot establish. THE PATH RULES ARE SPELLED OUT RATHER THAN TAKEN FROM path/filepath, and that is the sharpest finding of this port. `filepath` IS GOOS-DEPENDENT: on Windows `\\` is a separator and everywhere else it is an ordinary character. This file's FIRST generation, on a Mac, therefore recorded the NON-WINDOWS answers while its own `why` fields described the Windows ones — three rows contradicted themselves outright (`a . component drops` beside same_path=false; `same name, different directory` beside same_dir=true; `a subdirectory is NOT the same directory` beside same_dir=true), and the `slot-clean` row's forward target became the FULL PATH, which a second row calls WRONG. On a Mac those two rows were the same string, so one labelled the other's defect as correct. The rules are now hand-rolled from the documented Windows behaviour, so every host gives the answer Windows gives; pkg/command/persist_dll_paths_windows_test.go compares them to `filepath` directly and is COMPILED here and RUN nowhere, because there is no Windows machine. THE THREE WAYS WINDOWS DIFFERS FROM DARWIN: (1) PATHS AND MODULE NAMES COMPARE CASE-INSENSITIVELY, so a port comparing exactly would call C:\\Windows\\x.dll and C:\\WINDOWS\\X.DLL different places; (2) THERE IS NO @loader_path PREFIX — a PE forwarder is MODULE.Function and the module is compared against the backup's BASE NAME directly, so the darwin rule applied here would reject every real proxy; (3) AN UNREADABLE EXPORT TABLE IS ITS OWN ANSWER, not `forwards nothing` — the two look alike to anything that only counts forwarders and mean opposite things. THE MODULE IS TAKEN BY REMOVING THE KNOWN SUFFIX, never by splitting on the first dot: an API-set name like api-ms-win-core-file-l1-2-0.CreateFileW is full of dots and splitting would truncate it. For an ordinal forwarder the LAST `.#` is the separator. A FORWARDER THIS FAMILY COULD NOT DECOMPOSE IS readable=FALSE: whether it names the backup could not be DETERMINED, which is not the same as it naming something else. THE MACHINE COMPARISON IS EXACT EQUALITY, unlike darwin's `any slice matches` — a PE carries ONE machine type, so there is no universal binary to accommodate. THE ORDER A READER RETURNS FORWARDERS IN IS NOT PART OF THE CONTRACT, measured: the reference's `pegraph` lists the two-forwarder fixture's ordinal-only entry first and the Rust port's `object` lists the named one first, because one walks the name table and the other the address table. The `pe_fixtures` arrays are therefore SORTED BY TARGET and must be compared sorted. THE ONE PLACE THAT ORDER LEAKS, named rather than hidden: the discrete key's refusal says `(first: ...)`, so for a library with more than one forwarder two implementations can print a different sample there. That is accepted — the sample shows an operator what they built rather than being compared — and every `library_problems` row fixes its own order, so the refusal STRINGS are pinned exactly. THE FIXTURES ARE BUILT BYTE BY BYTE AND COMMITTED AS HEX, and the reference's own `pegraph` is run over them before any recorded fact is trusted. THE TRAP THE FIRST BUILDER FELL INTO: the name and ordinal tables are sized by NumberOfNames, NOT NumberOfFunctions — an export can be ordinal-only, so the counts differ, and sizing by the wrong one shifts every string RVA. The symptom was targets truncated by exactly the difference, which a reader reports without complaint because the bytes it finds are a valid NUL-terminated string. WHAT THIS FILE DOES NOT DEFINE: the install and revert themselves, the directory-writability probe, and the scan's trigger enumeration — which reads services and scheduled tasks through Windows APIs and is 1,666 lines in another package. Regenerate with: go test ./pkg/command/ -run TestDllVectorsFileIsCurrent -update-dll",
+  "constants": {
+    "both_separators_accepted": true,
+    "empty_payload_checks_nothing": true,
+    "fixture_forwards_sorted_by_target": true,
+    "forward_has_no_path_prefix": true,
+    "forward_target_is_base_name": true,
+    "library_extension": ".dll",
+    "machine_comparison": "exact equality",
+    "marker_section": ".rdmark",
+    "module_by_suffix_removal": true,
+    "modules_case_insensitive": true,
+    "ordinal_separator": ".#",
+    "ordinal_uses_last_separator": true,
+    "path_rules_are_windows_on_every_host": true,
+    "paths_case_insensitive": true,
+    "reader_forward_order_is_contractual": false,
+    "undecomposable_forward_is_unreadable": true,
+    "unreadable_exports_is_its_own_answer": true,
+    "volume_is_part_of_the_comparison": true
+  },
+  "path_rules": [
+    {
+      "in": "C:\\App\\x.dll",
+      "clean": "C:\\App\\x.dll",
+      "dir": "C:\\App",
+      "base": "x.dll",
+      "volume": "C:",
+      "why": "the ordinary shape"
+    },
+    {
+      "in": "C:\\App\\.\\x.dll",
+      "clean": "C:\\App\\x.dll",
+      "dir": "C:\\App",
+      "base": "x.dll",
+      "volume": "C:",
+      "why": "a `.` component drops"
+    },
+    {
+      "in": "C:\\App\\sub\\..\\x.dll",
+      "clean": "C:\\App\\x.dll",
+      "dir": "C:\\App",
+      "base": "x.dll",
+      "volume": "C:",
+      "why": "and a `..` resolves against the previous component"
+    },
+    {
+      "in": "C:\\App\\\\x.dll",
+      "clean": "C:\\App\\x.dll",
+      "dir": "C:\\App",
+      "base": "x.dll",
+      "volume": "C:",
+      "why": "a doubled separator collapses"
+    },
+    {
+      "in": "C:/App/x.dll",
+      "clean": "C:\\App\\x.dll",
+      "dir": "C:\\App",
+      "base": "x.dll",
+      "volume": "C:",
+      "why": "A FORWARD SLASH IS A SEPARATOR TOO, and the output is the Windows one"
+    },
+    {
+      "in": "C:\\App\\",
+      "clean": "C:\\App",
+      "dir": "C:\\App",
+      "base": "App",
+      "volume": "C:",
+      "why": "DIR SPLITS BEFORE IT CLEANS: the directory of a path with a trailing separator is the path itself, not its parent"
+    },
+    {
+      "in": "C:\\x",
+      "clean": "C:\\x",
+      "dir": "C:\\",
+      "base": "x",
+      "volume": "C:",
+      "why": "THE ROW A MUTATION NEEDED. Here the PARENT IS THE VOLUME ROOT, so including the separator in the split gives `C:\\` and dropping it gives `C:.` — every other row answers the same either way, because clean collapses a trailing separator"
+    },
+    {
+      "in": "C:\\",
+      "clean": "C:\\",
+      "dir": "C:\\",
+      "base": "\\",
+      "volume": "C:",
+      "why": "the root of a drive is its own directory"
+    },
+    {
+      "in": "C:",
+      "clean": "C:.",
+      "dir": "C:.",
+      "base": "\\",
+      "volume": "C:",
+      "why": "A BARE VOLUME IS `the current directory on C`, not the root: Windows keeps a per-drive working directory. BASE GIVES `\\`, because the volume is thrown away BEFORE the last element is sought"
+    },
+    {
+      "in": "C:\\..\\x",
+      "clean": "C:\\x",
+      "dir": "C:\\",
+      "base": "x",
+      "volume": "C:",
+      "why": "a leading `..` in a ROOTED path drops, because `C:\\..` is `C:\\`"
+    },
+    {
+      "in": "..\\x",
+      "clean": "..\\x",
+      "dir": "..",
+      "base": "x",
+      "volume": "",
+      "why": "and in a RELATIVE path it survives, which is the asymmetry"
+    },
+    {
+      "in": "\\\\server\\share\\App\\x.dll",
+      "clean": "\\\\server\\share\\App\\x.dll",
+      "dir": "\\\\server\\share\\App",
+      "base": "x.dll",
+      "volume": "\\\\server\\share",
+      "why": "A UNC PATH'S VOLUME IS `\\\\server\\share`, so the share is not a component the cleaning can walk above"
+    },
+    {
+      "in": "\\\\server\\share\\..\\..\\x",
+      "clean": "\\\\server\\share\\x",
+      "dir": "\\\\server\\share\\",
+      "base": "x",
+      "volume": "\\\\server\\share",
+      "why": "and `..` cannot escape it"
+    },
+    {
+      "in": "\\\\server\\share",
+      "clean": "\\\\server\\share",
+      "dir": "\\\\server\\share",
+      "base": "\\",
+      "volume": "\\\\server\\share",
+      "why": "THE ROW THE DEFECT HID BEHIND. A UNC volume with NOTHING after the share is already a root, so clean hands it back unchanged and dir calls it its own parent — unlike `C:`, which becomes `C:.`. Until a Windows host finally ran the filepath comparison, the reference answered `\\\\server\\share.` here and `\\\\server\\share..` for dir, and no row in this table disagreed"
+    },
+    {
+      "in": "//server/share",
+      "clean": "\\\\server\\share",
+      "dir": "\\\\server\\share",
+      "base": "\\",
+      "volume": "\\\\server\\share",
+      "why": "THE SAME PATH IN FORWARD SLASHES, and it answers identically: VolumeName is `FromSlash(path[:volumeNameLen(path)])`, so a volume's separators are ALWAYS normalised and the input's spelling never survives into any of the four answers"
+    },
+    {
+      "in": "//server/share/App/x.dll",
+      "clean": "\\\\server\\share\\App\\x.dll",
+      "dir": "\\\\server\\share\\App",
+      "base": "x.dll",
+      "volume": "\\\\server\\share",
+      "why": "and the same with a component after the share. THESE TWO ROWS EXIST BECAUSE A GUESS GOT IT BACKWARDS: read from memory instead of measured, filepath appeared to copy a volume through verbatim except in one special case, and a Windows host refuted every answer that guess produced"
+    },
+    {
+      "in": "\\\\?\\C:\\App\\x.dll",
+      "clean": "\\\\?\\C:\\App\\x.dll",
+      "dir": "\\\\?\\C:\\App",
+      "base": "x.dll",
+      "volume": "\\\\?\\C:",
+      "why": "AN EXTENDED-LENGTH PATH IS A VOLUME, and this row used to say the opposite. Its `why` read \"NOT RECOGNISED AS A VOLUME here … Go's own VolumeName treats `\\\\?\\C:` as a UNC-style volume and this does not\" while the `volume` field beside it already said `\\\\?\\C:` — the row contradicted itself, and the Windows-only test that existed to catch that compared a path to itself and could not fail. The rules are now a verbatim port of filepath's own, so the device-prefix branch is handled rather than recorded as a difference"
+    },
+    {
+      "in": "\\\\?\\UNC\\server\\share\\x",
+      "clean": "\\\\?\\UNC\\server\\share\\x",
+      "dir": "\\\\?\\UNC\\server\\share\\",
+      "base": "x",
+      "volume": "\\\\?\\UNC\\server\\share",
+      "why": "and the device prefix's own UNC sub-case, where the host and share count as part of the volume for historical reasons filepath itself calls unprincipled"
+    },
+    {
+      "in": "\\??\\C:\\x",
+      "clean": "\\??\\C:\\x",
+      "dir": "\\??\\C:\\",
+      "base": "x",
+      "volume": "\\??\\C:",
+      "why": "the other Root Local Device spelling"
+    },
+    {
+      "in": "\\\\.\\PIPE\\x",
+      "clean": "\\\\.\\PIPE\\x",
+      "dir": "\\\\.\\PIPE\\",
+      "base": "x",
+      "volume": "\\\\.\\PIPE",
+      "why": "and a Local Device path, whose first component after the prefix is the volume"
+    },
+    {
+      "in": "\\\\server",
+      "clean": "\\\\server",
+      "dir": "\\\\server",
+      "base": "\\",
+      "volume": "\\\\server",
+      "why": "AN INCOMPLETE UNC IS A VOLUME IN ITS ENTIRETY — fewer than two separators after the prefix and uncLen returns the whole string. The approximation this replaces answered `` here, which let a malformed UNC collapse into a path on the CURRENT DRIVE and pass the same-directory guard against a local binary"
+    },
+    {
+      "in": "\\\\server\\",
+      "clean": "\\\\server\\",
+      "dir": "\\\\server\\",
+      "base": "\\",
+      "volume": "\\\\server\\",
+      "why": "the same with a trailing separator"
+    },
+    {
+      "in": "\\\\server\\..\\x",
+      "clean": "\\x",
+      "dir": "\\",
+      "base": "x",
+      "volume": "",
+      "why": "A VOLUME CONTAINING `..` IS NO VOLUME: validVolumeNameLen rejects it, so filepath cleans this as an ordinary rooted path. This is the shape behind eleven of the 282 divergences the 2026-11-24 measurement found, and the only class of them that a WELL-FORMED UNC path can reach"
+    },
+    {
+      "in": "1:\\App\\x",
+      "clean": "1:\\App\\x",
+      "dir": "1:\\App",
+      "base": "x",
+      "volume": "1:",
+      "why": "ANY BYTE BEFORE THE COLON is a drive letter — not all Windows functions enforce A-Z and filepath does not try to either, which it says in a comment"
+    },
+    {
+      "in": "sub\\..\\C:\\App\\x.dll",
+      "clean": ".\\C:\\App\\x.dll",
+      "dir": ".\\C:\\App",
+      "base": "x.dll",
+      "volume": "",
+      "why": "postClean's reason for existing: without it, cleaning turns a RELATIVE path into one on the system drive, and the same-directory guard then agrees it sits beside a host binary there"
+    },
+    {
+      "in": "",
+      "clean": ".",
+      "dir": ".",
+      "base": ".",
+      "volume": "",
+      "why": "the empty path cleans to `.`"
+    }
+  ],
+  "path_comparisons": [
+    {
+      "a": "C:\\Windows\\System32\\x.dll",
+      "b": "C:\\Windows\\System32\\x.dll",
+      "same_path": true,
+      "same_dir": true,
+      "why": "identical"
+    },
+    {
+      "a": "C:\\Windows\\System32\\x.dll",
+      "b": "c:\\windows\\system32\\X.DLL",
+      "same_path": true,
+      "same_dir": true,
+      "why": "THE CASE RULE. A port that compared exactly would call these different places and refuse an install that is in fact a replacement"
+    },
+    {
+      "a": "C:\\App\\x.dll",
+      "b": "C:\\App\\.\\x.dll",
+      "same_path": true,
+      "same_dir": true,
+      "why": "a `.` component drops, because the comparison is on the CLEANED path"
+    },
+    {
+      "a": "C:\\App\\sub\\..\\x.dll",
+      "b": "C:\\App\\x.dll",
+      "same_path": true,
+      "same_dir": true,
+      "why": "and a `..` resolves"
+    },
+    {
+      "a": "C:\\App\\x.dll",
+      "b": "C:\\App\\y.dll",
+      "same_path": false,
+      "same_dir": true,
+      "why": "same directory, different file — which is why there are two answers and not one"
+    },
+    {
+      "a": "C:\\App\\x.dll",
+      "b": "C:\\Other\\x.dll",
+      "same_path": false,
+      "same_dir": false,
+      "why": "same name, different directory"
+    },
+    {
+      "a": "C:\\App\\x.dll",
+      "b": "C:\\App\\sub\\x.dll",
+      "same_path": false,
+      "same_dir": false,
+      "why": "a subdirectory is NOT the same directory"
+    },
+    {
+      "a": "C:/App/x.dll",
+      "b": "C:\\App\\x.dll",
+      "same_path": true,
+      "same_dir": true,
+      "why": "A FORWARD SLASH IS A SEPARATOR TOO, because Windows accepts either and an operator pasting from a browser or a config file produces them as often as not"
+    },
+    {
+      "a": "C:\\App\\\\x.dll",
+      "b": "C:\\App\\x.dll",
+      "same_path": true,
+      "same_dir": true,
+      "why": "a doubled separator collapses"
+    },
+    {
+      "a": "\\\\server\\share\\App\\x.dll",
+      "b": "\\\\SERVER\\SHARE\\app\\X.DLL",
+      "same_path": true,
+      "same_dir": true,
+      "why": "A UNC PATH'S VOLUME IS `\\\\server\\share`, and the case rule covers it too"
+    },
+    {
+      "a": "\\\\server\\share\\App\\x.dll",
+      "b": "\\\\server\\other\\App\\x.dll",
+      "same_path": false,
+      "same_dir": false,
+      "why": "and two different shares are two different places, which is only true if the volume is part of the comparison"
+    },
+    {
+      "a": "C:\\App\\x.dll",
+      "b": "D:\\App\\x.dll",
+      "same_path": false,
+      "same_dir": false,
+      "why": "two drives are two places — the row a port that stripped the volume would fail"
+    }
+  ],
+  "forward_modules": [
+    {
+      "export_name": "Fn0",
+      "target": "genuine.dll.Fn0",
+      "module": "genuine.dll",
+      "decomposed": true,
+      "why": "A NAMED EXPORT: the module is what precedes `.` + the export's own name"
+    },
+    {
+      "export_name": "",
+      "target": "genuine.dll.#42",
+      "module": "genuine.dll",
+      "decomposed": true,
+      "why": "AN ORDINAL EXPORT: the module is what precedes the LAST `.#`"
+    },
+    {
+      "export_name": "CreateFileW",
+      "target": "api-ms-win-core-file-l1-2-0.CreateFileW",
+      "module": "api-ms-win-core-file-l1-2-0",
+      "decomposed": true,
+      "why": "THE REASON THE SUFFIX IS REMOVED RATHER THAN THE STRING SPLIT ON ITS FIRST DOT: an API-set module name is full of dots, and splitting would truncate it to `api-ms-win-core-file-l1-2-0`'s first component"
+    },
+    {
+      "export_name": "Fn0",
+      "target": "genuine.dll.Fn1",
+      "module": "",
+      "decomposed": false,
+      "why": "NOT DECOMPOSED: the target does not end with this export's own name, so what it forwards to cannot be determined — which is a different fact from naming the wrong module, and is reported as one"
+    },
+    {
+      "export_name": "Fn0",
+      "target": "Fn0",
+      "module": "",
+      "decomposed": false,
+      "why": "nor can a target that is ONLY the name: the module would be empty"
+    },
+    {
+      "export_name": "",
+      "target": "genuine.dll",
+      "module": "",
+      "decomposed": false,
+      "why": "an ordinal target with no `.#` at all is not decomposed"
+    },
+    {
+      "export_name": "",
+      "target": ".#42",
+      "module": "",
+      "decomposed": false,
+      "why": "and neither is one whose module would be empty"
+    },
+    {
+      "export_name": "",
+      "target": "a.dll.#1.#2",
+      "module": "a.dll.#1",
+      "decomposed": true,
+      "why": "the LAST `.#` wins, so a module that somehow contained one is still read whole — stated because `strings.Index` and `strings.LastIndex` differ here"
+    }
+  ],
+  "library_problems": [
+    {
+      "name": "discrete-clean",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": null,
+      "forward_targets": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "",
+      "readable": true,
+      "why": "the discrete case with NO forwarder, which is what --mode stub produces"
+    },
+    {
+      "name": "slot-clean",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "version.dll.rd-0123456789abcdef.Fn0"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "",
+      "readable": true,
+      "why": "the slot case forwarding to the backup's BASE NAME — note there is no @loader_path prefix, unlike darwin, so the darwin rule applied here would reject every real proxy"
+    },
+    {
+      "name": "slot-clean-case-differs",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "VERSION.DLL.RD-0123456789ABCDEF.Fn0"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "",
+      "readable": true,
+      "why": "AND THE MODULE COMPARISON IS CASE-INSENSITIVE TOO, because the loader resolves module names that way and so does the filesystem"
+    },
+    {
+      "name": "export-table-unreadable",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "export table: directory at 0x1000 extends past the file",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": null,
+      "forward_targets": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "dll-proxy: C:\\stage\\proxy.dll's export table could not be read (export table: directory at 0x1000 extends past the file), so what it forwards to could not be determined — this is not the same fact as forwarding nothing and is not reported as one",
+      "readable": false,
+      "why": "NOT THE SAME FACT AS FORWARDING NOTHING, and the reference refuses to report it as one. readable=false, so `locate` does not call the position infeasible on the strength of a library it could not understand"
+    },
+    {
+      "name": "machine-unknown-for-the-library",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "",
+      "host_machine": "amd64",
+      "forward_names": null,
+      "forward_targets": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "dll-proxy: machine type unknown for C:\\stage\\proxy.dll (\"\") or host-binary C:\\Program Files\\App\\App.exe (\"amd64\"), so whether they match could not be determined",
+      "readable": false,
+      "why": "an unknown machine is `could not be determined`, not a mismatch"
+    },
+    {
+      "name": "machine-unknown-for-the-host",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "",
+      "forward_names": null,
+      "forward_targets": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "dll-proxy: machine type unknown for C:\\stage\\proxy.dll (\"amd64\") or host-binary C:\\Program Files\\App\\App.exe (\"\"), so whether they match could not be determined",
+      "readable": false,
+      "why": "and either side being unknown has the same answer"
+    },
+    {
+      "name": "wrong-architecture",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "i386",
+      "host_machine": "amd64",
+      "forward_names": null,
+      "forward_targets": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "dll-proxy: C:\\stage\\proxy.dll is i386 but host-binary C:\\Program Files\\App\\App.exe is amd64 — a wrong-architecture proxy is a silent load failure that breaks the host program (spec §8.1 step 2); rebuild the proxy against this host binary",
+      "readable": true,
+      "why": "A WRONG-ARCHITECTURE PROXY IS A SILENT LOAD FAILURE. readable=true, because the library WAS read and found wrong. Note the comparison is EXACT equality, unlike darwin's `any slice matches` — a PE carries ONE machine type"
+    },
+    {
+      "name": "discrete-but-the-proxy-forwards",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0",
+        "Fn1"
+      ],
+      "forward_targets": [
+        "other.dll.Fn0",
+        "other.dll.Fn1"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "",
+      "problem": "dll-proxy: C:\\stage\\proxy.dll forwards 2 export(s) (first: other.dll.Fn0), but this key installs where nothing exists — there is no renamed-aside original to forward to, so the loader would fail every one of them; build this one with --mode stub",
+      "readable": true,
+      "why": "THE FIRST HALF OF THE ASYMMETRY. Nothing exists at the position, so there is no renamed-aside original to forward to and the loader would fail every one. The refusal names the COUNT and the FIRST target, so an operator can see what they built"
+    },
+    {
+      "name": "slot-but-the-proxy-forwards-nothing",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": null,
+      "forward_targets": null,
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "dll-proxy-slot: C:\\stage\\proxy.dll forwards nothing at all — this is the measured zero-forwarder shape (spec §5.1): every symbol the host program resolves through C:\\Program Files\\App\\version.dll.rd-0123456789abcdef would be gone the moment the genuine library is renamed aside",
+      "readable": true,
+      "why": "THE SECOND HALF, and the reference calls it the measured zero-forwarder shape: every symbol the host resolves through the genuine library would be gone the moment it is renamed aside"
+    },
+    {
+      "name": "slot-forwards-to-the-wrong-module",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "version.dll.Fn0"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "dll-proxy-slot: C:\\stage\\proxy.dll forwards to module \"version.dll\", but this install renames the genuine library to C:\\Program Files\\App\\version.dll.rd-0123456789abcdef, so the proxy must forward to \"version.dll.rd-0123456789abcdef\" — a proxy forwarding to a module nothing will ever create breaks the host program on its next load; rebuild it with --forward-to version.dll.rd-0123456789abcdef",
+      "readable": true,
+      "why": "FORWARDING TO THE ORIGINAL NAME IS WRONG, which is the mistake most likely to look right: the genuine library is being RENAMED, so a proxy forwarding to its old name names a module nothing will ever create"
+    },
+    {
+      "name": "slot-forwards-to-the-full-path",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef.Fn0"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "dll-proxy-slot: C:\\stage\\proxy.dll forwards to module \"C:\\\\Program Files\\\\App\\\\version.dll.rd-0123456789abcdef\", but this install renames the genuine library to C:\\Program Files\\App\\version.dll.rd-0123456789abcdef, so the proxy must forward to \"version.dll.rd-0123456789abcdef\" — a proxy forwarding to a module nothing will ever create breaks the host program on its next load; rebuild it with --forward-to version.dll.rd-0123456789abcdef",
+      "readable": true,
+      "why": "and the FULL PATH is wrong too: a PE forwarder names a MODULE, which the loader resolves by its own search order, not a path"
+    },
+    {
+      "name": "slot-second-forward-is-wrong",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0",
+        "Fn1"
+      ],
+      "forward_targets": [
+        "version.dll.rd-0123456789abcdef.Fn0",
+        "other.dll.Fn1"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "dll-proxy-slot: C:\\stage\\proxy.dll forwards to module \"other.dll\", but this install renames the genuine library to C:\\Program Files\\App\\version.dll.rd-0123456789abcdef, so the proxy must forward to \"version.dll.rd-0123456789abcdef\" — a proxy forwarding to a module nothing will ever create breaks the host program on its next load; rebuild it with --forward-to version.dll.rd-0123456789abcdef",
+      "readable": true,
+      "why": "EVERY forwarder must name the backup, not just one of them"
+    },
+    {
+      "name": "slot-forward-cannot-be-decomposed",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "nonsense"
+      ],
+      "payload": "",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "dll-proxy-slot: C:\\stage\\proxy.dll has a forwarder (\"Fn0\" -\u003e \"nonsense\") this family could not decompose into a module name, so whether it names version.dll.rd-0123456789abcdef could not be determined",
+      "readable": false,
+      "why": "A SHAPE THIS FAMILY COULD NOT DECOMPOSE is readable=FALSE: whether it names the backup could not be DETERMINED, which is not the same as it naming something else"
+    },
+    {
+      "name": "payload-not-in-the-library",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "version.dll.rd-0123456789abcdef.Fn0"
+      ],
+      "payload": "C:\\ProgramData\\helper.exe",
+      "payload_in_bytes": false,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "dll-proxy: C:\\stage\\proxy.dll does not contain the payload path \"C:\\\\ProgramData\\\\helper.exe\" anywhere in its bytes, so it was not built with the payload this install names — the payload is compiled INTO the library on the console, so the param cannot change what a staged library launches; rebuild the proxy with --payload C:\\ProgramData\\helper.exe, or correct the param",
+      "readable": true,
+      "why": "THE PAYLOAD IS COMPILED INTO THE LIBRARY ON THE CONSOLE, so the param cannot change what a staged library launches"
+    },
+    {
+      "name": "no-payload-claimed",
+      "library": "C:\\stage\\proxy.dll",
+      "host_binary": "C:\\Program Files\\App\\App.exe",
+      "export_table_note": "",
+      "lib_machine": "amd64",
+      "host_machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "version.dll.rd-0123456789abcdef.Fn0"
+      ],
+      "payload": "",
+      "payload_in_bytes": true,
+      "backup": "C:\\Program Files\\App\\version.dll.rd-0123456789abcdef",
+      "problem": "",
+      "readable": true,
+      "why": "AN EMPTY PAYLOAD CLAIMS NOTHING, so `payload_in_bytes` beside it must not be read as an answer either way. THIS ROW USED TO CARRY `payload_in_bytes: false`, which made it the `slot-clean` row again under a second name: identical in every field but this one, so it tested nothing that row did not. The pair (\"\", true) is the combination that actually distinguishes implementations — a port checking `payload == \"\" != payload_in_bytes` passes slot-clean and fails HERE, where the reference's `payload != \"\" \u0026\u0026 !payload_in_bytes` answers no problem. The production path cannot produce this pair (the flag is computed as `payload != \"\" \u0026\u0026 contains(...)`), which is exactly why a vector has to: this table is a decision over FACTS, and a facts struct arrives over the wire from something this core did not write"
+    }
+  ],
+  "pe_fixtures": [
+    {
+      "name": "amd64-named-and-ordinal-forwards",
+      "hex": "4d5a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000005045000064860100000000000000000000000000f00002200b02000000000000000000000000000000000000000000000000000000100000000200000000000000000000000000000000000000000000002000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000100000640000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002e72646174610000640000000010000000020000000200000000000000000000000000004000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000036100000010000000200000001000000281000003010000034100000401000005010000060100000000070726f78792e646c6c0067656e75696e652e646c6c2e466e300067656e75696e652e646c6c2e23343200466e300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "machine": "amd64",
+      "forward_names": [
+        "",
+        "Fn0"
+      ],
+      "forward_targets": [
+        "genuine.dll.#42",
+        "genuine.dll.Fn0"
+      ],
+      "marker": "",
+      "parse_error": "",
+      "why": "ONE PE, BUILT BYTE BY BYTE HERE. Two forwarders, one NAMED and one ORDINAL-ONLY, because those are the two shapes the module decomposition has branches for — and an export can be ordinal-only, which is why the name and ordinal tables are sized by NumberOfNames and not NumberOfFunctions"
+    },
+    {
+      "name": "arm64-one-forward",
+      "hex": "4d5a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000005045000064aa0100000000000000000000000000f00002200b02000000000000000000000000000000000000000000000000000000100000000200000000000000000000000000000000000000000000002000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000100000500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002e72646174610000500000000010000000020000000200000000000000000000000000004000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000032100000010000000100000001000000281000002c100000301000003c1000004c100000000070726f78792e646c6c0067656e75696e652e646c6c2e466e3000466e3000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "machine": "arm64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "genuine.dll.Fn0"
+      ],
+      "marker": "",
+      "parse_error": "",
+      "why": "the other architecture this family recognises"
+    },
+    {
+      "name": "i386-one-forward",
+      "hex": "4d5a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000504500004c010100000000000000000000000000f00002200b02000000000000000000000000000000000000000000000000000000100000000200000000000000000000000000000000000000000000002000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000100000500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002e72646174610000500000000010000000020000000200000000000000000000000000004000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000032100000010000000100000001000000281000002c100000301000003c1000004c100000000070726f78792e646c6c0067656e75696e652e646c6c2e466e3000466e3000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "machine": "386",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "genuine.dll.Fn0"
+      ],
+      "marker": "",
+      "parse_error": "",
+      "why": "A THIRD MACHINE TYPE, recorded so the architecture comparison has something to disagree with — the reference names it rather than refusing it, and the MISMATCH is what refuses the install"
+    },
+    {
+      "name": "no-forwarders",
+      "hex": "4d5a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000005045000064860100000000000000000000000000f00002200b02000000000000000000000000000000000000000000000000000000100000000200000000000000000000000000000000000000000000002000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002e7264617461000032000000001000000002000000020000000000000000000000000000400000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002810000001000000000000000000000028100000281000002810000070726f78792e646c6c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "machine": "amd64",
+      "forward_names": null,
+      "forward_targets": null,
+      "marker": "",
+      "parse_error": "",
+      "why": "FORWARDS NOTHING, which is a DIFFERENT fact from an export table that could not be read — and the one the discrete key requires"
+    },
+    {
+      "name": "marked",
+      "hex": "4d5a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000005045000064860200000000000000000000000000f00002200b02000000000000000000000000000000000000000000000000000000100000000200000000000000000000000000000000000000000000003000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000100000500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002e7264617461000050000000001000000002000000020000000000000000000000000000400000402e72646d61726b001000000000200000000200000004000000000000000000000000000040000040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000032100000010000000100000001000000281000002c100000301000003c1000004c100000000070726f78792e646c6c0067656e75696e652e646c6c2e466e3000466e30000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003031323334353637383961626364656600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "genuine.dll.Fn0"
+      ],
+      "marker": "0123456789abcdef",
+      "parse_error": "",
+      "why": "the marker the GENERATOR wrote, in its own section. This core never writes one: the console builds the library and the implant only copies a file it was handed"
+    },
+    {
+      "name": "marked-and-padded",
+      "hex": "4d5a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000005045000064860200000000000000000000000000f00002200b02000000000000000000000000000000000000000000000000000000100000000200000000000000000000000000000000000000000000003000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000100000500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002e7264617461000050000000001000000002000000020000000000000000000000000000400000402e72646d61726b001800000000200000000200000004000000000000000000000000000040000040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000032100000010000000100000001000000281000002c100000301000003c1000004c100000000070726f78792e646c6c0067656e75696e652e646c6c2e466e3000466e30000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003031323334353637383961626364656600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "machine": "amd64",
+      "forward_names": [
+        "Fn0"
+      ],
+      "forward_targets": [
+        "genuine.dll.Fn0"
+      ],
+      "marker": "0123456789abcdef",
+      "parse_error": "",
+      "why": "TRAILING NULs ARE TRIMMED, because a PE section's raw size is rounded to the file alignment and the marker is a fixed-length token inside it"
+    },
+    {
+      "name": "not-a-pe-at-all",
+      "hex": "23212f62696e2f73680a6563686f2068690a",
+      "machine": "",
+      "forward_names": null,
+      "forward_targets": null,
+      "marker": "",
+      "parse_error": "refused",
+      "why": "a shell script where a library was expected"
+    }
+  ]
+}

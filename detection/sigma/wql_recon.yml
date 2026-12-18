@@ -1,0 +1,139 @@
+title: WMI/WQL Looting & Recon via Get-CimInstance -Query (PowerShell ScriptBlock)
+id: 2d6b9f14-7c85-4a30-9e51-8b0c3a7f2e64
+status: experimental
+description: |
+  Detects WMI reconnaissance run as PowerShell WQL queries — the technique the
+  `wql` peer command (pkg/recon.RunWQL) uses. That command shapes every canned or
+  raw query into `Get-CimInstance -Namespace '<ns>' -Query "SELECT ... FROM
+  <class>"` and runs it over the WinRM channel, so with PowerShell Script-Block
+  logging enabled (Event ID 4104) the full query text — cmdlet, namespace and
+  target class — lands in Microsoft-Windows-PowerShell/Operational.
+
+  This generalizes beyond this tool: Get-CimInstance/Get-WmiObject with an
+  inline -Query is the common WQL-recon idiom in PowerView, WMIexec-style
+  tradecraft and manual hands-on-keyboard enumeration.
+
+  CORRELATION: when the query arrives over WinRM (as `wql` sends it), the
+  PowerShell host is a CHILD of wsmprovhost.exe — pair this with
+  detection/sigma/winrm_exec.yml (parent-process rule) and the WSMan Operational
+  session events to distinguish remote looting from local admin scripting.
+
+  HONEST SCOPE / what this does NOT catch:
+    * A WMI/DCOM (135 + dynamic RPC) client that queries via the WMI provider
+      directly (e.g. impacket wmiquery, C# ManagementObjectSearcher) does NOT go
+      through PowerShell and produces NO 4104 record — that path shows up as
+      WmiPrvSE.exe activity, not here. (The `wql` command does not use that
+      transport; it is a documented rest-gap — see pkg/recon/wmi.go.)
+    * This rule fires on the READING of WMI. It is unrelated to Sysmon Event IDs
+      19/20/21, which detect the CREATION of WMI event-subscription PERSISTENCE
+      (__EventFilter / consumer / binding). The `wmi-persist-*` canned queries
+      READ those objects (a hunt) and will appear here as ordinary
+      Get-CimInstance 4104 records — they do not themselves create a 19/20/21.
+
+  PREREQUISITES (honest):
+    * PowerShell Script Block Logging enabled (Event ID 4104,
+      Microsoft-Windows-PowerShell/Operational). Without it this rule is blind;
+      fall back to the winrm_exec.yml parent-process rule.
+references:
+  - pkg/recon/wql.go
+  - pkg/command/wql.go
+  - detection/sigma/winrm_exec.yml
+  - https://benjitrapp.github.io/attacks/2026-05-18-wql-looting-recon/
+  - https://attack.mitre.org/techniques/T1047/            # Windows Management Instrumentation
+  - https://attack.mitre.org/techniques/T1082/            # System Information Discovery
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: ps_script          # Event ID 4104 — PowerShell script block
+detection:
+  wql_cmdlet:
+    ScriptBlockText|contains|all:
+      - '-Query'
+    ScriptBlockText|contains:
+      - 'Get-CimInstance'
+      - 'Get-WmiObject'
+      - 'gcim'
+      - 'gwmi'
+  wql_select:
+    ScriptBlockText|contains: 'FROM '
+  condition: wql_cmdlet and wql_select
+fields:
+  - ScriptBlockText
+  - Computer
+  - UserId
+falsepositives:
+  - Legitimate inventory/monitoring scripts that query WMI over PowerShell (SCCM,
+    monitoring agents, admin one-liners). Baseline known management hosts/accounts
+    and correlate with the WinRM parent-process rule for the remote-looting case.
+level: medium
+tags:
+  - attack.execution
+  - attack.discovery
+  - attack.t1047
+  - attack.t1082
+---
+title: Sensitive WMI Class/Namespace Recon via WQL (AV, network, persistence hunt)
+id: 9a3c1e70-4d62-4b8f-a015-6f2d7c9b3510
+status: experimental
+description: |
+  A higher-signal companion to the broad Get-CimInstance rule: alerts when a
+  PowerShell WQL query targets a namespace or class that is characteristic of
+  offensive looting rather than routine inventory. These strings appear in the
+  `wql` command's canned catalog and in common WQL tradecraft:
+    * root\SecurityCenter2 / AntiVirusProduct  -> AV/EDR discovery (T1518.001)
+    * root\subscription / __EventFilter / CommandLineEventConsumer /
+      __FilterToConsumerBinding                -> WMI-persistence hunting/tampering
+    * MSFT_NetTCPConnection / MSFT_DNSClientCache -> network/lateral looting
+    * Win32_LoggedOnUser / Win32_LogonSession  -> credential/session hunting
+    * CIM_DataFile                             -> filesystem credential hunting
+
+  Because these classes are rarely queried by benign line-of-business scripts,
+  this rule is more specific than the broad cmdlet rule and better suited to
+  standalone alerting. Same 4104 prerequisite and same DCOM-path blind spot as the
+  companion rule apply.
+references:
+  - pkg/recon/wql.go
+  - https://benjitrapp.github.io/attacks/2026-05-18-wql-looting-recon/
+  - https://attack.mitre.org/techniques/T1518/001/        # Security Software Discovery
+  - https://attack.mitre.org/techniques/T1546/003/        # WMI Event Subscription
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: ps_script          # Event ID 4104
+detection:
+  wql_query:
+    ScriptBlockText|contains:
+      - 'Get-CimInstance'
+      - 'Get-WmiObject'
+      - 'gcim'
+      - 'gwmi'
+  sensitive_target:
+    ScriptBlockText|contains:
+      - 'SecurityCenter2'
+      - 'AntiVirusProduct'
+      - 'root\subscription'
+      - '__EventFilter'
+      - 'CommandLineEventConsumer'
+      - '__FilterToConsumerBinding'
+      - 'MSFT_NetTCPConnection'
+      - 'MSFT_DNSClientCache'
+      - 'Win32_LoggedOnUser'
+      - 'Win32_LogonSession'
+      - 'CIM_DataFile'
+  condition: wql_query and sensitive_target
+fields:
+  - ScriptBlockText
+  - Computer
+  - UserId
+falsepositives:
+  - EDR/AV health-check tooling that queries root\SecurityCenter2, or backup/DR
+    tooling enumerating subscriptions. Rare; baseline and alert on the rest.
+level: high
+tags:
+  - attack.discovery
+  - attack.execution
+  - attack.t1047
+  - attack.t1518.001
+  - attack.t1546.003

@@ -1,0 +1,206 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  # Re-run a release WITHOUT moving a published tag.
+  #
+  # v0.5.0 needed exactly this: its run died on an account-wide artifact-storage
+  # quota, so GoReleaser never attached a single asset. Re-running that run would
+  # have re-used the workflow file AS IT WAS AT THE TAG — including the 90-day
+  # artifact retention that caused the problem. Dispatching instead runs THIS
+  # file against the tag's code, which is the only way to fix a release pipeline
+  # after the fact without rewriting history.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "existing tag to build and attach assets to (e.g. v0.5.0)"
+        required: true
+        type: string
+
+# One release at a time; a re-pushed tag should not race its own predecessor.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write # push controller container images to GHCR
+
+jobs:
+  # Build kitgen separately because it needs the two-phase Makefile pipeline.
+  # GoReleaser handles controller only.
+  build-kitgen:
+    # EVERY LEG ON ubuntu, INCLUDING THE DARWIN ONES. GitHub bills macOS runners
+    # at 10x and linux at 1x, so the two darwin legs used to cost about as much
+    # as the other three put together — for no benefit, because kitgen is built
+    # with CGO_ENABLED=0 and the Makefile downloads the Go toolchain for the
+    # TARGET platform rather than using the host's.
+    #
+    # MEASURED, not assumed: both darwin binaries were cross-compiled from a
+    # linux container during the v0.5.1 release and verified with `file`:
+    #
+    #   kitgen-darwin-arm64   Mach-O 64-bit executable arm64
+    #   kitgen-darwin-amd64   Mach-O 64-bit executable x86_64
+    #
+    # Saving, at ~5 min per leg: 2 x 50 billed minutes becomes 2 x 5.
+    #
+    # WHAT THIS GIVES UP: nothing is executed on a real macOS host here. It never
+    # was — this job builds and uploads, it does not run the artefact. If a
+    # darwin RUNTIME check is ever wanted, that is a new job with an honest
+    # reason, not a side effect of the build runner.
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+          - os: ubuntu-latest
+            goos: darwin
+            goarch: arm64
+          - os: ubuntu-latest
+            goos: darwin
+            goarch: amd64
+          - os: ubuntu-latest
+            goos: windows
+            goarch: amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # On a tag push this is the tag already; on a dispatch it is the tag the
+          # operator named. GoReleaser derives the version from git describe, so
+          # checking out the tag is what makes a dispatched run produce the same
+          # artefacts as the original push would have.
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install garble
+        run: go install mvdan.cc/garble@v0.18.0
+
+      - name: Build kitgen (garble)
+        run: make GARBLE=1 kitgen HOST_OS=${{ matrix.goos }} HOST_ARCH=${{ matrix.goarch }}
+
+      - name: Rename binary
+        run: |
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            mv bin/${{ matrix.goos }}/kitgen.exe bin/kitgen-${{ matrix.goos }}-${{ matrix.goarch }}.exe
+          else
+            mv bin/${{ matrix.goos }}/kitgen bin/kitgen-${{ matrix.goos }}-${{ matrix.goarch }}
+          fi
+
+      # Optional VirusTotal burn-gate for the release artifact.
+      #
+      # HONEST SCOPE: CI does NOT build a rascal implant — it builds kitgen. So
+      # this gate hashes the *kitgen binary that ships in the release* and fails
+      # the job if that hash is already present on VirusTotal. It is a
+      # release-artifact check, not an implant pre-flight (operators pre-flight a
+      # generated rascal locally with `kitgen preflight <rascal>`).
+      #
+      # Skipped automatically when the VT_API_KEY secret is absent (forks / PRs),
+      # so it never blocks contributors who lack the secret.
+      - name: VirusTotal pre-flight (kitgen artifact)
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          if [ -z "$VT_API_KEY" ]; then
+            echo "VT_API_KEY not set — skipping VirusTotal burn-gate."
+            exit 0
+          fi
+          # The matrix artifact is cross-compiled and may not run on this runner,
+          # so build a host-native kitgen purely to use its `preflight` subcommand
+          # (preflight only hashes the file + queries VT — target platform is
+          # irrelevant to the hash).
+          go build -o /tmp/kitgen-preflight ./kitgen
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            artifact=bin/kitgen-${{ matrix.goos }}-${{ matrix.goarch }}.exe
+          else
+            artifact=bin/kitgen-${{ matrix.goos }}-${{ matrix.goarch }}
+          fi
+          /tmp/kitgen-preflight preflight "$artifact"
+
+      - name: Upload kitgen artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kitgen-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: bin/kitgen-${{ matrix.goos }}-${{ matrix.goarch }}*
+          # ONE DAY, because this is a job-to-job handoff: the `release` job
+          # downloads these minutes later and GoReleaser attaches the real assets
+          # to the release itself. Kept at the 90-day default they accumulated
+          # ~75 MB x 5 platforms per release until the account's artifact storage
+          # quota was hit — which is what broke this workflow, not the build.
+          retention-days: 1
+          compression-level: 9
+
+  release:
+    needs: build-kitgen
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # On a tag push this is the tag already; on a dispatch it is the tag the
+          # operator named. GoReleaser derives the version from git describe, so
+          # checking out the tag is what makes a dispatched run produce the same
+          # artefacts as the original push would have.
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install garble
+        run: go install mvdan.cc/garble@v0.18.0
+
+      - name: Download all kitgen artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/kitgen-binaries/
+          merge-multiple: true
+
+      # QEMU + buildx let GoReleaser's `dockers:` cross-build the linux/arm64
+      # controller image on the amd64 runner; the GHCR login is needed for the
+      # image + multi-arch manifest push that a real (tag) release performs.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run GoReleaser (controller only)
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # On a dispatched run HEAD is the tag's commit but the ref is not a tag
+          # ref, so GoReleaser has to be told which tag it is releasing.
+          GORELEASER_CURRENT_TAG: ${{ inputs.tag }}
+
+      - name: Attach kitgen binaries to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: /tmp/kitgen-binaries/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

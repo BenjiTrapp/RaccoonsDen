@@ -1,0 +1,72 @@
+title: Clipboard Read via CLI Tool by a Non-Interactive Parent (clipboard harvest)
+id: 6f2c9a41-8d3e-4b77-9c1a-2e5f0b7a4d92
+status: experimental
+description: |
+  Detects a process spawning a clipboard-reader CLI — macOS `pbpaste`/`pngpaste`
+  or Linux `xclip`/`xsel`/`wl-paste` — the capture path behind Raccoon's Den
+  `clipboard get` / `clipboard monitor` (pkg/clipboard/capture_darwin.go,
+  capture_linux.go). The rascal does not touch a clipboard daemon internally on
+  those platforms; it shell-execs the platform tool and either returns the value
+  once (`get`) or, in `monitor` mode, re-execs on a poll interval and streams each
+  change up the mesh (MITRE T1115 Clipboard Data).
+
+  The load-bearing IOC is the EXEC — a clipboard reader invoked by a parent that
+  is not an interactive operator shell (Terminal/iTerm/bash/zsh). In `monitor`
+  mode the tell is REPETITION: the same reader re-spawned on a fixed cadence
+  (default every 5s) by the same non-interactive parent. Observable via Endpoint
+  Security (ES_EVENT_TYPE_NOTIFY_EXEC) on macOS or an auditd/EDR process feed on
+  Linux; these tools are legitimate system/user binaries, so filter on the PARENT
+  and on the repeated cadence, not the image itself.
+
+  HONEST SCOPE / what this does NOT catch:
+    * Windows capture is pure-Go via the user32 clipboard API (OpenClipboard /
+      GetClipboardData) with no child process — there is NO process-creation
+      event to match. Detect that arm with an API/ETW hook (e.g. a Threat-
+      Intelligence ETW consumer or an EDR that monitors clipboard API calls),
+      not this rule.
+    * Users and scripts legitimately run pbpaste/xclip/xsel/wl-paste from a
+      terminal or clipboard-manager — baseline by responsible parent and scope
+      those out; a single interactive read is expected.
+    * A tool that reads the clipboard via native API on macOS/Linux (not via the
+      CLI) would not match this process-creation arm.
+references:
+  - pkg/clipboard/capture_darwin.go
+  - pkg/clipboard/capture_linux.go
+  - pkg/clipboard/capture_windows.go
+  - pkg/command/clipboard.go
+  - https://attack.mitre.org/techniques/T1115/
+author: raccoons-den (paired detection)
+date: 2026/09/29
+logsource:
+  category: process_creation
+detection:
+  clipboard_reader:
+    Image|endswith:
+      - '/pbpaste'
+      - '/pngpaste'
+      - '/xclip'
+      - '/xsel'
+      - '/wl-paste'
+  interactive_parent:
+    ParentImage|endswith:
+      - '/Terminal'
+      - '/iTerm2'
+      - '/login'
+      - '/bash'
+      - '/zsh'
+      - '/fish'
+      - '/tmux'
+  condition: clipboard_reader and not interactive_parent
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+falsepositives:
+  - Clipboard managers, MDM/monitoring agents, and desktop-integration helpers
+    that read the selection; baseline by signing identity and responsible parent.
+  - An operator legitimately reading the clipboard from a non-standard shell.
+level: medium
+tags:
+  - attack.collection
+  - attack.t1115

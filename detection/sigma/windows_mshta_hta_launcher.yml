@@ -1,0 +1,117 @@
+title: mshta.exe Executing an HTA that Spawns a Command Shell
+id: 5d93b0c7-41ae-4e82-b6f3-28c15a7df064
+status: experimental
+description: |
+  Paired detection for pkg/htaweapon's HTA launcher (pkg/htaweapon.HTA): an
+  HTML Application that mshta.exe opens, whose script reaches WScript.Shell and
+  runs a command through cmd.exe.
+
+  THE FIRST THING TO BE CLEAR ABOUT: an HTA does not carry shellcode. mshta runs
+  script; there is no way to hand raw bytes an instruction pointer from inside
+  it without reaching through something else. So this is a LAUNCHER — it fetches
+  or starts whatever actually runs — and the detection surface is a process
+  chain, not a file format. pkg/htaweapon's own rest-gaps say the same.
+
+  WHY THE CHAIN IS THE SIGNAL. The generated HTA runs its command through
+  cmd.exe, producing mshta.exe -> cmd.exe -> something. That pair is one of the
+  most-alerted-on parent/child relationships on Windows, and the generator does
+  not try to be clever about it: running the target directly would drop one link
+  but break every command that uses shell syntax. The honest position is that
+  this format trades stealth for reach.
+
+  THREE ARMS, in descending order of confidence:
+
+  1) mshta.exe WITH AN http(s) ARGUMENT. mshta accepts a URL directly, which is
+     the usual reason the format is chosen at all — nothing has to be written to
+     disk. It is also close to a standalone detection: a legitimate HTA is
+     normally a local file deployed by an administrator, not an argument
+     fetched over the network.
+
+  2) mshta.exe SPAWNING A SHELL OR A SCRIPT HOST. cmd.exe, powershell.exe,
+     wscript.exe or cscript.exe as a child of mshta.exe. The generated artefact
+     always produces the first of these.
+
+  3) mshta.exe RUNNING FROM A USER-WRITABLE PATH. An .hta in Downloads, Temp or
+     a user profile, as opposed to a deployed application directory.
+
+  WHAT THIS DOES NOT COVER:
+
+  - An HTA whose script does something other than shell out — reading a file,
+    making an HTTP request, writing to the registry — trips none of the arms
+    above. The generator in this tree always shells out, so the rule covers the
+    generator; it does not cover HTAs in general.
+  - mshta.exe can also be invoked with a javascript: or vbscript: URI directly
+    on the command line, with no file at all. That is a related technique and a
+    different detection; the first arm catches the http(s) variant only.
+  - NOTHING HERE WAS EXECUTED. No Windows host was involved in building or
+    testing the artefact this rule is paired with. The HTML is generated and its
+    escaping is unit-tested; whether a given Windows build runs it, and what the
+    resulting telemetry looks like in a specific EDR, is unverified from here.
+  - AMSI is not considered. Script content is handed to AMSI on current Windows,
+    and the generator does not obfuscate, split or encode the command — so in
+    many environments the script scan is a better detection than this process
+    chain, and it is not represented here.
+
+references:
+  - https://attack.mitre.org/techniques/T1218/005/
+  - internal:pkg/htaweapon/htaweapon.go
+author: raccoons-den (paired detection)
+date: 2026/10/14
+tags:
+  - attack.defense-evasion
+  - attack.t1218.005
+  - attack.execution
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  mshta_remote:
+    Image|endswith: '\mshta.exe'
+    CommandLine|contains:
+      - 'http://'
+      - 'https://'
+      - '\\\\'          # a UNC path is the same idea without DNS
+  mshta_parent:
+    ParentImage|endswith: '\mshta.exe'
+  suspicious_child:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+  mshta_from_writable:
+    Image|endswith: '\mshta.exe'
+    CommandLine|contains:
+      - '\Users\'
+      - '\Temp\'
+      - '\Downloads\'
+      - '\AppData\'
+      - '\ProgramData\'
+  filter_managed_deployment:
+    # An administrator-deployed HTA living under Program Files is the one
+    # legitimate shape this format has.
+    CommandLine|contains:
+      - 'C:\Program Files\'
+      - 'C:\Program Files (x86)\'
+      - 'C:\Windows\System32\'
+  condition: >
+    (mshta_remote or (mshta_parent and suspicious_child) or mshta_from_writable)
+    and not filter_managed_deployment
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - User
+  - OriginalFileName
+falsepositives:
+  - Legacy line-of-business applications genuinely ship HTA front-ends, usually
+    deployed under Program Files, which the filter above exempts. An HTA
+    deployed somewhere else by an administrator will alert.
+  - Some vendor installers and hardware utilities invoke mshta for dialogs.
+  - Windows itself does not use mshta in any default path, so an alert on
+    System32-resident HTAs should be investigated rather than dismissed.
+level: high

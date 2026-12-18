@@ -1,0 +1,15 @@
+Passive network intel (iface=eth0, 35s, 4812 frames):
+
+CDP neighbours (upstream switches):
+  - sw-core-1 port=Gi0/12 native-vlan=10
+
+ARP hosts (2 live on segment):
+  - 192.168.56.10    08:00:27:11:22:01
+  - 192.168.56.11    08:00:27:11:22:02
+
+DNS observations:
+  - [SRV] _ldap._tcp.sevenkingdoms.local -> kingslanding.sevenkingdoms.local:389
+  - [SRV] _kerberos._tcp.sevenkingdoms.local -> kingslanding.sevenkingdoms.local:88
+  - [A] kingslanding.sevenkingdoms.local
+  - [A] wpad
+  - [A] www.google.com

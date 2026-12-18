@@ -1,0 +1,2152 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Network Topology | Pro Viewer</title>
+    <link rel="icon" type="image/png" href="/static/rascal.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- Inter only: the monospace spans read var(--mono), the console's stack of
+         locally installed faces, so JetBrains Mono is no longer fetched. -->
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap"
+        rel="stylesheet">
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        :root {
+            /* Theme: Neon (default) */
+            --primary: #00ff88;
+            --primary-rgb: 0, 255, 136;
+            --secondary: #00ffcc;
+            --accent: #ff00ff;
+            --bg-dark: #0a0a0f;
+            --bg-wash: #1a1a2e;
+            --text: #e0e0e0;
+            --text-muted: #a0a0b8;
+            --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Monaco', monospace;
+        }
+
+        .theme-cyberpunk {
+            --primary: #ff0066;
+            --primary-rgb: 255, 0, 102;
+            --secondary: #ff6600;
+            --accent: #00ffff;
+            --bg-dark: #0d0d1a;
+            --bg-wash: #1a0d2e;
+        }
+
+        .theme-ocean {
+            --primary: #00bfff;
+            --primary-rgb: 0, 191, 255;
+            --secondary: #00ff7f;
+            --accent: #ff69b4;
+            --bg-dark: #050a10;
+            --bg-wash: #0a1525;
+        }
+
+        .theme-sunset {
+            --primary: #ff6b35;
+            --primary-rgb: 255, 107, 53;
+            --secondary: #ffd700;
+            --accent: #ff1493;
+            --bg-dark: #1a0a0a;
+            --bg-wash: #2e1a1a;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: linear-gradient(135deg, var(--bg-dark) 0%, var(--bg-wash) 100%);
+            font-family: var(--mono);
+            color: var(--text);
+            overflow: hidden;
+            transition: all 0.3s ease;
+        }
+
+        /* Header */
+        #header {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            padding: 16px 24px;
+            background: rgba(10, 10, 15, 0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-bottom: 1px solid rgba(var(--primary-rgb), 0.2);
+            z-index: 100;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        #header h1 {
+            font-size: 1.3rem;
+            font-weight: 600;
+            color: var(--primary);
+            text-shadow: 0 0 20px rgba(var(--primary-rgb), 0.5);
+            letter-spacing: -0.02em;
+        }
+
+        /* Embedded in the console's Topology card (?embedded=1): the card's own
+           head already titles the panel, so the page's branding is redundant.
+           #controls and #stats are functional and stay; with the title gone the
+           controls would sit at the left, so keep them at the right edge. */
+        body.embedded #header .header-left { display: none; }
+        body.embedded #header { justify-content: flex-end; }
+
+        .badge {
+            padding: 4px 10px;
+            background: rgba(var(--primary-rgb), 0.15);
+            border: 1px solid rgba(var(--primary-rgb), 0.3);
+            border-radius: 20px;
+            font-size: 0.7rem;
+            font-weight: 500;
+            color: var(--primary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        #controls {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        #stats {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            font-family: var(--mono);
+        }
+
+        #stats span {
+            color: var(--primary);
+            font-weight: 500;
+        }
+
+        .btn {
+            padding: 8px 16px;
+            background: rgba(var(--primary-rgb), 0.1);
+            border: 1px solid rgba(var(--primary-rgb), 0.4);
+            color: var(--primary);
+            font-family: inherit;
+            font-size: 0.8rem;
+            font-weight: 500;
+            cursor: pointer;
+            border-radius: 8px;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn:hover {
+            background: rgba(var(--primary-rgb), 0.2);
+            border-color: rgba(var(--primary-rgb), 0.6);
+            transform: translateY(-1px);
+        }
+
+        .btn:active {
+            transform: translateY(0);
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .btn-icon {
+            padding: 8px;
+            min-width: 36px;
+            justify-content: center;
+        }
+
+        #autoStatus {
+            font-size: 0.75rem;
+            color: #ff8800;
+            font-family: var(--mono);
+        }
+
+        /* Settings Panel */
+        #settingsPanel {
+            position: fixed;
+            top: 70px;
+            right: -380px;
+            width: 360px;
+            max-height: calc(100vh - 90px);
+            background: rgba(15, 15, 25, 0.95);
+            backdrop-filter: blur(30px);
+            -webkit-backdrop-filter: blur(30px);
+            border: 1px solid rgba(var(--primary-rgb), 0.2);
+            border-radius: 16px;
+            z-index: 99;
+            transition: right 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            overflow-y: auto;
+            box-shadow: -5px 0 40px rgba(0, 0, 0, 0.5);
+        }
+
+        #settingsPanel.open {
+            right: 20px;
+        }
+
+        #settingsPanel::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        #settingsPanel::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        #settingsPanel::-webkit-scrollbar-thumb {
+            background: rgba(var(--primary-rgb), 0.3);
+            border-radius: 3px;
+        }
+
+        .panel-header {
+            padding: 20px 24px;
+            border-bottom: 1px solid rgba(var(--primary-rgb), 0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            position: sticky;
+            top: 0;
+            background: rgba(15, 15, 25, 0.98);
+            z-index: 1;
+        }
+
+        .panel-header h2 {
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .panel-close {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: 1.2rem;
+            padding: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: color 0.2s;
+        }
+
+        .panel-close:hover {
+            color: var(--primary);
+        }
+
+        .panel-section {
+            padding: 20px 24px;
+            border-bottom: 1px solid rgba(var(--primary-rgb), 0.08);
+        }
+
+        .panel-section:last-child {
+            border-bottom: none;
+        }
+
+        .section-title {
+            font-size: 0.7rem;
+            font-weight: 600;
+            color: var(--primary);
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            margin-bottom: 16px;
+        }
+
+        .control-group {
+            margin-bottom: 20px;
+        }
+
+        .control-group:last-child {
+            margin-bottom: 0;
+        }
+
+        .control-label {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .control-label span {
+            font-size: 0.85rem;
+            color: var(--text);
+        }
+
+        .control-value {
+            font-family: var(--mono);
+            font-size: 0.75rem;
+            color: var(--primary);
+            background: rgba(var(--primary-rgb), 0.1);
+            padding: 2px 8px;
+            border-radius: 4px;
+        }
+
+        /* Custom Range Slider */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 6px;
+            border-radius: 3px;
+            background: rgba(var(--primary-rgb), 0.15);
+            outline: none;
+            cursor: pointer;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--primary);
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(var(--primary-rgb), 0.5);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.1);
+            box-shadow: 0 0 15px rgba(var(--primary-rgb), 0.7);
+        }
+
+        input[type="range"]::-moz-range-thumb {
+            width: 18px;
+            height: 18px;
+            border: none;
+            border-radius: 50%;
+            background: var(--primary);
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(var(--primary-rgb), 0.5);
+        }
+
+        /* Theme Selector */
+        .theme-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+        }
+
+        .theme-option {
+            padding: 12px;
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+            background: rgba(0, 0, 0, 0.3);
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .theme-option:hover {
+            border-color: rgba(255, 255, 255, 0.2);
+            background: rgba(0, 0, 0, 0.4);
+        }
+
+        .theme-option.active {
+            border-color: var(--primary);
+            background: rgba(var(--primary-rgb), 0.1);
+        }
+
+        .theme-preview {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        .theme-option span {
+            font-size: 0.8rem;
+            color: var(--text);
+        }
+
+        /* Toggle Switch */
+        .toggle-container {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .toggle-switch {
+            position: relative;
+            width: 44px;
+            height: 24px;
+        }
+
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .toggle-slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: rgba(255, 255, 255, 0.1);
+            transition: 0.3s;
+            border-radius: 24px;
+        }
+
+        .toggle-slider:before {
+            position: absolute;
+            content: "";
+            height: 18px;
+            width: 18px;
+            left: 3px;
+            bottom: 3px;
+            background-color: var(--text);
+            transition: 0.3s;
+            border-radius: 50%;
+        }
+
+        .toggle-switch input:checked+.toggle-slider {
+            background-color: var(--primary);
+        }
+
+        .toggle-switch input:checked+.toggle-slider:before {
+            transform: translateX(20px);
+            background-color: var(--bg-dark);
+        }
+
+        /* Quick Actions */
+        .quick-actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        .quick-actions .btn {
+            flex: 1;
+            justify-content: center;
+            padding: 10px;
+        }
+
+        /* Graph Container */
+        #graph {
+            width: 100vw;
+            height: 100vh;
+        }
+
+        .node {
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+
+        .node circle {
+            fill: var(--primary);
+            stroke: var(--primary);
+            stroke-width: 2px;
+            filter: drop-shadow(0 0 8px rgba(var(--primary-rgb), 0.6));
+            transition: all 0.2s;
+        }
+
+        .node:hover circle {
+            fill: var(--secondary);
+            stroke: var(--secondary);
+            filter: drop-shadow(0 0 20px rgba(var(--primary-rgb), 0.9));
+        }
+
+        /* Operator nodes (signed-in peers from the opchat roster) wear a crown, a
+           soft gold halo that fades to transparent at the edge (no ring), and a gold
+           label — recognisable without shouting over the mesh graph. The halo's fill
+           is a radial gradient (url(#operator-glow-grad)); the higher-specificity
+           selector below overrides the generic `.node circle` fill/stroke/shadow. */
+        .node .operator-glow {
+            fill: url(#operator-glow-grad);
+            stroke: none;
+            filter: none;
+            pointer-events: none;
+            opacity: 0.9;
+            transition: opacity 0.2s;
+        }
+        .node.operator:hover .operator-glow {
+            opacity: 1;
+        }
+
+        .node .crown {
+            pointer-events: none;
+            filter: drop-shadow(0 0 3px rgba(224, 184, 74, 0.5));
+        }
+
+        /* The language chip: a small disc at the node's upper right carrying the
+           Go gopher or Ferris, drawn ONLY for a peer whose implementation this
+           console has already learned. Like .operator-glow this needs a
+           higher-specificity rule to escape the generic `.node circle` fill, its
+           drop-shadow and the :hover recolour — the chip is a label ABOUT the
+           node, not part of it, and a chip that turned pink on hover would read
+           as a state change. */
+        .node .lang-chip {
+            fill: var(--bg-dark);
+            stroke: rgba(var(--primary-rgb), 0.55);
+            stroke-width: 1.5px;
+            filter: none;
+        }
+        .node:hover .lang-chip {
+            fill: var(--bg-dark);
+            stroke: rgba(var(--primary-rgb), 0.9);
+        }
+        /* A SELECTED node must not repaint its chip either. `.node.selected
+           circle` is (0,2,1) and `.node .lang-chip` only (0,2,0), so without
+           this rule selecting a node paints the chip with the accent at 4px and
+           a drop-shadow — exactly the state-change reading the chip's own
+           comment above guards against. Hover was already covered because
+           `.node:hover .lang-chip` is (0,3,0); selection was missed. */
+        .node.selected .lang-chip {
+            stroke: rgba(var(--primary-rgb), 0.55);
+            stroke-width: 1.5px;
+            filter: none;
+        }
+        .node .lang-mark {
+            pointer-events: none;
+        }
+
+        .node.operator text.label {
+            fill: #E0B84A;
+            font-weight: 600;
+        }
+
+        .node text {
+            fill: var(--text);
+            font-family: var(--mono);
+            text-anchor: middle;
+            pointer-events: none;
+            opacity: 0.9;
+            transition: opacity 0.2s;
+        }
+
+        .link {
+            stroke: rgba(var(--primary-rgb), 0.25);
+            stroke-width: 2px;
+            transition: stroke 0.2s, stroke-width 0.2s;
+        }
+
+        .link:hover {
+            stroke: rgba(var(--primary-rgb), 0.5);
+        }
+
+        /* Cluster / Network Group Styling */
+        .cluster-group {
+            filter: drop-shadow(0 0 2px rgba(0,0,0,0.3));
+        }
+
+        .cluster-groups {
+            pointer-events: none;
+        }
+
+        .cluster-label {
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 700;
+            pointer-events: none;
+            text-shadow: 0 0 3px rgba(0,0,0,0.8);
+        }
+        #tooltip {
+            position: absolute;
+            padding: 14px 18px;
+            background: rgba(10, 10, 15, 0.95);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(var(--primary-rgb), 0.4);
+            border-radius: 12px;
+            font-size: 0.8rem;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s, transform 0.2s;
+            transform: translateY(5px);
+            max-width: 400px;
+            word-break: break-all;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+            z-index: 200;
+        }
+
+        #tooltip.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        #tooltip .label {
+            color: var(--text-muted);
+            margin-right: 8px;
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        #tooltip .value {
+            color: var(--primary);
+            font-family: var(--mono);
+        }
+
+        /* Loading */
+        #loading {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
+        }
+
+        #loading.visible {
+            display: flex;
+        }
+
+        .loader {
+            width: 50px;
+            height: 50px;
+            border: 3px solid rgba(var(--primary-rgb), 0.1);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        #loading span {
+            font-size: 1rem;
+            color: var(--primary);
+            font-weight: 500;
+        }
+
+        /* Zoom Controls */
+        #zoomControls {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            z-index: 50;
+        }
+
+        #zoomControls .btn {
+            padding: 12px;
+            font-size: 1.1rem;
+        }
+
+        /* Mini Map hint */
+        .hint {
+            position: fixed;
+            bottom: 24px;
+            left: 24px;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            opacity: 0.6;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .hint kbd {
+            background: rgba(var(--primary-rgb), 0.1);
+            border: 1px solid rgba(var(--primary-rgb), 0.2);
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-family: var(--mono);
+            font-size: 0.7rem;
+        }
+
+        /* Node Info Panel */
+        #nodeInfoPanel {
+            position: fixed;
+            display: none;
+            min-width: 280px;
+            max-width: 360px;
+            background: rgba(10, 10, 15, 0.95);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(var(--primary-rgb), 0.4);
+            border-radius: 14px;
+            box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6), 0 0 20px rgba(var(--primary-rgb), 0.1);
+            z-index: 150;
+            overflow: hidden;
+            transition: opacity 0.25s ease, transform 0.25s ease;
+            opacity: 0;
+            transform: scale(0.95);
+        }
+
+        #nodeInfoPanel.visible {
+            display: block;
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        .info-panel-header {
+            padding: 14px 18px;
+            background: rgba(var(--primary-rgb), 0.08);
+            border-bottom: 1px solid rgba(var(--primary-rgb), 0.15);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .info-panel-header h3 {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--primary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        .info-panel-close {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: 1rem;
+            padding: 4px 8px;
+            border-radius: 4px;
+            transition: all 0.2s;
+        }
+
+        .info-panel-close:hover {
+            color: var(--primary);
+            background: rgba(var(--primary-rgb), 0.1);
+        }
+
+        .info-panel-body {
+            padding: 14px 18px;
+        }
+
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+        }
+
+        .info-row:last-child {
+            border-bottom: none;
+        }
+
+        .info-row .info-label {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            flex-shrink: 0;
+            margin-right: 12px;
+        }
+
+        .info-row .info-value {
+            font-family: var(--mono);
+            font-size: 0.78rem;
+            color: var(--primary);
+            text-align: right;
+            word-break: break-all;
+        }
+
+        .info-row .info-value.muted {
+            color: var(--text-muted);
+        }
+
+        .info-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 0.68rem;
+            font-weight: 500;
+        }
+
+        .info-badge.yes {
+            background: rgba(0, 255, 136, 0.15);
+            color: #00ff88;
+            border: 1px solid rgba(0, 255, 136, 0.3);
+        }
+
+        .info-badge.no {
+            background: rgba(255, 80, 80, 0.15);
+            color: #ff5050;
+            border: 1px solid rgba(255, 80, 80, 0.3);
+        }
+
+        .info-panel-footer {
+            padding: 12px 18px;
+            border-top: 1px solid rgba(var(--primary-rgb), 0.1);
+        }
+
+        .info-panel-footer .btn {
+            width: 100%;
+            justify-content: center;
+            font-size: 0.75rem;
+        }
+
+        .info-detail-section {
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid rgba(var(--primary-rgb), 0.15);
+        }
+
+        .info-detail-section .section-label {
+            font-size: 0.68rem;
+            color: var(--secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            margin-bottom: 8px;
+            font-weight: 600;
+        }
+
+        /* The operator's own implementation mark. Small and quiet: it is a
+           fallback for what the build ledger could not answer, not a primary
+           action. */
+        .impl-mark-btn {
+            background: rgba(var(--primary-rgb), 0.08);
+            border: 1px solid rgba(var(--primary-rgb), 0.3);
+            color: var(--primary);
+            border-radius: 4px;
+            font-family: inherit;
+            font-size: 0.68rem;
+            padding: 3px 9px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .impl-mark-btn:hover {
+            background: rgba(var(--primary-rgb), 0.2);
+            border-color: var(--primary);
+        }
+
+        .node.selected circle {
+            stroke: var(--accent);
+            stroke-width: 4px;
+            filter: drop-shadow(0 0 16px rgba(var(--primary-rgb), 1));
+        }
+
+        /* Animations */
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+
+        .pulse {
+            animation: pulse 2s ease-in-out infinite;
+        }
+    </style>
+    <script>
+    // Adopt the operator's accent colour (chosen in the main UI Settings) so
+    // this embedded page matches instead of staying default-green. Same-origin
+    // with the parent: we read the same localStorage pref it writes and live-
+    // update when it changes (savePrefs → storage event). No pref → keep green.
+    // Written on <html>, so the three .theme-* rules declared in the <style>
+    // above — setTheme() puts those classes on <body> — still win: custom
+    // properties inherit from the nearest declaring ancestor, and <body> is
+    // nearer than <html>. Only the default neon theme, which puts no class on
+    // <body>, shows the accent.
+    (function () {
+        var PREFS_KEY = 'raccden-prefs';
+        function applyAccent() {
+            var accent;
+            try {
+                var s = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+                if (typeof s.accent === 'string' && /^#[0-9a-f]{6}$/i.test(s.accent)) accent = s.accent;
+            } catch (e) { return; }
+            if (!accent) return;
+            var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(accent);
+            var root = document.documentElement.style;
+            root.setProperty('--primary', accent);
+            root.setProperty('--success', accent);
+            if (m) {
+                root.setProperty('--primary-rgb',
+                    parseInt(m[1], 16) + ', ' + parseInt(m[2], 16) + ', ' + parseInt(m[3], 16));
+            }
+        }
+        applyAccent();
+        window.addEventListener('storage', function (e) {
+            if (e.key === PREFS_KEY) applyAccent();
+        });
+    })();
+    </script>
+</head>
+
+<body>
+    <div id="header">
+        <div class="header-left">
+            <h1>📡 Raccoon's Den Radar</h1>
+            <span class="badge">Pro</span>
+        </div>
+        <div id="controls">
+            <div id="stats">
+                Nodes: <span id="nodeCount">0</span> |
+                Edges: <span id="edgeCount">0</span>
+            </div>
+            <span id="autoStatus"></span>
+            <button class="btn" id="refreshBtn" onclick="refresh()">
+                <span>🔄</span> Refresh
+            </button>
+            <button class="btn btn-icon" onclick="toggleSettings()" title="Settings">
+                ⚙️
+            </button>
+        </div>
+    </div>
+
+    <!-- Settings Panel -->
+    <div id="settingsPanel">
+        <div class="panel-header">
+            <h2>⚙️ Graph Settings</h2>
+            <button class="panel-close" onclick="toggleSettings()">✕</button>
+        </div>
+
+        <!-- Theme Section -->
+        <div class="panel-section">
+            <div class="section-title">Theme</div>
+            <div class="theme-grid">
+                <div class="theme-option active" data-theme="neon" onclick="setTheme('neon')">
+                    <div class="theme-preview" style="background: linear-gradient(135deg, #00ff88, #00ffcc);"></div>
+                    <span>Neon</span>
+                </div>
+                <div class="theme-option" data-theme="cyberpunk" onclick="setTheme('cyberpunk')">
+                    <div class="theme-preview" style="background: linear-gradient(135deg, #ff0066, #ff6600);"></div>
+                    <span>Cyberpunk</span>
+                </div>
+                <div class="theme-option" data-theme="ocean" onclick="setTheme('ocean')">
+                    <div class="theme-preview" style="background: linear-gradient(135deg, #00bfff, #00ff7f);"></div>
+                    <span>Ocean</span>
+                </div>
+                <div class="theme-option" data-theme="sunset" onclick="setTheme('sunset')">
+                    <div class="theme-preview" style="background: linear-gradient(135deg, #ff6b35, #ffd700);"></div>
+                    <span>Sunset</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Node Settings -->
+        <div class="panel-section">
+            <div class="section-title">Node Settings</div>
+
+            <div class="control-group">
+                <div class="control-label">
+                    <span>Node Size</span>
+                    <span class="control-value" id="nodeSizeValue">12</span>
+                </div>
+                <input type="range" id="nodeSize" min="4" max="40" value="12" oninput="updateSettings()">
+            </div>
+
+            <div class="control-group">
+                <div class="control-label">
+                    <span>Label Size</span>
+                    <span class="control-value" id="labelSizeValue">10</span>
+                </div>
+                <input type="range" id="labelSize" min="6" max="20" value="10" oninput="updateSettings()">
+            </div>
+
+            <div class="control-group toggle-container">
+                <span style="font-size: 0.85rem;">Show Labels</span>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="showLabels" checked onchange="updateSettings()">
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
+
+            <div class="control-group toggle-container">
+                <span style="font-size: 0.85rem;">Full Node ID</span>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="fullNodeId" onchange="updateSettings()">
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
+        </div>
+
+        <!-- Force Settings -->
+        <div class="panel-section">
+            <div class="section-title">Physics</div>
+
+            <div class="control-group">
+                <div class="control-label">
+                    <span>Link Distance</span>
+                    <span class="control-value" id="linkDistanceValue">150</span>
+                </div>
+                <input type="range" id="linkDistance" min="50" max="500" value="150" oninput="updateSettings()">
+            </div>
+
+            <div class="control-group">
+                <div class="control-label">
+                    <span>Repulsion Force</span>
+                    <span class="control-value" id="chargeStrengthValue">-400</span>
+                </div>
+                <input type="range" id="chargeStrength" min="-1500" max="-50" value="-400" oninput="updateSettings()">
+            </div>
+
+            <div class="control-group">
+                <div class="control-label">
+                    <span>Collision Radius</span>
+                    <span class="control-value" id="collisionRadiusValue">50</span>
+                </div>
+                <input type="range" id="collisionRadius" min="10" max="150" value="50" oninput="updateSettings()">
+            </div>
+        </div>
+
+        <!-- Link Settings -->
+        <div class="panel-section">
+            <div class="section-title">Link Settings</div>
+
+            <div class="control-group">
+                <div class="control-label">
+                    <span>Link Width</span>
+                    <span class="control-value" id="linkWidthValue">2</span>
+                </div>
+                <input type="range" id="linkWidth" min="0.5" max="8" step="0.5" value="2" oninput="updateSettings()">
+            </div>
+
+            <div class="control-group">
+                <div class="control-label">
+                    <span>Link Opacity</span>
+                    <span class="control-value" id="linkOpacityValue">0.25</span>
+                </div>
+                <input type="range" id="linkOpacity" min="0.05" max="1" step="0.05" value="0.25"
+                    oninput="updateSettings()">
+            </div>
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="panel-section">
+            <div class="section-title">Quick Actions</div>
+            <div class="quick-actions">
+                <button class="btn" onclick="fitToView()">📐 Fit View</button>
+                <button class="btn" onclick="resetSettings()">↺ Reset</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Node Info Panel -->
+    <div id="nodeInfoPanel">
+        <div class="info-panel-header">
+            <h3>Target Info</h3>
+            <button class="info-panel-close" onclick="closeNodeInfo()">&#x2715;</button>
+        </div>
+        <div class="info-panel-body" id="nodeInfoBody">
+            <!-- Populated dynamically -->
+        </div>
+        <div class="info-panel-footer">
+            <button class="btn" id="fetchDetailsBtn" onclick="fetchNodeDetails()">
+                <span>&#x1F50D;</span> Fetch Remote Details
+            </button>
+        </div>
+    </div>
+
+    <div id="tooltip"></div>
+    <div id="loading" class="visible">
+        <div class="loader"></div>
+        <span>Loading topology...</span>
+    </div>
+    <svg id="graph"></svg>
+
+    <!-- Zoom Controls -->
+    <div id="zoomControls">
+        <button class="btn btn-icon" onclick="zoomIn()" title="Zoom In">+</button>
+        <button class="btn btn-icon" onclick="zoomOut()" title="Zoom Out">−</button>
+        <button class="btn btn-icon" onclick="fitToView()" title="Fit to View">⊡</button>
+    </div>
+
+    <div class="hint">
+        <kbd>Scroll</kbd> to zoom • Drag nodes to reposition • Click node for details • <kbd>Esc</kbd> to dismiss
+    </div>
+
+    <script>
+        // Set by the console's Topology card (data-src="/topology?embedded=1").
+        // Named, as in evasion.gohtml's EV_EMBEDDED, so the flag reads as one
+        // decision rather than a regex repeated at each use.
+        var TOPO_EMBEDDED = /[?&]embedded=1/.test(location.search);
+        try {
+            if (TOPO_EMBEDDED && document.body) document.body.classList.add('embedded');
+        } catch (e) {}
+        // State
+        let graphData = null;
+        let simulation = null;
+        let currentZoom = d3.zoomIdentity;
+        let linkElements = null;
+        let nodeElements = null;
+        // Layout continuity across polls: previous node objects (by id) so we can
+        // carry coordinates over, and the last change-hash so auto-refresh skips
+        // re-rendering when nothing actually changed (see refresh/renderGraph).
+        let prevTopoById = {};
+        let lastTopoHash = "";
+        // peer id -> {lang, how, at} as /api/impl-marks resolved it. Read-only
+        // here; a peer with no entry wears no chip.
+        let implMarks = {};
+
+        // ── Edge hysteresis / debounce ──────────────────────────────────────
+        // The daemon builds the topology from a 3s best-effort peer-list window,
+        // so transient links (operator↔rascal over relay, opportunistic mesh)
+        // flap in and out poll-to-poll while nodes stay put. Dropping an edge the
+        // instant it misses one poll makes links twitch. Keep a per-edge "misses"
+        // counter and only evict a link after EDGE_MISS_THRESHOLD consecutive
+        // absences; new edges still appear immediately, genuinely-dead links go
+        // within a few seconds. Endpoints whose node vanished are always evicted.
+        const EDGE_MISS_THRESHOLD = 4;
+        let topoStickyEdges = {}; // sig -> { source, target, misses }
+        function edgeSigOf(s, t) { return s < t ? s + '-' + t : t + '-' + s; }
+        function applyEdgeHysteresis(data) {
+            const nodeIds = new Set((data.nodes || []).map(n => n.id));
+            const present = new Set();
+            (data.edges || []).forEach(e => {
+                const s = (e.source && e.source.id) || e.source;
+                const t = (e.target && e.target.id) || e.target;
+                const sig = edgeSigOf(s, t);
+                present.add(sig);
+                topoStickyEdges[sig] = { source: s, target: t, misses: 0 };
+            });
+            const revived = [];
+            Object.keys(topoStickyEdges).forEach(sig => {
+                const rec = topoStickyEdges[sig];
+                if (!nodeIds.has(rec.source) || !nodeIds.has(rec.target)) { delete topoStickyEdges[sig]; return; }
+                if (present.has(sig)) return;
+                rec.misses += 1;
+                if (rec.misses > EDGE_MISS_THRESHOLD) { delete topoStickyEdges[sig]; return; }
+                revived.push({ source: rec.source, target: rec.target });
+            });
+            if (revived.length) data.edges = (data.edges || []).concat(revived);
+        }
+
+        // Settings with defaults
+        const settings = {
+            nodeSize: 12,
+            labelSize: 10,
+            showLabels: true,
+            fullNodeId: false,
+            linkDistance: 150,
+            chargeStrength: -400,
+            collisionRadius: 50,
+            linkWidth: 2,
+            linkOpacity: 0.25
+        };
+
+        // Setup
+        let width = window.innerWidth;
+        let height = window.innerHeight;
+        const svg = d3.select("#graph").attr("width", width).attr("height", height);
+
+        // Soft radial glow for operator nodes: gold at the centre fading fully to
+        // transparent at the edge — a soft halo, no ring.
+        const defs = svg.append("defs");
+        const opGlow = defs.append("radialGradient").attr("id", "operator-glow-grad");
+        opGlow.append("stop").attr("offset", "0%").attr("stop-color", "#E0B84A").attr("stop-opacity", 0.55);
+        opGlow.append("stop").attr("offset", "45%").attr("stop-color", "#E0B84A").attr("stop-opacity", 0.22);
+        opGlow.append("stop").attr("offset", "100%").attr("stop-color", "#E0B84A").attr("stop-opacity", 0);
+
+        const g = svg.append("g");
+
+        const zoom = d3.zoom()
+            .scaleExtent([0.1, 8])
+            .on("zoom", (e) => {
+                currentZoom = e.transform;
+                g.attr("transform", e.transform);
+                // Reposition info panel during zoom/pan
+                if (selectedNode) {
+                    positionInfoPanel(null, selectedNode);
+                }
+            });
+
+        svg.call(zoom);
+        const tooltip = d3.select("#tooltip");
+
+        // Auto-refresh from URL param
+        const interval = parseInt(new URLSearchParams(location.search).get("interval")) || 0;
+        if (interval > 0) {
+            document.getElementById("autoStatus").textContent = `Auto: ${interval}s`;
+            setInterval(refresh, interval * 1000);
+        }
+
+        // Load saved settings
+        loadSettings();
+        refresh();
+
+        function toggleSettings() {
+            document.getElementById("settingsPanel").classList.toggle("open");
+        }
+
+        function setTheme(theme) {
+            // classList, not className: the console's Topology card puts
+            // `embedded` on <body> (see TOPO_EMBEDDED above) and loadSettings
+            // calls this on every load, so a wholesale write would clear it and
+            // the card would show the page's own title block under its head.
+            document.body.classList.remove('theme-cyberpunk', 'theme-ocean', 'theme-sunset');
+            if (theme !== 'neon') document.body.classList.add('theme-' + theme);
+            document.querySelectorAll('.theme-option').forEach(el => {
+                el.classList.toggle('active', el.dataset.theme === theme);
+            });
+            localStorage.setItem('graphTheme', theme);
+            // Re-render to apply new colors
+            if (graphData) renderGraph(graphData);
+        }
+
+        function loadSettings() {
+            const saved = localStorage.getItem('graphSettings');
+            if (saved) {
+                Object.assign(settings, JSON.parse(saved));
+                // Update UI controls
+                document.getElementById('nodeSize').value = settings.nodeSize;
+                document.getElementById('labelSize').value = settings.labelSize;
+                document.getElementById('showLabels').checked = settings.showLabels;
+                document.getElementById('fullNodeId').checked = settings.fullNodeId;
+                document.getElementById('linkDistance').value = settings.linkDistance;
+                document.getElementById('chargeStrength').value = settings.chargeStrength;
+                document.getElementById('collisionRadius').value = settings.collisionRadius;
+                document.getElementById('linkWidth').value = settings.linkWidth;
+                document.getElementById('linkOpacity').value = settings.linkOpacity;
+                updateValueDisplays();
+            }
+
+            const theme = localStorage.getItem('graphTheme') || 'neon';
+            setTheme(theme);
+        }
+
+        function saveSettings() {
+            localStorage.setItem('graphSettings', JSON.stringify(settings));
+        }
+
+        function updateValueDisplays() {
+            document.getElementById('nodeSizeValue').textContent = settings.nodeSize;
+            document.getElementById('labelSizeValue').textContent = settings.labelSize;
+            document.getElementById('linkDistanceValue').textContent = settings.linkDistance;
+            document.getElementById('chargeStrengthValue').textContent = settings.chargeStrength;
+            document.getElementById('collisionRadiusValue').textContent = settings.collisionRadius;
+            document.getElementById('linkWidthValue').textContent = settings.linkWidth;
+            document.getElementById('linkOpacityValue').textContent = settings.linkOpacity;
+        }
+
+        function updateSettings() {
+            settings.nodeSize = parseInt(document.getElementById('nodeSize').value);
+            settings.labelSize = parseInt(document.getElementById('labelSize').value);
+            settings.showLabels = document.getElementById('showLabels').checked;
+            settings.fullNodeId = document.getElementById('fullNodeId').checked;
+            settings.linkDistance = parseInt(document.getElementById('linkDistance').value);
+            settings.chargeStrength = parseInt(document.getElementById('chargeStrength').value);
+            settings.collisionRadius = parseInt(document.getElementById('collisionRadius').value);
+            settings.linkWidth = parseFloat(document.getElementById('linkWidth').value);
+            settings.linkOpacity = parseFloat(document.getElementById('linkOpacity').value);
+
+            updateValueDisplays();
+            saveSettings();
+            applySettings();
+        }
+
+        function applySettings() {
+            if (!simulation || !graphData) return;
+
+            // Update simulation forces
+            simulation
+                .force("link").distance(settings.linkDistance);
+            simulation
+                .force("charge").strength(settings.chargeStrength);
+            simulation
+                .force("collision").radius(settings.collisionRadius);
+
+            simulation.alpha(0.3).restart();
+
+            // Update visual elements
+            if (nodeElements) {
+                // Resize the CORE circle specifically — an operator node also has an
+                // .operator-glow circle child that must keep its larger halo radius.
+                nodeElements.select("circle.core")
+                    .attr("r", settings.nodeSize);
+                nodeElements.select("circle.operator-glow")
+                    .attr("r", settings.nodeSize + 16);
+
+                // Target the label specifically (text.label) — an operator node also has
+                // a text.crown child, which must NOT be relabelled with the peer ID.
+                nodeElements.select("text.label")
+                    .style("font-size", settings.labelSize + "px")
+                    .attr("dy", settings.nodeSize + 15)
+                    .style("opacity", settings.showLabels ? 0.9 : 0)
+                    .text(d => {
+                        if (d.operator) return d.opName + (d.opVerified ? " ✓" : "");
+                        return settings.fullNodeId ? d.id : d.id.substring(0, 8) + "...";
+                    });
+
+                // Keep the crown sized/positioned with the node.
+                nodeElements.select("text.crown")
+                    .attr("dy", -(settings.nodeSize + 6))
+                    .style("font-size", (settings.nodeSize + 8) + "px");
+
+                // And the language chip, through the SAME geometry function the
+                // render path uses — the node-size slider must not leave it
+                // behind, and two copies of the numbers would disagree.
+                renderLangChips();
+            }
+
+            if (linkElements) {
+                linkElements
+                    .attr("stroke-width", settings.linkWidth + "px")
+                    .attr("stroke-opacity", settings.linkOpacity);
+            }
+        }
+
+        function resetSettings() {
+            settings.nodeSize = 12;
+            settings.labelSize = 10;
+            settings.showLabels = true;
+            settings.fullNodeId = false;
+            settings.linkDistance = 150;
+            settings.chargeStrength = -400;
+            settings.collisionRadius = 50;
+            settings.linkWidth = 2;
+            settings.linkOpacity = 0.25;
+
+            document.getElementById('nodeSize').value = settings.nodeSize;
+            document.getElementById('labelSize').value = settings.labelSize;
+            document.getElementById('showLabels').checked = settings.showLabels;
+            document.getElementById('fullNodeId').checked = settings.fullNodeId;
+            document.getElementById('linkDistance').value = settings.linkDistance;
+            document.getElementById('chargeStrength').value = settings.chargeStrength;
+            document.getElementById('collisionRadius').value = settings.collisionRadius;
+            document.getElementById('linkWidth').value = settings.linkWidth;
+            document.getElementById('linkOpacity').value = settings.linkOpacity;
+
+            updateValueDisplays();
+            saveSettings();
+            applySettings();
+        }
+
+        function zoomIn() {
+            svg.transition().duration(300).call(zoom.scaleBy, 1.5);
+        }
+
+        function zoomOut() {
+            svg.transition().duration(300).call(zoom.scaleBy, 0.67);
+        }
+
+        function fitToView() {
+            if (!graphData || !graphData.nodes.length) return;
+
+            const bounds = g.node().getBBox();
+            const padding = 80;
+            const fullWidth = bounds.width + padding * 2;
+            const fullHeight = bounds.height + padding * 2;
+            const midX = bounds.x + bounds.width / 2;
+            const midY = bounds.y + bounds.height / 2;
+
+            const scale = Math.min(width / fullWidth, height / fullHeight, 2);
+            const translateX = width / 2 - midX * scale;
+            const translateY = height / 2 - midY * scale;
+
+            svg.transition()
+                .duration(500)
+                .call(zoom.transform, d3.zoomIdentity.translate(translateX, translateY).scale(scale));
+        }
+
+        function refresh() {
+            const btn = document.getElementById("refreshBtn");
+            btn.disabled = true;
+            btn.innerHTML = "<span class='pulse'>⏳</span> Loading...";
+
+            console.log("🔄 Refreshing topology...");
+            // Alongside, never awaited: see refreshImplMarks.
+            refreshImplMarks();
+            // Fetch the topology (pure libp2p peer graph) alongside the opchat roster.
+            // The roster's `op` field is the SAME libp2p peer ID as a topology node's
+            // `id`, so we can flag which anonymous peers are actually signed-in
+            // operators and crown them. The chat fetch is best-effort — a failed or
+            // absent roster just means no crowns, never a broken graph.
+            Promise.all([
+                fetch("/api/topology").then(r => r.json()),
+                fetch("/api/chat").then(r => r.ok ? r.json() : null).catch(() => null),
+            ])
+                .then(([data, chat]) => {
+                    console.log("📥 Topology data received:", data);
+                    annotateOperators(data, chat);
+                    // Smooth transient link flaps before counting/hashing/rendering.
+                    applyEdgeHysteresis(data);
+                    graphData = data;
+                    document.getElementById("loading").classList.remove("visible");
+                    document.getElementById("nodeCount").textContent = data.nodes.length;
+                    document.getElementById("edgeCount").textContent = data.edges.length;
+                    // Only re-render on a real change. Hash the node set + the
+                    // undirected edge SET (not its length — a flapping count with
+                    // unchanged links must not redraw) + operator identity.
+                    const opSig = (data.nodes||[]).filter(n=>n.operator)
+                        .map(n=>n.id+':'+n.opName+':'+n.opVerified).sort().join(',');
+                    const edgeSig = (data.edges||[]).map(e => {
+                        const s = (e.source && e.source.id) || e.source;
+                        const t = (e.target && e.target.id) || e.target;
+                        return edgeSigOf(s, t);
+                    }).sort().join(',');
+                    const hash = JSON.stringify((data.nodes||[]).map(n=>n.id).sort()) + '|' + edgeSig + '|' + opSig;
+                    if (hash !== lastTopoHash) {
+                        lastTopoHash = hash;
+                        renderGraph(data);
+                    }
+                    btn.disabled = false;
+                    btn.innerHTML = "<span>🔄</span> Refresh";
+                })
+                .catch(err => {
+                    console.error("❌ Error loading topology:", err);
+                    btn.innerHTML = "<span>❌</span> Error";
+                    setTimeout(() => {
+                        btn.disabled = false;
+                        btn.innerHTML = "<span>🔄</span> Refresh";
+                    }, 2000);
+                });
+        }
+
+        // annotateOperators stamps each topology node that corresponds to a signed-in
+        // operator with its verified handle, by matching the node's libp2p peer `id`
+        // against the opchat roster/`me` `op` field (identical peer IDs across the two
+        // planes). Purely additive: nodes with no match stay plain relay rascals.
+        function annotateOperators(topo, chat) {
+            if (!topo || !topo.nodes || !chat) return;
+            const ops = {};
+            const add = p => { if (p && p.op) ops[p.op] = { name: p.name, verified: !!p.verified }; };
+            add(chat.me);
+            (chat.roster || []).forEach(add);
+            topo.nodes.forEach(n => {
+                const op = ops[n.id];
+                if (op) {
+                    n.operator = true;
+                    n.opName = op.name;
+                    n.opVerified = op.verified;
+                }
+            });
+        }
+
+        // ── THE LANGUAGE CHIP ───────────────────────────────────────────────
+        //
+        // A small disc at a node's upper right carrying the Go gopher or Ferris,
+        // drawn only for a peer whose implementation this console has already
+        // learned.
+        //
+        // IT SENDS NOTHING. /api/impl-marks reads the controller's own RAM maps
+        // and the engagement's build ledger; the hash it matches on came from an
+        // `info` reply the operator already caused by pressing "Fetch Remote
+        // Details". Drawing a topology must never be a discovery action on the
+        // target, which is why the chip has no fetch of its own and why there is
+        // still exactly one /api/node-details call on this page.
+        //
+        // A peer with no entry wears NOTHING. Absence of knowledge is drawn as
+        // absence rather than guessed: a wrong chip would route Tier B work at a
+        // core that refuses it, which is worse than no chip at all.
+
+        // chipGeometry derives the disc from the node's size instead of fixing
+        // it. The mockup's radius-10 disc at (+13, -29) was drawn for nodeSize 12
+        // and overlaps the crown even there: at that size the crown's em box is
+        // roughly x in [-10, +10], y in [-34, -14] (text-anchor middle,
+        // dy -(nodeSize+6), font-size nodeSize+8), while that disc spans
+        // x in [+3, +23], y in [-39, -19]. The slider runs 4..40, so fixed
+        // numbers are wrong at both ends as well.
+        //
+        // So: sit on the upper-right diagonal, far enough out that the disc
+        // clears both the core circle and the crown's half-width.
+        function chipGeometry(nodeSize) {
+            const r = Math.max(5, Math.min(12, nodeSize * 0.55));
+            const crownHalf = (nodeSize + 8) / 2;
+            const diag = Math.SQRT1_2;                       // cos 45 = sin 45
+            const d = Math.max((crownHalf + r + 2) / diag,   // clear the crown
+                               nodeSize + r + 2);            // clear the core
+            return { r: r, cx: d * diag, cy: -d * diag };
+        }
+
+        // applyChipGeometry is the ONLY place the chip's numbers are written, so
+        // the render path and applySettings cannot drift apart. This page sets a
+        // node's size in both of them independently (circle.core, crown and label
+        // are written twice), and a geometry written twice is correct on first
+        // paint and wrong after the slider moves, or the reverse.
+        function applyChipGeometry(sel, nodeSize) {
+            const g = chipGeometry(nodeSize);
+            sel.select("circle.lang-chip")
+                .attr("r", g.r)
+                .attr("cx", g.cx)
+                .attr("cy", g.cy);
+            sel.select("image.lang-mark")
+                .attr("width", g.r * 1.45)
+                .attr("height", g.r * 1.45)
+                .attr("x", g.cx - g.r * 0.725)
+                .attr("y", g.cy - g.r * 0.725);
+        }
+
+        // langOf returns "go", "rust" or "" — refusing anything else. The
+        // controller validates too; this is the last gate before a mascot is
+        // picked, and the cheapest way to draw a wrong chip would be to trust
+        // whatever arrived.
+        function langOf(d) {
+            if (!d || !d.id) return "";
+            const m = implMarks[d.id];
+            if (!m) return "";
+            return (m.lang === "go" || m.lang === "rust") ? m.lang : "";
+        }
+
+        // chipTitle says HOW the console knows, and names a learned mark's limit
+        // instead of hiding it: between a peer being re-implanted and its next
+        // `info`, the previously observed hash still stands.
+        function chipTitle(lang, m) {
+            const impl = lang === "rust" ? "Rust core" : "Go rascal";
+            if (m.how === "operator") {
+                return impl + " \u2014 marked by the operator (this session only)";
+            }
+            return impl + " \u2014 matched this console's build ledger"
+                 + (m.at ? ", recorded " + m.at : "")
+                 + ". Re-checked whenever this peer's info is fetched again.";
+        }
+
+        // renderLangChips draws, updates or removes each node's chip.
+        //
+        // IDEMPOTENT. The signature is exactly what this function draws from, so
+        // an unchanged poll does no work and does not replace the element.
+        // graph.gohtml learned what rebuilding node decoration on every poll
+        // costs — see its __badgeSig comment, where nine animated lightning paths
+        // restarted from frame zero every ten seconds.
+        function renderLangChips() {
+            if (!nodeElements) return;
+            nodeElements.each(function(d) {
+                const lang = langOf(d);
+                const m = implMarks[d.id] || {};
+                // HOW and WHEN are in the signature, not just the language: the
+                // ordinary sequence is the operator confirming by hand what the
+                // ledger already said, which changes the provenance and not the
+                // language. A language-only signature would reuse the element
+                // and keep the old tooltip, so the chip would disagree with the
+                // panel's own "Reads as" row.
+                const sig = lang + "|" + (m.how || "") + "|" + (m.at || "") + "|" + settings.nodeSize;
+                // And the guard checks the DOM, not only the variable: an empty
+                // node whose signature still matches would stay empty for ever.
+                if (this.__chipSig === sig && (!lang || this.querySelector(".lang-chip"))) return;
+                this.__chipSig = sig;
+
+                const g = d3.select(this);
+                g.selectAll(".lang-chip, .lang-mark").remove();
+                if (!lang) return;
+
+                g.append("circle")
+                    .attr("class", "lang-chip")
+                    .append("title")
+                    .text(chipTitle(lang, m));
+                g.append("image")
+                    .attr("class", "lang-mark")
+                    // REFERENCED, never inlined. These are CC-BY mascots (and the
+                    // Rust trademark policy forbids combining the logo with other
+                    // elements), so the attribution attaches to the copy. Both
+                    // files are already routed loopback-only by
+                    // controller/graph.go, so this adds no served asset.
+                    .attr("href", lang === "rust" ? "/static/ferris.svg" : "/static/gopher.svg");
+                applyChipGeometry(g, settings.nodeSize);
+            });
+        }
+
+        // refreshImplMarks folds the marks in WITHOUT the graph waiting for them.
+        // The refresh's Promise.all waits for its slowest member, and
+        // static/graph.gohtml measured what that costs on a twelve-node mesh
+        // (/api/topology 5.6s, /api/chat 9.0s, because pkg/ipc calls its handler
+        // inline in the read loop). A cosmetic chip may not delay the topology.
+        //
+        // It redraws the chips itself, so a mark learned on a mesh whose nodes
+        // and edges are unchanged appears now rather than minutes later when an
+        // unrelated link flaps. The language is deliberately NOT a term in
+        // lastTopoHash: that hash gates renderGraph(), which restarts the force
+        // simulation, and a peer's language changing must not re-lay-out the
+        // operator's graph.
+        // markImplementation records or clears the operator's own claim about a
+        // peer. A POST to the controller and nothing else: this never reaches
+        // the peer, and the controller keeps it in RAM only — which is why the
+        // panel says "this controller session only" instead of reporting a save
+        // that did not happen.
+        function markImplementation(peer, lang) {
+            fetch("/api/impl-mark", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ peer: peer, lang: lang }),
+            })
+                .then(r => r.json())
+                .then(() => {
+                    refreshImplMarks();
+                    if (selectedNode && selectedNode.id === peer) {
+                        // Redraw the panel so "Reads as" reflects the new claim.
+                        setTimeout(() => selectNode(new Event("click"), selectedNode), 120);
+                    }
+                })
+                .catch(() => { /* the chip simply stays as it was */ });
+        }
+
+        function refreshImplMarks() {
+            fetch("/api/impl-marks")
+                .then(r => r.ok ? r.json() : {})
+                .then(marks => {
+                    implMarks = marks || {};
+                    renderLangChips();
+                })
+                .catch(() => { /* no marks, no chips \u2014 never a broken graph */ });
+        }
+
+        function renderGraph(data) {
+            // Carry layout over from the previous render (nodes matched by id), so a
+            // poll that only changes an edge or two doesn't re-seed every node at
+            // random and re-animate the whole graph. Only genuinely-new nodes get a
+            // fresh seed; the reheat is proportional to how much the node set changed.
+            const currentIds = new Set();
+            let churn = 0;
+            data.nodes.forEach(node => {
+                currentIds.add(node.id);
+                const p = prevTopoById[node.id];
+                if (p) {
+                    node.x = p.x; node.y = p.y; node.vx = p.vx; node.vy = p.vy;
+                    if (p.fx != null) node.fx = p.fx;
+                    if (p.fy != null) node.fy = p.fy;
+                } else {
+                    churn++;
+                }
+            });
+            churn += Object.keys(prevTopoById).filter(id => !currentIds.has(id)).length;
+
+            g.selectAll("*").remove();
+            if (simulation) simulation.stop();
+
+            // Seed ONLY genuinely-new nodes (preserved ones already have coordinates).
+            data.nodes.forEach((node, i) => {
+                if (!node.x) node.x = width / 2 + (Math.random() - 0.5) * 200;
+                if (!node.y) node.y = height / 2 + (Math.random() - 0.5) * 200;
+            });
+
+            const reheat = churn > 0 ? 0.3 : 0.02;
+
+            simulation = d3.forceSimulation(data.nodes)
+                .force("link", d3.forceLink(data.edges).id(d => d.id).distance(settings.linkDistance))
+                .force("charge", d3.forceManyBody().strength(settings.chargeStrength))
+                .force("center", d3.forceCenter(width / 2, height / 2))
+                .force("collision", d3.forceCollide().radius(settings.collisionRadius))
+                .alpha(reheat);
+
+            // Group nodes by CIDR range for cluster visualization
+            const clusters = {};
+            data.nodes.forEach(node => {
+                const cidr = node.cidr_range || "default";
+                if (!clusters[cidr]) {
+                    clusters[cidr] = [];
+                }
+                clusters[cidr].push(node);
+            });
+
+            console.log("🔍 Clusters found:", Object.keys(clusters));
+            console.log("📊 Total nodes:", data.nodes.length);
+            console.log("📈 Nodes with cidr_range:", data.nodes.filter(n => n.cidr_range).length);
+
+            // Store cluster info for rendering
+            const clusterData = Object.entries(clusters).map(([cidr, nodes]) => ({
+                cidr: cidr,
+                nodes: nodes,
+                color: nodes[0]?.color || _stableColor(cidr)
+            }));
+
+            console.log("🎨 Cluster data prepared:", clusterData.length, clusterData.map(c => ({ cidr: c.cidr, nodes: c.nodes.length })));
+
+            const renderClusters = () => {
+                clusterGroup.selectAll(".cluster-group").remove();
+                clusterGroup.selectAll(".cluster-label").remove();
+                
+                let rendered = 0;
+                let skipped = 0;
+                
+                clusterData.forEach(cluster => {
+                    const nodes = cluster.nodes;
+                    if (nodes.length < 1) {
+                        skipped++;
+                        return;
+                    }
+
+                    // Collect valid node positions
+                    const points = [];
+                    nodes.forEach(n => {
+                        if (n.x !== undefined && n.y !== undefined && isFinite(n.x) && isFinite(n.y)) {
+                            points.push([n.x, n.y]);
+                        }
+                    });
+
+                    if (points.length < 2) {
+                        skipped++;
+                        return;
+                    }
+
+                    // Compute convex hull with padding
+                    const padding = 45;
+                    let hullPoints;
+                    if (points.length === 2) {
+                        // For 2 points, create an ellipse-like shape
+                        const [p1, p2] = points;
+                        const cx = (p1[0] + p2[0]) / 2;
+                        const cy = (p1[1] + p2[1]) / 2;
+                        const dx = p2[0] - p1[0];
+                        const dy = p2[1] - p1[1];
+                        const len = Math.sqrt(dx * dx + dy * dy);
+                        const nx = -dy / len * padding;
+                        const ny = dx / len * padding;
+                        hullPoints = [
+                            [p1[0] - dx / len * padding, p1[1] - dy / len * padding],
+                            [p1[0] + nx, p1[1] + ny],
+                            [p2[0] + dx / len * padding, p2[1] + dy / len * padding],
+                            [p2[0] - nx, p2[1] - ny]
+                        ];
+                    } else {
+                        const hull = d3.polygonHull(points);
+                        if (!hull || hull.length < 3) {
+                            skipped++;
+                            return;
+                        }
+                        // Expand hull outward by padding
+                        const cx = d3.mean(hull, d => d[0]);
+                        const cy = d3.mean(hull, d => d[1]);
+                        hullPoints = hull.map(p => {
+                            const dx = p[0] - cx;
+                            const dy = p[1] - cy;
+                            const dist = Math.sqrt(dx * dx + dy * dy);
+                            const scale = (dist + padding) / dist;
+                            return [cx + dx * scale, cy + dy * scale];
+                        });
+                    }
+
+                    // Draw smooth blob shape using cardinal closed curve
+                    const hullPath = d3.line().curve(d3.curveCatmullRomClosed.alpha(0.7));
+
+                    clusterGroup.append("path")
+                        .attr("class", "cluster-group")
+                        .attr("d", hullPath(hullPoints))
+                        .attr("stroke", cluster.color)
+                        .attr("stroke-width", 1.5)
+                        .attr("stroke-opacity", 0.6)
+                        .attr("fill", cluster.color)
+                        .attr("fill-opacity", 0.07)
+                        .style("pointer-events", "none");
+
+                    // Add cluster label at centroid
+                    if (cluster.cidr && cluster.cidr !== "default") {
+                        const cx = d3.mean(hullPoints, d => d[0]);
+                        const cy = d3.mean(hullPoints, d => d[1]);
+                        // Position label at the top of the hull
+                        const topY = Math.min(...hullPoints.map(p => p[1]));
+                        clusterGroup.append("text")
+                            .attr("class", "cluster-label")
+                            .attr("x", cx)
+                            .attr("y", topY - 8)
+                            .attr("text-anchor", "middle")
+                            .attr("fill", cluster.color)
+                            .attr("font-weight", "700")
+                            .attr("font-size", "11px")
+                            .text(cluster.cidr)
+                            .style("pointer-events", "none")
+                            .style("text-shadow", "0 0 3px rgba(0,0,0,0.8)");
+                    }
+                    
+                    rendered++;
+                });
+                
+                if (rendered > 0) {
+                    console.log("✅ Clusters rendered:", rendered);
+                } else if (skipped > 0) {
+                    console.log("⏳ Clusters skipped (nodes not positioned yet):", skipped);
+                }
+            };
+
+            // Create links
+            linkElements = g.append("g")
+                .attr("class", "links")
+                .selectAll("line")
+                .data(data.edges)
+                .join("line")
+                .attr("class", "link")
+                .attr("stroke-width", settings.linkWidth + "px")
+                .attr("stroke-opacity", settings.linkOpacity);
+
+            // Create nodes
+            nodeElements = g.append("g")
+                .attr("class", "nodes")
+                .selectAll("g")
+                .data(data.nodes)
+                .join("g")
+                .attr("class", d => d.operator ? "node operator" : "node")
+                .call(d3.drag()
+                    .on("start", (e, d) => {
+                        if (!e.active) simulation.alphaTarget(0.3).restart();
+                        d.fx = d.x;
+                        d.fy = d.y;
+                    })
+                    .on("drag", (e, d) => {
+                        d.fx = e.x;
+                        d.fy = e.y;
+                    })
+                    .on("end", (e, d) => {
+                        if (!e.active) simulation.alphaTarget(0);
+                        d.fx = null;
+                        d.fy = null;
+                    }));
+
+            nodeElements.append("circle")
+                .attr("class", "core")
+                .attr("r", settings.nodeSize);
+
+            // Soft radial-gradient halo behind operator nodes (inserted before the
+            // core circle so it sits behind it). Fades to transparent at the edge —
+            // no ring, just a gentle glow.
+            nodeElements.filter(d => d.operator)
+                .insert("circle", "circle.core")
+                .attr("class", "operator-glow")
+                .attr("r", settings.nodeSize + 16)
+                .attr("fill", "url(#operator-glow-grad)");
+
+            // Crown any node that is a signed-in operator (self or a peer from the
+            // roster). This is what turns an anonymous relay-rascal peer ID into a
+            // recognisable "this is a human operator" marker in the graph.
+            nodeElements.filter(d => d.operator)
+                .append("text")
+                .attr("class", "crown")
+                .attr("dy", -(settings.nodeSize + 6))
+                .attr("text-anchor", "middle")
+                .style("font-size", (settings.nodeSize + 8) + "px")
+                .text("👑");
+
+            nodeElements.append("text")
+                .attr("class", "label")
+                .attr("dy", settings.nodeSize + 15)
+                .style("font-size", settings.labelSize + "px")
+                .style("opacity", settings.showLabels ? 0.9 : 0)
+                // Operator nodes show their verified handle instead of a raw peer ID.
+                .text(d => {
+                    if (d.operator) return d.opName + (d.opVerified ? " ✓" : "");
+                    return settings.fullNodeId ? d.id : d.id.substring(0, 8) + "...";
+                });
+
+            nodeElements
+                .on("mouseover", (e, d) => {
+                    if (selectedNode && selectedNode.id === d.id) return;
+                    const info = `<span class="label">Node ID:</span><span class="value">${d.id}</span>`;
+                    const op = d.operator ? `<br><span class="label">Operator:</span><span class="value">👑 ${d.opName}${d.opVerified ? " ✓" : ""}</span>` : "";
+                    const cidr = d.cidr_range ? `<br><span class="label">Network:</span><span class="value">${d.cidr_range}</span>` : "";
+                    const ip = d.ip ? `<br><span class="label">IP:</span><span class="value">${d.ip}</span>` : "";
+                    tooltip.classed("visible", true)
+                        .html(info + op + cidr + ip)
+                        .style("left", (e.pageX + 15) + "px")
+                        .style("top", (e.pageY - 10) + "px");
+                })
+                .on("mouseout", () => tooltip.classed("visible", false))
+                .on("mousemove", (e) => {
+                    tooltip
+                        .style("left", (e.pageX + 15) + "px")
+                        .style("top", (e.pageY - 10) + "px");
+                })
+                .on("click", (e, d) => {
+                    selectNode(e, d);
+                });
+
+            // Create cluster groups AFTER everything else (but will be behind via CSS z-index)
+            const clusterGroup = g.append("g").attr("class", "cluster-groups");
+
+            // Paint preserved positions immediately so the fresh elements don't
+            // flash at (0,0) between the teardown and the first tick.
+            linkElements
+                .attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+                .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+            nodeElements.attr("transform", d => `translate(${d.x},${d.y})`);
+
+            // Remember these node objects (the simulation keeps mutating their x/y)
+            // so the next render carries their coordinates over.
+            prevTopoById = {};
+            data.nodes.forEach(n => { prevTopoById[n.id] = n; });
+
+            simulation.on("tick", () => {
+                linkElements
+                    .attr("x1", d => d.source.x)
+                    .attr("y1", d => d.source.y)
+                    .attr("x2", d => d.target.x)
+                    .attr("y2", d => d.target.y);
+                nodeElements.attr("transform", d => `translate(${d.x},${d.y})`);
+                
+                // Update clusters every tick (after nodes have positions)
+                renderClusters();
+
+                // Reposition info panel if a node is selected
+                if (selectedNode) {
+                    positionInfoPanel(null, selectedNode);
+                }
+            });
+
+            simulation.on("end", () => {
+                renderClusters();
+                fitToView();
+            });
+
+            // Initial cluster render after nodes get initial positions
+            setTimeout(() => {
+                renderClusters();
+            }, 50);
+
+            // Fit to view once simulation settles
+            setTimeout(() => {
+                renderClusters();
+                fitToView();
+            }, 1500);
+
+            // Chips last: nodeElements was just rebuilt, so the chips have to
+            // come back with it. renderLangChips is idempotent, so this costs
+            // nothing when no mark changed.
+            renderLangChips();
+        }
+
+        function _generateRandomColor() {
+            const letters = "0123456789ABCDEF";
+            let color = "#";
+            for (let i = 0; i < 6; i++) {
+                color += letters[Math.floor(Math.random() * 16)];
+            }
+            return color;
+        }
+
+        // Deterministic colour from a key (e.g. a CIDR): the same subnet keeps the
+        // same hue across every re-render, so the cluster hulls no longer flicker a
+        // new random colour on each poll. Stateless — same key ⇒ same colour.
+        function _stableColor(key) {
+            let h = 0;
+            const s = String(key || "default");
+            for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) & 0xffff;
+            return "hsl(" + (h % 360) + ", 70%, 55%)";
+        }
+
+        // ========================
+        // Node Selection & Info Panel
+        // ========================
+        let selectedNode = null;
+
+        function selectNode(event, d) {
+            event.stopPropagation();
+
+            // Deselect previous
+            if (selectedNode) {
+                nodeElements.classed("selected", false);
+            }
+
+            // Select new node
+            selectedNode = d;
+            nodeElements.classed("selected", n => n.id === d.id);
+
+            // Compute connection count from edges
+            const connections = graphData.edges.filter(
+                e => (e.source.id || e.source) === d.id || (e.target.id || e.target) === d.id
+            ).length;
+
+            // Build info panel content
+            let html = '';
+            html += `<div class="info-row"><span class="info-label">Node ID</span><span class="info-value">${d.id}</span></div>`;
+            html += `<div class="info-row"><span class="info-label">IP</span><span class="info-value">${d.ip || 'N/A'}</span></div>`;
+            html += `<div class="info-row"><span class="info-label">Network</span><span class="info-value">${d.cidr_range || 'N/A'}</span></div>`;
+            html += `<div class="info-row"><span class="info-label">Internet</span><span class="info-value">${d.has_internet ? '<span class="info-badge yes">Yes</span>' : '<span class="info-badge no">No</span>'}</span></div>`;
+            html += `<div class="info-row"><span class="info-label">Connections</span><span class="info-value">${connections}</span></div>`;
+
+            // List connected peers
+            const neighbors = graphData.edges
+                .filter(e => (e.source.id || e.source) === d.id || (e.target.id || e.target) === d.id)
+                .map(e => {
+                    const src = e.source.id || e.source;
+                    const tgt = e.target.id || e.target;
+                    return src === d.id ? tgt : src;
+                });
+            if (neighbors.length > 0) {
+                html += `<div class="info-detail-section"><div class="section-label">Neighbors</div>`;
+                neighbors.slice(0, 5).forEach(n => {
+                    html += `<div class="info-row"><span class="info-value muted" style="text-align:left;font-size:0.72rem;">${n.substring(0, 16)}...</span></div>`;
+                });
+                if (neighbors.length > 5) {
+                    html += `<div class="info-row"><span class="info-value muted" style="text-align:left;font-size:0.7rem;">+${neighbors.length - 5} more</span></div>`;
+                }
+                html += `</div>`;
+            }
+
+            // ── IMPLEMENTATION, AND THE OPERATOR'S OWN MARK ──
+            //
+            // The operator looking at the graph is the one who knows a peer is a
+            // Rust core, so the fallback channel belongs here rather than on a
+            // terminal. There is deliberately NO repl verb for it: `notes` is
+            // intercepted at three sites and anything not intercepted is
+            // forwarded to the selected peer as a raw string, so a verb added at
+            // two of them would put the literal word "rust" on the wire. A POST
+            // cannot do that.
+            const mk = implMarks[d.id] || {};
+            const mkLang = (mk.lang === 'go' || mk.lang === 'rust') ? mk.lang : '';
+            const mkNow = mkLang
+                ? (mkLang === 'rust' ? 'Rust core' : 'Go rascal')
+                  + (mk.how === 'operator' ? ' (your mark)' : ' (build ledger)')
+                : 'not learned';
+            html += `<div class="info-detail-section"><div class="section-label">Implementation</div>`;
+            html += `<div class="info-row"><span class="info-label">Reads as</span><span class="info-value">${mkNow}</span></div>`;
+            html += `<div class="info-row" style="justify-content:flex-end;gap:6px;">`
+                 +  `<button class="impl-mark-btn" onclick="markImplementation('${d.id}','go')">Go</button>`
+                 +  `<button class="impl-mark-btn" onclick="markImplementation('${d.id}','rust')">Rust</button>`
+                 +  `<button class="impl-mark-btn" onclick="markImplementation('${d.id}','')">clear</button>`
+                 +  `</div>`;
+            html += `<div class="info-row"><span class="info-value muted" style="text-align:left;font-size:0.66rem;line-height:1.4;">`
+                 +  `Your mark wins over the build ledger and is kept for this controller session only. `
+                 +  `Clearing it lets the ledger speak again.</span></div>`;
+            html += `</div>`;
+
+            document.getElementById("nodeInfoBody").innerHTML = html;
+
+            // Position the panel next to the node
+            positionInfoPanel(event, d);
+
+            // Show panel
+            const panel = document.getElementById("nodeInfoPanel");
+            panel.classList.add("visible");
+        }
+
+        function positionInfoPanel(event, d) {
+            const panel = document.getElementById("nodeInfoPanel");
+            const panelWidth = 320;
+            const panelHeight = panel.offsetHeight || 300;
+            const margin = 20;
+
+            // Convert node position to screen coordinates
+            const svgRect = document.getElementById("graph").getBoundingClientRect();
+            const screenX = currentZoom.applyX(d.x) + svgRect.left;
+            const screenY = currentZoom.applyY(d.y) + svgRect.top;
+
+            // Position to the right of the node by default
+            let left = screenX + 30;
+            let top = screenY - panelHeight / 2;
+
+            // Flip to left side if overflowing right edge
+            if (left + panelWidth > window.innerWidth - margin) {
+                left = screenX - panelWidth - 30;
+            }
+
+            // Clamp vertical position
+            if (top < 80) top = 80;
+            if (top + panelHeight > window.innerHeight - margin) {
+                top = window.innerHeight - panelHeight - margin;
+            }
+
+            panel.style.left = left + "px";
+            panel.style.top = top + "px";
+        }
+
+        function closeNodeInfo() {
+            selectedNode = null;
+            const panel = document.getElementById("nodeInfoPanel");
+            panel.classList.remove("visible");
+            if (nodeElements) {
+                nodeElements.classed("selected", false);
+            }
+        }
+
+        function fetchNodeDetails() {
+            if (!selectedNode) return;
+            const btn = document.getElementById("fetchDetailsBtn");
+            btn.disabled = true;
+            btn.innerHTML = '<span class="pulse">&#x23F3;</span> Fetching...';
+
+            fetch(`/api/node-details?id=${encodeURIComponent(selectedNode.id)}`)
+                .then(r => r.json())
+                .then(data => {
+                    btn.disabled = false;
+                    btn.innerHTML = '<span>&#x1F50D;</span> Fetch Remote Details';
+
+                    if (data.error) {
+                        appendDetailSection("Error", `<div class="info-row"><span class="info-value muted">${data.error}</span></div>`);
+                        return;
+                    }
+
+                    let html = '';
+                    if (data.hostname) html += `<div class="info-row"><span class="info-label">Hostname</span><span class="info-value">${data.hostname}</span></div>`;
+                    if (data.os) html += `<div class="info-row"><span class="info-label">OS/Arch</span><span class="info-value">${data.os}</span></div>`;
+                    if (data.username) html += `<div class="info-row"><span class="info-label">User</span><span class="info-value">${data.username}</span></div>`;
+                    if (data.pid) html += `<div class="info-row"><span class="info-label">PID</span><span class="info-value">${data.pid}</span></div>`;
+                    if (data.cwd) html += `<div class="info-row"><span class="info-label">CWD</span><span class="info-value">${data.cwd}</span></div>`;
+                    // The three self-hashes this reply just taught the chip.
+                    // The operator who pressed the button is the person who
+                    // would compare one against a feed by hand: SHA-256 is what
+                    // VirusTotal and the BlueCheck inventory key on, SHA-1 and
+                    // MD5 what AV/YARA rules do. Shortened in the row with the
+                    // full value in the title, so it stays readable and can
+                    // still be copied.
+                    const hashRow = (label, v) => v
+                        ? `<div class="info-row"><span class="info-label">${label}</span>`
+                          + `<span class="info-value" title="${v}">${v.substring(0, 16)}\u2026</span></div>`
+                        : "";
+                    html += hashRow("SHA-256", data.selfsha256);
+                    html += hashRow("SHA-1", data.selfsha1);
+                    html += hashRow("MD5", data.selfmd5);
+
+                    if (html) {
+                        appendDetailSection("Remote System Info", html);
+                    }
+                })
+                .catch(err => {
+                    btn.disabled = false;
+                    btn.innerHTML = '<span>&#x1F50D;</span> Fetch Remote Details';
+                    appendDetailSection("Error", `<div class="info-row"><span class="info-value muted">Failed to fetch: ${err.message}</span></div>`);
+                });
+        }
+
+        function appendDetailSection(title, html) {
+            const body = document.getElementById("nodeInfoBody");
+            // Remove any existing remote info section
+            const existing = body.querySelector('.remote-detail-section');
+            if (existing) existing.remove();
+
+            const section = document.createElement('div');
+            section.className = 'info-detail-section remote-detail-section';
+            section.innerHTML = `<div class="section-label">${title}</div>${html}`;
+            body.appendChild(section);
+        }
+
+        // Close panel when clicking on empty canvas
+        svg.on("click", () => {
+            closeNodeInfo();
+        });
+
+        // Keyboard shortcuts
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                closeNodeInfo();
+            } else if (e.key === 's' && !e.ctrlKey && !e.metaKey) {
+                toggleSettings();
+            } else if (e.key === 'f') {
+                fitToView();
+            } else if (e.key === 'r') {
+                refresh();
+            } else if (e.key === '+' || e.key === '=') {
+                zoomIn();
+            } else if (e.key === '-') {
+                zoomOut();
+            }
+        });
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            const newWidth = window.innerWidth;
+            const newHeight = window.innerHeight;
+            width = newWidth;
+            height = newHeight;
+            svg.attr("width", newWidth).attr("height", newHeight);
+            if (simulation) {
+                simulation.force("center", d3.forceCenter(newWidth / 2, newHeight / 2));
+                simulation.alpha(0.3).restart();
+            }
+            setTimeout(fitToView, 600);
+        });
+    </script>
+</body>
+
+</html>

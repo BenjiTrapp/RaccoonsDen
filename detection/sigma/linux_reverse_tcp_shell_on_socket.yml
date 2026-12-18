@@ -1,0 +1,176 @@
+title: Linux Reverse Shell — /bin/sh with stdio on a socket (scgen reverse-tcp)
+id: 7a3e9d15-4c82-4b07-9e63-05fd1a8c7e24
+status: experimental
+description: |
+  Paired behavioural detection for pkg/scgen's Linux reverse-tcp payloads
+  (pkg/scgen/linux_amd64_revtcp.go, pkg/scgen/linux_arm64_revtcp.go):
+
+    fd = socket(AF_INET, SOCK_STREAM, 0)
+    connect(fd, &sockaddr_in, 16)                 ← and CHECKS the result
+    dup2(fd, 0/1/2)        on amd64
+    dup3(fd, 0/1/2, 0)     on arm64 — there IS no dup2 there
+    execve("/bin/sh", {"/bin/sh", NULL}, NULL)
+
+  THE TELL IS A SHELL WITH NO ARGUMENTS. The exec payload in the same package
+  runs `/bin/sh -c "<command>"` and puts everything on the command line. This
+  one execs `/bin/sh` with argv = {path, NULL}, because the three standard
+  descriptors were already pointed at the socket. An argument-less shell with no
+  controlling terminal, in a process that just made an outbound connection, is
+  the combination.
+
+  LINUX HAS AN OPTION macOS DOES NOT, and it is the better detection by a wide
+  margin: auditd can watch the syscalls themselves.
+
+    -a always,exit -F arch=b64 -S connect -F a2=16 -k rd_revshell_connect
+    -a always,exit -F arch=b64 -S dup2,dup3 -F a1>=0 -F a1<=2 -k rd_revshell_dupstdio
+    -a always,exit -F arch=b64 -S execve -F exe=/bin/sh -k rd_revshell_shell
+
+  The middle rule is the one this file cannot express in Sigma at all: a dup
+  whose NEW descriptor is 0, 1 or 2 is the redirect, and nothing in
+  process-creation or network telemetry reports it. If you can deploy auditd
+  rules, deploy those; this Sigma pair is what remains when you cannot.
+
+  WHAT THIS RULE CANNOT SEE, stated plainly:
+
+  - IT CANNOT SEE THE dup. See above. Without it, the rule infers the redirect
+    from the coincidence of a connection and an argument-less shell — an
+    inference, not an observation.
+  - A BARE SHELL IS NORMAL in a container entrypoint, in a CI runner, and in
+    every `docker exec -it … sh`. On a container host this arm alone is noise.
+  - NO LISTENER, NO SHELL. connect()'s return value is checked, so a payload
+    that dials a dead listener exits 1 and never execs. Good for the operator,
+    bad for the defender: a failed attempt leaves a SYN and a dead process and
+    NO exec event at all. Network telemetry is the only place it is visible.
+  - THE ARCHITECTURE DIFFERENCE IS INVISIBLE HERE. amd64 uses dup2 and arm64
+    dup3, which matters enormously to the payload and not at all to this rule.
+    It matters to the auditd rules above, which is why they name both.
+  - THE BYTE RULES ARE BRITTLE. detection/yara/scgen_linux_revtcp.yar matched 0
+    of 672 (arm64) and 676 (amd64) files in a Debian userland, and the Darwin
+    equivalent was measured to MISS its payload after a single flipped bit — the
+    hunt rule included. Assume the same here. This file is the durable half.
+
+references:
+  - https://attack.mitre.org/techniques/T1059/004/  # Unix Shell
+  - https://attack.mitre.org/techniques/T1571/      # Non-Standard Port
+  - internal:pkg/scgen/linux_amd64_revtcp.go
+  - internal:pkg/scgen/linux_arm64_revtcp.go
+  - internal:detection/yara/scgen_linux_revtcp.yar
+  - internal:detection/sigma/macos_reverse_tcp_shell_on_socket.yml
+author: raccoons-den (paired detection)
+date: 2026/10/15
+tags:
+  - attack.execution
+  - attack.t1059.004
+  - attack.command-and-control
+  - attack.t1571
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  bare_shell:
+    Image|endswith:
+      - '/bin/sh'
+      - '/bin/bash'
+      - '/bin/dash'
+      - '/bin/busybox'
+  # Anything with arguments is some other invocation, not this payload.
+  filter_has_arguments:
+    CommandLine|contains:
+      - ' -c'
+      - ' -i'
+      - ' -l'
+      - ' --'
+      - '.sh'
+  # A parent with no business spawning a shell. The weak part of the rule, and
+  # meant to be tuned: on a CI runner or a container host several of these are
+  # ordinary.
+  suspicious_parent:
+    ParentImage|contains:
+      - '/tmp/'
+      - '/dev/shm/'
+      - '/var/tmp/'
+      - '/run/user/'
+  condition: bare_shell and not filter_has_arguments and suspicious_parent
+falsepositives:
+  - Container entrypoints and `docker exec … sh`, which are bare shells by design
+  - CI runners spawning shells out of a temporary working directory
+  - Interactive administration from /var/tmp during an incident
+level: high
+---
+title: Linux Outbound TCP from a Process in a World-Writable Path
+id: 0b6c5a91-8e47-4d32-a7f0-29e4b1d86c53
+status: experimental
+description: |
+  The network half of the Linux reverse-tcp pair. Alone it is a hunt filter with
+  real volume — package managers, updaters and build tooling all fetch from
+  temporary directories. It exists to be correlated with the argument-less shell
+  above, which the third document does.
+
+  A FAILED ATTEMPT IS VISIBLE ONLY HERE, because the stub checks connect() and
+  exits without exec'ing when the listener is down.
+references:
+  - https://attack.mitre.org/techniques/T1571/
+  - internal:pkg/scgen/linux_amd64_revtcp.go
+author: raccoons-den (paired detection)
+date: 2026/10/15
+tags:
+  - attack.command-and-control
+  - attack.t1571
+logsource:
+  product: linux
+  category: network_connection
+detection:
+  outbound:
+    Initiated: 'true'
+  from_writable_path:
+    Image|contains:
+      - '/tmp/'
+      - '/dev/shm/'
+      - '/var/tmp/'
+      - '/run/user/'
+  filter_loopback:
+    DestinationIp|startswith:
+      - '127.'
+      - '::1'
+  condition: outbound and from_writable_path and not filter_loopback
+falsepositives:
+  - Package managers and installers that unpack into a temporary directory and then fetch
+  - Build tooling run from /tmp
+level: low
+---
+title: Linux Reverse Shell Confirmed — outbound connection followed by a bare shell
+id: 4f1d8e26-73a5-41cb-9b84-6ad20c9f5e17
+status: experimental
+description: |
+  The correlation that makes the pair usable: the same process connects out and
+  then execs a shell with no arguments, within one minute.
+
+  Neither half is deployable alone — a bare shell is normal on a container host
+  and outbound traffic from /tmp is constant. Together, in one process, within
+  seconds, they are the technique.
+
+  REST-GAP: the one-minute window is a guess, not a measurement. The stub
+  connects and execs with no delay between them, so the real interval is
+  milliseconds; the window is wide only to absorb clock skew between two
+  telemetry sources. Widening it trades precision for noise. Measure it in your
+  environment before deploying.
+references:
+  - internal:pkg/scgen/linux_amd64_revtcp.go
+author: raccoons-den (paired detection)
+date: 2026/10/15
+tags:
+  - attack.execution
+  - attack.t1059.004
+  - attack.command-and-control
+  - attack.t1571
+correlation:
+  type: temporal
+  rules:
+    - 0b6c5a91-8e47-4d32-a7f0-29e4b1d86c53
+    - 7a3e9d15-4c82-4b07-9e63-05fd1a8c7e24
+  group-by:
+    - ProcessId
+  timespan: 1m
+falsepositives:
+  - An installer that fetches and then runs a bare shell from the same temporary directory
+level: critical

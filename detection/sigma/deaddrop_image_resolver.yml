@@ -1,0 +1,142 @@
+title: Non-Browser Process Repeatedly Fetching the Same Image From a Public Host
+id: a3f7c812-5e04-4b96-8d21-7c0e5f3a9b64
+status: experimental
+description: |
+  An implant resolving its C2 or bootstrap address out of an image on a public host
+  (T1102.001 Dead Drop Resolver + T1027.003 Steganography — `pkg/discovery`
+  ImageDrop, reachable with `--deaddrop-image`).
+
+  The request itself is unremarkable: HTTPS GET for a PNG from an avatar or asset
+  CDN, with a browser TLS fingerprint. What is remarkable is **who** makes it. A
+  browser fetching an avatar does so as part of a page load, alongside dozens of
+  other requests to the same origin. A resolver fetches **one** image, from a
+  process that is not a browser, with no accompanying page.
+
+  So the signal is the process, not the URL. That is also why this rule is scoped
+  to process-attributed network telemetry (Sysmon Event 22/3, EDR, eBPF) rather
+  than proxy logs: a proxy sees the request but usually not the binary behind it.
+
+  PREREQUISITES (honest):
+    * Network telemetry with the initiating process image — Sysmon Event 3
+      (NetworkConnect) plus Event 22 (DnsQuery), an EDR network feed, or an
+      eBPF/Tetragon policy. Proxy logs alone are not enough.
+    * An allowlist of the processes expected to talk to image CDNs in your
+      environment. Without it this rule is unusable, because updaters, Office,
+      Teams, Slack and every Electron app fetch images.
+references:
+  - pkg/discovery/deaddrop_image.go
+  - https://attack.mitre.org/techniques/T1102/001/
+  - https://attack.mitre.org/techniques/T1027/003/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  product: windows
+  category: dns_query
+detection:
+  image_cdn:
+    QueryName|contains:
+      - 'gravatar.com'
+      - 'avatars.githubusercontent.com'
+      - 'raw.githubusercontent.com'
+      - 'i.imgur.com'
+      - 'cdn.discordapp.com'
+      - 'pbs.twimg.com'
+  known_clients:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\firefox.exe'
+      - '\Teams.exe'
+      - '\ms-teams.exe'
+      - '\slack.exe'
+      - '\Code.exe'
+      - '\outlook.exe'
+      - '\git.exe'
+      - '\curl.exe'
+  condition: image_cdn and not known_clients
+fields:
+  - Image
+  - QueryName
+  - QueryResults
+  - User
+  - ProcessId
+falsepositives:
+  - Any line-of-business or Electron application that renders user avatars. The
+    allowlist above is a STARTING POINT and will be wrong for your estate — build
+    it from your own baseline before enabling.
+  - Developer tooling and package managers pulling README images.
+  - Security products fetching reputation thumbnails.
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1102.001
+  - attack.t1027.003
+---
+title: Steganographic Carrier Image — Block-Quantised Luminance (Analytic, Not a Log Rule)
+id: b5c91e37-28a0-4df6-9e14-3f6d7a0c8215
+status: experimental
+description: |
+  This rule documents a FILE-ANALYSIS test, not a log query, and it is written as a
+  Sigma rule only so it travels with the other detections. Do not expect it to fire
+  on telemetry — wire the test into whatever inspects images (a mail or web gateway
+  hook, a DLP file scanner, a hunting notebook over a proxy's object store).
+
+  THE TEST. A resize-tolerant pixel code cannot use fine gradations, because
+  resampling would blur them away. `pkg/discovery` ImageDrop therefore paints each
+  grid cell at one of exactly FOUR grey levels, 64 apart: 32, 96, 160, 224. The
+  consequence is a luminance histogram with four spikes and nothing in between —
+  measured in deaddrop_image_test.go, which asserts the carrier occupies exactly 4
+  distinct luminance values out of 256.
+
+  No photograph, logo, screenshot or gradient looks like that. The test:
+
+    1. convert to luminance (Rec.601)
+    2. build a 256-bin histogram
+    3. count occupied bins; a carrier occupies very few (4 when untouched, a tight
+       cluster of 4 modes once a host has resampled it)
+    4. confirm the modes are roughly equidistant, and that R==G==B everywhere
+    5. confirm the image partitions into uniform rectangular cells — divide by a
+       plausible grid and check the per-cell variance is near zero
+
+  Steps 1-3 alone are a strong filter: an image whose luminance lives in a handful
+  of equidistant modes while being pixel-wise grey is already an anomaly worth
+  pulling.
+
+  WHAT THIS DOES NOT CATCH. A byte-exact pixel carrier (RaccDrop's `canvas` method)
+  is the opposite case — it fills the full 0-255 range and looks like noise, so it
+  needs the entropy and adjacent-pixel-correlation tests described in
+  detection/yara/raccdrop_html_smuggling.yar instead. The two carriers are
+  statistically opposite and need different tests; neither test finds the other.
+
+  It also does not survive the obvious countermeasure: an operator who dithers the
+  cells, or modulates a real photograph's luminance by a small delta instead of
+  painting flat levels, defeats the histogram test while keeping resize tolerance at
+  the cost of capacity. Stated because it is the first thing anyone would try.
+references:
+  - pkg/discovery/deaddrop_image.go
+  - pkg/discovery/deaddrop_image_test.go
+  - https://attack.mitre.org/techniques/T1027/003/
+author: raccoons-den (paired detection)
+date: 2026/10/06
+logsource:
+  category: file_analysis
+  product: images
+detection:
+  carrier_shape:
+    image_type: 'png'
+    distinct_luminance_values|lte: 8
+    channels_equal: true
+  condition: carrier_shape
+fields:
+  - file_name
+  - source_url
+  - distinct_luminance_values
+falsepositives:
+  - Genuinely flat generated graphics — QR codes, barcodes, placeholder tiles,
+    heat-map legends and some icon sets occupy very few luminance values. Require
+    the cell-partition check (step 5) before calling anything a carrier.
+  - Palette-reduced or 1-bit scans.
+level: low
+tags:
+  - attack.defense_evasion
+  - attack.t1027.003

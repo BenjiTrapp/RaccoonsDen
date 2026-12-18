@@ -1,0 +1,776 @@
+{
+  "mode": "offensive",
+  "collected_at": "2026-10-10T11:20:35.602857802Z",
+  "api_server": "https://10.43.0.1:443",
+  "server_version": "v1.31.4+k3s1",
+  "foothold": {
+    "in_cluster": true,
+    "namespace": "rd-foothold",
+    "pod_name": "rd-foothold",
+    "pod_uid": "3963a484-b668-414a-b63b-897e0c74660e",
+    "service_account": "rd-foothold-sa",
+    "sa_uid": "e523274f-0fea-42cd-9ff7-9b6d9521fbaa",
+    "node_name": "c51548bce893",
+    "node_uid": "4f6ab3bf-b614-4c00-b702-c5a1bbe7ed20",
+    "subject": "system:serviceaccount:rd-foothold:rd-foothold-sa",
+    "audiences": [
+      "https://kubernetes.default.svc.cluster.local",
+      "k3s"
+    ],
+    "issuer": "https://kubernetes.default.svc.cluster.local",
+    "expires_at": "2027-10-10T11:05:47Z",
+    "token_source": "projected volume /var/run/secrets/kubernetes.io/serviceaccount",
+    "self_pod": {
+      "name": "rd-foothold",
+      "namespace": "rd-foothold",
+      "uid": "3963a484-b668-414a-b63b-897e0c74660e",
+      "service_account": "rd-foothold-sa",
+      "node_name": "c51548bce893",
+      "labels": {
+        "app": "rd-foothold"
+      },
+      "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"annotations\":{},\"labels\":{\"app\":\"rd-foothold\"},\"name\":\"rd-foothold\",\"namespace\":\"rd-foothold\"},\"spec\":{\"containers\":[{\"command\":[\"sh\",\"-c\",\"sleep 100000\"],\"image\":\"busybox:1.36\",\"name\":\"shell\"}],\"serviceAccountName\":\"rd-foothold-sa\"}}\n"
+      },
+      "phase": "Running",
+      "containers": [
+        {
+          "name": "shell",
+          "image": "busybox:1.36"
+        }
+      ],
+      "volumes": [
+        {
+          "name": "kube-api-access-7pw86",
+          "type": "projected"
+        }
+      ]
+    }
+  },
+  "permissions": {
+    "rules": {
+      "rd-foothold": [
+        {
+          "verbs": [
+            "create"
+          ],
+          "api_groups": [
+            "authorization.k8s.io"
+          ],
+          "resources": [
+            "selfsubjectaccessreviews",
+            "selfsubjectrulesreviews"
+          ]
+        },
+        {
+          "verbs": [
+            "create"
+          ],
+          "api_groups": [
+            "authentication.k8s.io"
+          ],
+          "resources": [
+            "selfsubjectreviews"
+          ]
+        },
+        {
+          "verbs": [
+            "get",
+            "list"
+          ],
+          "api_groups": [
+            ""
+          ],
+          "resources": [
+            "pods",
+            "serviceaccounts",
+            "configmaps"
+          ]
+        },
+        {
+          "verbs": [
+            "get"
+          ],
+          "non_resource_urls": [
+            "/api",
+            "/api/*",
+            "/apis",
+            "/apis/*",
+            "/healthz",
+            "/livez",
+            "/openapi",
+            "/openapi/*",
+            "/readyz",
+            "/version",
+            "/version/"
+          ]
+        },
+        {
+          "verbs": [
+            "get"
+          ],
+          "non_resource_urls": [
+            "/.well-known/openid-configuration",
+            "/.well-known/openid-configuration/",
+            "/openid/v1/jwks",
+            "/openid/v1/jwks/"
+          ]
+        },
+        {
+          "verbs": [
+            "get"
+          ],
+          "non_resource_urls": [
+            "/healthz",
+            "/livez",
+            "/readyz",
+            "/version",
+            "/version/"
+          ]
+        }
+      ],
+      "rd-prod": [
+        {
+          "verbs": [
+            "create"
+          ],
+          "api_groups": [
+            "authorization.k8s.io"
+          ],
+          "resources": [
+            "selfsubjectaccessreviews",
+            "selfsubjectrulesreviews"
+          ]
+        },
+        {
+          "verbs": [
+            "create"
+          ],
+          "api_groups": [
+            "authentication.k8s.io"
+          ],
+          "resources": [
+            "selfsubjectreviews"
+          ]
+        },
+        {
+          "verbs": [
+            "get",
+            "list"
+          ],
+          "api_groups": [
+            ""
+          ],
+          "resources": [
+            "pods"
+          ]
+        },
+        {
+          "verbs": [
+            "create",
+            "get"
+          ],
+          "api_groups": [
+            ""
+          ],
+          "resources": [
+            "pods/exec"
+          ]
+        },
+        {
+          "verbs": [
+            "get"
+          ],
+          "non_resource_urls": [
+            "/healthz",
+            "/livez",
+            "/readyz",
+            "/version",
+            "/version/"
+          ]
+        },
+        {
+          "verbs": [
+            "get"
+          ],
+          "non_resource_urls": [
+            "/api",
+            "/api/*",
+            "/apis",
+            "/apis/*",
+            "/healthz",
+            "/livez",
+            "/openapi",
+            "/openapi/*",
+            "/readyz",
+            "/version",
+            "/version/"
+          ]
+        },
+        {
+          "verbs": [
+            "get"
+          ],
+          "non_resource_urls": [
+            "/.well-known/openid-configuration",
+            "/.well-known/openid-configuration/",
+            "/openid/v1/jwks",
+            "/openid/v1/jwks/"
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "namespace": "rd-foothold",
+        "resource": "configmaps",
+        "verb": "list",
+        "allowed": true,
+        "reason": "RBAC: allowed by RoleBinding \"rd-foothold-rb/rd-foothold\" of Role \"rd-foothold-role\" to ServiceAccount \"rd-foothold-sa/rd-foothold\""
+      },
+      {
+        "namespace": "rd-foothold",
+        "resource": "pods",
+        "verb": "get",
+        "allowed": true,
+        "reason": "RBAC: allowed by RoleBinding \"rd-foothold-rb/rd-foothold\" of Role \"rd-foothold-role\" to ServiceAccount \"rd-foothold-sa/rd-foothold\""
+      },
+      {
+        "namespace": "rd-foothold",
+        "resource": "pods",
+        "verb": "list",
+        "allowed": true,
+        "reason": "RBAC: allowed by RoleBinding \"rd-foothold-rb/rd-foothold\" of Role \"rd-foothold-role\" to ServiceAccount \"rd-foothold-sa/rd-foothold\""
+      },
+      {
+        "namespace": "rd-foothold",
+        "resource": "serviceaccounts",
+        "verb": "list",
+        "allowed": true,
+        "reason": "RBAC: allowed by RoleBinding \"rd-foothold-rb/rd-foothold\" of Role \"rd-foothold-role\" to ServiceAccount \"rd-foothold-sa/rd-foothold\""
+      },
+      {
+        "namespace": "rd-prod",
+        "resource": "pods",
+        "verb": "get",
+        "allowed": true,
+        "reason": "RBAC: allowed by RoleBinding \"rd-foothold-can-exec-prod/rd-prod\" of Role \"rd-prod-exec\" to ServiceAccount \"rd-foothold-sa/rd-foothold\""
+      },
+      {
+        "namespace": "rd-prod",
+        "resource": "pods",
+        "verb": "list",
+        "allowed": true,
+        "reason": "RBAC: allowed by RoleBinding \"rd-foothold-can-exec-prod/rd-prod\" of Role \"rd-prod-exec\" to ServiceAccount \"rd-foothold-sa/rd-foothold\""
+      },
+      {
+        "namespace": "rd-prod",
+        "resource": "pods",
+        "subresource": "exec",
+        "verb": "create",
+        "allowed": true,
+        "reason": "RBAC: allowed by RoleBinding \"rd-foothold-can-exec-prod/rd-prod\" of Role \"rd-prod-exec\" to ServiceAccount \"rd-foothold-sa/rd-foothold\""
+      }
+    ]
+  },
+  "cluster": {
+    "namespaces": [
+      {
+        "name": "rd-foothold"
+      }
+    ],
+    "service_accounts": [
+      {
+        "name": "default",
+        "namespace": "rd-foothold",
+        "uid": "fe71a854-6ab6-4b00-952e-ed588df89232"
+      },
+      {
+        "name": "rd-foothold-sa",
+        "namespace": "rd-foothold",
+        "uid": "e523274f-0fea-42cd-9ff7-9b6d9521fbaa",
+        "annotations": {
+          "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"ServiceAccount\",\"metadata\":{\"annotations\":{},\"name\":\"rd-foothold-sa\",\"namespace\":\"rd-foothold\"}}\n"
+        }
+      },
+      {
+        "name": "rd-reviewer",
+        "namespace": "rd-foothold",
+        "uid": "b528e495-36ee-4cb2-8207-8a35cda715c2",
+        "annotations": {
+          "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"ServiceAccount\",\"metadata\":{\"annotations\":{},\"name\":\"rd-reviewer\",\"namespace\":\"rd-foothold\"}}\n"
+        }
+      }
+    ],
+    "pods": [
+      {
+        "name": "rd-foothold",
+        "namespace": "rd-foothold",
+        "uid": "3963a484-b668-414a-b63b-897e0c74660e",
+        "service_account": "rd-foothold-sa",
+        "node_name": "c51548bce893",
+        "labels": {
+          "app": "rd-foothold"
+        },
+        "annotations": {
+          "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"annotations\":{},\"labels\":{\"app\":\"rd-foothold\"},\"name\":\"rd-foothold\",\"namespace\":\"rd-foothold\"},\"spec\":{\"containers\":[{\"command\":[\"sh\",\"-c\",\"sleep 100000\"],\"image\":\"busybox:1.36\",\"name\":\"shell\"}],\"serviceAccountName\":\"rd-foothold-sa\"}}\n"
+        },
+        "phase": "Running",
+        "containers": [
+          {
+            "name": "shell",
+            "image": "busybox:1.36"
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-7pw86",
+            "type": "projected"
+          }
+        ]
+      },
+      {
+        "name": "rd-reviewer",
+        "namespace": "rd-foothold",
+        "uid": "76804be9-5fd9-4b88-9514-ce26098884c9",
+        "service_account": "rd-reviewer",
+        "node_name": "c51548bce893",
+        "labels": {
+          "app": "rd-reviewer"
+        },
+        "annotations": {
+          "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"annotations\":{},\"labels\":{\"app\":\"rd-reviewer\"},\"name\":\"rd-reviewer\",\"namespace\":\"rd-foothold\"},\"spec\":{\"containers\":[{\"command\":[\"sh\",\"-c\",\"sleep 100000\"],\"image\":\"busybox:1.36\",\"name\":\"shell\"}],\"serviceAccountName\":\"rd-reviewer\"}}\n"
+        },
+        "phase": "Running",
+        "containers": [
+          {
+            "name": "shell",
+            "image": "busybox:1.36"
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-n74bp",
+            "type": "projected"
+          }
+        ]
+      },
+      {
+        "name": "rd-caps-only",
+        "namespace": "rd-prod",
+        "uid": "ac0e7206-1eb5-489b-9248-5c1b65561923",
+        "service_account": "rd-node-agent",
+        "node_name": "c51548bce893",
+        "labels": {
+          "app": "rd-caps-only"
+        },
+        "annotations": {
+          "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"annotations\":{},\"labels\":{\"app\":\"rd-caps-only\"},\"name\":\"rd-caps-only\",\"namespace\":\"rd-prod\"},\"spec\":{\"containers\":[{\"command\":[\"sh\",\"-c\",\"sleep 100000\"],\"image\":\"busybox:1.36\",\"name\":\"worker\",\"securityContext\":{\"allowPrivilegeEscalation\":true,\"capabilities\":{\"add\":[\"SYS_ADMIN\",\"DAC_READ_SEARCH\"]},\"privileged\":false}}],\"serviceAccountName\":\"rd-node-agent\"}}\n"
+        },
+        "phase": "Running",
+        "containers": [
+          {
+            "name": "worker",
+            "image": "busybox:1.36",
+            "allow_privilege_escalation": true,
+            "added_caps": [
+              "SYS_ADMIN",
+              "DAC_READ_SEARCH"
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-qj9jx",
+            "type": "projected"
+          }
+        ]
+      },
+      {
+        "name": "rd-node-escape",
+        "namespace": "rd-prod",
+        "uid": "0a7aa10a-0793-4f00-a05d-aa8194ee37bb",
+        "service_account": "rd-node-agent",
+        "node_name": "c51548bce893",
+        "labels": {
+          "app": "rd-node-escape"
+        },
+        "annotations": {
+          "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"annotations\":{},\"labels\":{\"app\":\"rd-node-escape\"},\"name\":\"rd-node-escape\",\"namespace\":\"rd-prod\"},\"spec\":{\"containers\":[{\"command\":[\"sh\",\"-c\",\"sleep 100000\"],\"image\":\"busybox:1.36\",\"name\":\"agent\",\"securityContext\":{\"capabilities\":{\"add\":[\"SYS_ADMIN\",\"SYS_PTRACE\"]},\"privileged\":true},\"volumeMounts\":[{\"mountPath\":\"/host\",\"name\":\"hostroot\"}]}],\"hostNetwork\":true,\"hostPID\":true,\"serviceAccountName\":\"rd-node-agent\",\"volumes\":[{\"hostPath\":{\"path\":\"/\",\"type\":\"Directory\"},\"name\":\"hostroot\"}]}}\n"
+        },
+        "phase": "Running",
+        "host_pid": true,
+        "host_network": true,
+        "containers": [
+          {
+            "name": "agent",
+            "image": "busybox:1.36",
+            "privileged": true,
+            "added_caps": [
+              "SYS_ADMIN",
+              "SYS_PTRACE"
+            ],
+            "mounted_host_paths": [
+              "/ → /host"
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "hostroot",
+            "type": "hostPath",
+            "host_path": "/",
+            "host_path_type": "Directory"
+          },
+          {
+            "name": "kube-api-access-4dfgt",
+            "type": "projected"
+          }
+        ]
+      },
+      {
+        "name": "rd-prod-api",
+        "namespace": "rd-prod",
+        "uid": "b1c90684-bebe-4a65-bb53-28b47c940f38",
+        "service_account": "rd-prod-deployer",
+        "node_name": "c51548bce893",
+        "labels": {
+          "app": "rd-prod-api"
+        },
+        "annotations": {
+          "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"annotations\":{},\"labels\":{\"app\":\"rd-prod-api\"},\"name\":\"rd-prod-api\",\"namespace\":\"rd-prod\"},\"spec\":{\"containers\":[{\"command\":[\"sh\",\"-c\",\"sleep 100000\"],\"env\":[{\"name\":\"DB_PASSWORD\",\"value\":\"Sup3rS3cret-prod-db\"},{\"name\":\"AWS_SECRET_ACCESS_KEY\",\"value\":\"wJalrXUtnFEMI-FAKE-DEMO-KEY-ONLY\"}],\"image\":\"busybox:1.36\",\"name\":\"app\"}],\"serviceAccountName\":\"rd-prod-deployer\"}}\n"
+        },
+        "phase": "Running",
+        "containers": [
+          {
+            "name": "app",
+            "image": "busybox:1.36",
+            "env_plaintext": {
+              "AWS_SECRET_ACCESS_KEY": "wJalrXUtnFEMI-FAKE-DEMO-KEY-ONLY",
+              "DB_PASSWORD": "Sup3rS3cret-prod-db"
+            }
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-dpt9f",
+            "type": "projected"
+          }
+        ]
+      },
+      {
+        "name": "rd-prod-web-5479f96d96-xvgmf",
+        "namespace": "rd-prod",
+        "uid": "6a74cae6-8a28-4c58-974d-8dc50b728ec6",
+        "service_account": "rd-prod-deployer",
+        "node_name": "c51548bce893",
+        "labels": {
+          "app": "rd-prod-web",
+          "pod-template-hash": "5479f96d96"
+        },
+        "phase": "Running",
+        "containers": [
+          {
+            "name": "web",
+            "image": "busybox:1.36"
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-9nvgp",
+            "type": "projected"
+          }
+        ],
+        "owner_refs": [
+          {
+            "kind": "ReplicaSet",
+            "name": "rd-prod-web-5479f96d96",
+            "uid": "58dd57b0-bb55-4038-b992-d7e7e9cf99b1",
+            "controller": true
+          }
+        ]
+      }
+    ],
+    "config_maps": [
+      {
+        "name": "kube-root-ca.crt",
+        "namespace": "rd-foothold",
+        "keys": [
+          "ca.crt"
+        ]
+      }
+    ],
+    "reachable_namespaces": [
+      {
+        "name": "rd-prod",
+        "via": "ssrr",
+        "rules": [
+          {
+            "verbs": [
+              "get",
+              "list"
+            ],
+            "api_groups": [
+              ""
+            ],
+            "resources": [
+              "pods"
+            ]
+          },
+          {
+            "verbs": [
+              "create",
+              "get"
+            ],
+            "api_groups": [
+              ""
+            ],
+            "resources": [
+              "pods/exec"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "degraded": [
+    {
+      "step": "list clusterrolebindings",
+      "path": "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings",
+      "status": 403,
+      "reason": "clusterrolebindings.rbac.authorization.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"clusterrolebindings\" in API group \"rbac.authorization.k8s.io\" at the cluster scope"
+    },
+    {
+      "step": "list clusterroles",
+      "path": "/apis/rbac.authorization.k8s.io/v1/clusterroles",
+      "status": 403,
+      "reason": "clusterroles.rbac.authorization.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"clusterroles\" in API group \"rbac.authorization.k8s.io\" at the cluster scope"
+    },
+    {
+      "step": "list configmaps (cluster-wide)",
+      "path": "/api/v1/configmaps",
+      "status": 403,
+      "reason": "configmaps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"configmaps\" in API group \"\" at the cluster scope"
+    },
+    {
+      "step": "list configmaps (rd-prod)",
+      "path": "/api/v1/namespaces/rd-prod/configmaps",
+      "status": 403,
+      "reason": "configmaps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"configmaps\" in API group \"\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list cronjobs (cluster-wide)",
+      "path": "/apis/batch/v1/cronjobs",
+      "status": 403,
+      "reason": "cronjobs.batch is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"cronjobs\" in API group \"batch\" at the cluster scope"
+    },
+    {
+      "step": "list cronjobs (rd-foothold)",
+      "path": "/apis/batch/v1/namespaces/rd-foothold/cronjobs",
+      "status": 403,
+      "reason": "cronjobs.batch is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"cronjobs\" in API group \"batch\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list cronjobs (rd-prod)",
+      "path": "/apis/batch/v1/namespaces/rd-prod/cronjobs",
+      "status": 403,
+      "reason": "cronjobs.batch is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"cronjobs\" in API group \"batch\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list customresourcedefinitions",
+      "path": "/apis/apiextensions.k8s.io/v1/customresourcedefinitions",
+      "status": 403,
+      "reason": "customresourcedefinitions.apiextensions.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"customresourcedefinitions\" in API group \"apiextensions.k8s.io\" at the cluster scope"
+    },
+    {
+      "step": "list daemonsets (cluster-wide)",
+      "path": "/apis/apps/v1/daemonsets",
+      "status": 403,
+      "reason": "daemonsets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"daemonsets\" in API group \"apps\" at the cluster scope"
+    },
+    {
+      "step": "list daemonsets (rd-foothold)",
+      "path": "/apis/apps/v1/namespaces/rd-foothold/daemonsets",
+      "status": 403,
+      "reason": "daemonsets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"daemonsets\" in API group \"apps\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list daemonsets (rd-prod)",
+      "path": "/apis/apps/v1/namespaces/rd-prod/daemonsets",
+      "status": 403,
+      "reason": "daemonsets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"daemonsets\" in API group \"apps\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list deployments (cluster-wide)",
+      "path": "/apis/apps/v1/deployments",
+      "status": 403,
+      "reason": "deployments.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"deployments\" in API group \"apps\" at the cluster scope"
+    },
+    {
+      "step": "list deployments (rd-foothold)",
+      "path": "/apis/apps/v1/namespaces/rd-foothold/deployments",
+      "status": 403,
+      "reason": "deployments.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"deployments\" in API group \"apps\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list deployments (rd-prod)",
+      "path": "/apis/apps/v1/namespaces/rd-prod/deployments",
+      "status": 403,
+      "reason": "deployments.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"deployments\" in API group \"apps\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list jobs (cluster-wide)",
+      "path": "/apis/batch/v1/jobs",
+      "status": 403,
+      "reason": "jobs.batch is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"jobs\" in API group \"batch\" at the cluster scope"
+    },
+    {
+      "step": "list jobs (rd-foothold)",
+      "path": "/apis/batch/v1/namespaces/rd-foothold/jobs",
+      "status": 403,
+      "reason": "jobs.batch is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"jobs\" in API group \"batch\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list jobs (rd-prod)",
+      "path": "/apis/batch/v1/namespaces/rd-prod/jobs",
+      "status": 403,
+      "reason": "jobs.batch is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"jobs\" in API group \"batch\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list mutatingwebhookconfigurations",
+      "path": "/apis/admissionregistration.k8s.io/v1/mutatingwebhookconfigurations",
+      "status": 403,
+      "reason": "mutatingwebhookconfigurations.admissionregistration.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"mutatingwebhookconfigurations\" in API group \"admissionregistration.k8s.io\" at the cluster scope"
+    },
+    {
+      "step": "list namespaces",
+      "path": "/api/v1/namespaces",
+      "status": 403,
+      "reason": "namespaces is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"namespaces\" in API group \"\" at the cluster scope"
+    },
+    {
+      "step": "list nodes",
+      "path": "/api/v1/nodes",
+      "status": 403,
+      "reason": "nodes is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"nodes\" in API group \"\" at the cluster scope"
+    },
+    {
+      "step": "list pods (cluster-wide)",
+      "path": "/api/v1/pods",
+      "status": 403,
+      "reason": "pods is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"pods\" in API group \"\" at the cluster scope"
+    },
+    {
+      "step": "list replicasets (cluster-wide)",
+      "path": "/apis/apps/v1/replicasets",
+      "status": 403,
+      "reason": "replicasets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"replicasets\" in API group \"apps\" at the cluster scope"
+    },
+    {
+      "step": "list replicasets (rd-foothold)",
+      "path": "/apis/apps/v1/namespaces/rd-foothold/replicasets",
+      "status": 403,
+      "reason": "replicasets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"replicasets\" in API group \"apps\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list replicasets (rd-prod)",
+      "path": "/apis/apps/v1/namespaces/rd-prod/replicasets",
+      "status": 403,
+      "reason": "replicasets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"replicasets\" in API group \"apps\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list rolebindings (cluster-wide)",
+      "path": "/apis/rbac.authorization.k8s.io/v1/rolebindings",
+      "status": 403,
+      "reason": "rolebindings.rbac.authorization.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"rolebindings\" in API group \"rbac.authorization.k8s.io\" at the cluster scope"
+    },
+    {
+      "step": "list rolebindings (rd-foothold)",
+      "path": "/apis/rbac.authorization.k8s.io/v1/namespaces/rd-foothold/rolebindings",
+      "status": 403,
+      "reason": "rolebindings.rbac.authorization.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"rolebindings\" in API group \"rbac.authorization.k8s.io\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list rolebindings (rd-prod)",
+      "path": "/apis/rbac.authorization.k8s.io/v1/namespaces/rd-prod/rolebindings",
+      "status": 403,
+      "reason": "rolebindings.rbac.authorization.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"rolebindings\" in API group \"rbac.authorization.k8s.io\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list roles (cluster-wide)",
+      "path": "/apis/rbac.authorization.k8s.io/v1/roles",
+      "status": 403,
+      "reason": "roles.rbac.authorization.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"roles\" in API group \"rbac.authorization.k8s.io\" at the cluster scope"
+    },
+    {
+      "step": "list roles (rd-foothold)",
+      "path": "/apis/rbac.authorization.k8s.io/v1/namespaces/rd-foothold/roles",
+      "status": 403,
+      "reason": "roles.rbac.authorization.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"roles\" in API group \"rbac.authorization.k8s.io\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list roles (rd-prod)",
+      "path": "/apis/rbac.authorization.k8s.io/v1/namespaces/rd-prod/roles",
+      "status": 403,
+      "reason": "roles.rbac.authorization.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"roles\" in API group \"rbac.authorization.k8s.io\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list secrets (cluster-wide)",
+      "path": "/api/v1/secrets",
+      "status": 403,
+      "reason": "secrets is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"secrets\" in API group \"\" at the cluster scope"
+    },
+    {
+      "step": "list secrets (rd-foothold)",
+      "path": "/api/v1/namespaces/rd-foothold/secrets",
+      "status": 403,
+      "reason": "secrets is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"secrets\" in API group \"\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list secrets (rd-prod)",
+      "path": "/api/v1/namespaces/rd-prod/secrets",
+      "status": 403,
+      "reason": "secrets is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"secrets\" in API group \"\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list serviceaccounts (cluster-wide)",
+      "path": "/api/v1/serviceaccounts",
+      "status": 403,
+      "reason": "serviceaccounts is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"serviceaccounts\" in API group \"\" at the cluster scope"
+    },
+    {
+      "step": "list serviceaccounts (rd-prod)",
+      "path": "/api/v1/namespaces/rd-prod/serviceaccounts",
+      "status": 403,
+      "reason": "serviceaccounts is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"serviceaccounts\" in API group \"\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list statefulsets (cluster-wide)",
+      "path": "/apis/apps/v1/statefulsets",
+      "status": 403,
+      "reason": "statefulsets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"statefulsets\" in API group \"apps\" at the cluster scope"
+    },
+    {
+      "step": "list statefulsets (rd-foothold)",
+      "path": "/apis/apps/v1/namespaces/rd-foothold/statefulsets",
+      "status": 403,
+      "reason": "statefulsets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"statefulsets\" in API group \"apps\" in the namespace \"rd-foothold\""
+    },
+    {
+      "step": "list statefulsets (rd-prod)",
+      "path": "/apis/apps/v1/namespaces/rd-prod/statefulsets",
+      "status": 403,
+      "reason": "statefulsets.apps is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"statefulsets\" in API group \"apps\" in the namespace \"rd-prod\""
+    },
+    {
+      "step": "list validatingwebhookconfigurations",
+      "path": "/apis/admissionregistration.k8s.io/v1/validatingwebhookconfigurations",
+      "status": 403,
+      "reason": "validatingwebhookconfigurations.admissionregistration.k8s.io is forbidden: User \"system:serviceaccount:rd-foothold:rd-foothold-sa\" cannot list resource \"validatingwebhookconfigurations\" in API group \"admissionregistration.k8s.io\" at the cluster scope"
+    }
+  ],
+  "notes": [
+    "namespace discovery: 553 candidate names probed (wordlist of 111 plus names derived from this pod's own namespace convention); 1 reachable. Probed with SelfSubjectRulesReview, which every identity may call, so there are no permission-shaped false positives. A 403 on an object read is DISCARDED as evidence: measured on this cluster, a nonexistent namespace answers 403 exactly like a real one, because RBAC runs before the object lookup. These namespaces were REACHED, not listed — one that exists but this identity cannot touch is invisible here.",
+    "61 access reviews were sent (40 checks × namespaces, cluster-scoped once); 7 came back allowed. Only allowed answers are kept — a wall of \"no\" would bury them."
+  ]
+}

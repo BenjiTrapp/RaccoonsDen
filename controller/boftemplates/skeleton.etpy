@@ -1,0 +1,15 @@
+// skeleton.etpy — blank Entropia BOF starter.
+//
+// Entropia (entropykit/entropia) compiles this to a COFF BOF with per-build
+// polymorphism. Needs the `entc` toolchain on the operator host:
+//
+//   entc compile skeleton.etpy --type=bof --opsec=all --seed=random
+//
+// The entry point is go(args, len), mirroring the C ABI. Reference the Beacon
+// API directly (BeaconPrintf/BeaconOutput) and Win32 modules as Kernel32.X /
+// Advapi32.X / Ntdll.X.
+use bof;
+
+fn go(args: char*, len: int) -> void {
+    BeaconPrintf(CALLBACK_OUTPUT, "skeleton entropia BOF running");
+}

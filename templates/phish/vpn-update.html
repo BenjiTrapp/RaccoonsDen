@@ -1,0 +1,21 @@
+<!-- Meta: subject=VPN-Client-Update {{.Version}} erforderlich -->
+<!-- Meta: vars=CompanyName,Version,DownloadLink,ITContact -->
+<html>
+<body style="font-family: 'Segoe UI', Arial, sans-serif; color: #333; margin:0; background:#f3f2f1;">
+<table width="600" cellpadding="0" cellspacing="0" style="margin: 0 auto; background:#ffffff;">
+  <tr><td style="background: #107c10; padding: 20px; color: white;">
+      <h2 style="margin:0;">{{.CompanyName}} IT</h2>
+  </td></tr>
+  <tr><td style="padding: 30px;">
+      <p>Aufgrund einer sicherheitsrelevanten Aktualisierung müssen alle
+         Mitarbeitenden den VPN-Client auf Version <strong>{{.Version}}</strong>
+         aktualisieren. Ältere Versionen verlieren in Kürze die Verbindung zum
+         Unternehmensnetz.</p>
+      <p style="text-align: center; margin: 30px 0;">
+          <a href="{{.DownloadLink}}" style="background: #107c10; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px;">Update herunterladen</a>
+      </p>
+      <p style="color: #666; font-size: 12px;">Bei Problemen wenden Sie sich an {{.ITContact}}.</p>
+  </td></tr>
+</table>
+</body>
+</html>

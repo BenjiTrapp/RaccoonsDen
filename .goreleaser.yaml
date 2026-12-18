@@ -1,0 +1,147 @@
+version: 2
+project_name: raccoons-den
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  # Agent is no longer released as a standalone binary.
+  # It is generated at runtime by kitgen with the operator's public key.
+
+  - id: controller
+    gobinary: scripts/build/garble-build.sh
+    main: ./controller
+    binary: controller
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w
+
+  - id: demo
+    gobinary: scripts/build/garble-build.sh
+    main: ./cmd/demo
+    binary: demo
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w
+
+  # kitgen is built via `make kitgen` in the release workflow, not by GoReleaser,
+  # because it requires a two-phase build (download toolchain -> vendor -> embed -> build).
+  # The release workflow attaches kitgen binaries to the GitHub release separately.
+
+archives:
+  - format: tar.gz
+    name_template: >-
+      {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        format: zip
+
+# OS packages (.deb / .rpm) for the controller. Pure-Go via nfpm — no docker
+# needed. GoReleaser only feeds it the linux builds; darwin/windows are skipped
+# automatically. kitgen is intentionally excluded (it is a two-phase toolchain
+# build attached to the release separately).
+nfpms:
+  - id: controller-pkg
+    package_name: raccoons-den-controller
+    ids:
+      - controller
+    vendor: raccoons-den
+    homepage: https://github.com/BenjiTrapp/raccoons-den
+    maintainer: raccoons-den <noreply@users.noreply.github.com>
+    description: |-
+      Raccoon's Den controller — operator-side control plane for the authorized
+      red-team P2P C2 mesh (web UI, file browser, mesh bootstrap). Provide
+      secrets via the environment ($MESH_PSK, ...), never on argv. Authorized
+      security testing only.
+    license: GPL-3.0-or-later
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+    file_name_template: >-
+      {{ .PackageName }}_{{ .Version }}_{{ .Arch }}
+
+# Per-arch container images for the controller, stitched into one multi-arch
+# manifest below. Requires QEMU + buildx + a GHCR login in the release workflow;
+# `docker build`/push only fire on a real (non-snapshot) release.
+dockers:
+  - id: controller-amd64
+    goos: linux
+    goarch: amd64
+    ids:
+      - controller
+    dockerfile: Dockerfile
+    use: buildx
+    image_templates:
+      - "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}-amd64"
+      - "ghcr.io/benjitrapp/raccoons-den:latest-amd64"
+    build_flag_templates:
+      - "--platform=linux/amd64"
+      - "--label=org.opencontainers.image.title={{ .ProjectName }}"
+      - "--label=org.opencontainers.image.version={{ .Version }}"
+      - "--label=org.opencontainers.image.revision={{ .FullCommit }}"
+      - "--label=org.opencontainers.image.source=https://github.com/BenjiTrapp/raccoons-den"
+      - "--label=org.opencontainers.image.licenses=GPL-3.0-or-later"
+  - id: controller-arm64
+    goos: linux
+    goarch: arm64
+    ids:
+      - controller
+    dockerfile: Dockerfile
+    use: buildx
+    image_templates:
+      - "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}-arm64"
+      - "ghcr.io/benjitrapp/raccoons-den:latest-arm64"
+    build_flag_templates:
+      - "--platform=linux/arm64"
+      - "--label=org.opencontainers.image.title={{ .ProjectName }}"
+      - "--label=org.opencontainers.image.version={{ .Version }}"
+      - "--label=org.opencontainers.image.revision={{ .FullCommit }}"
+      - "--label=org.opencontainers.image.source=https://github.com/BenjiTrapp/raccoons-den"
+      - "--label=org.opencontainers.image.licenses=GPL-3.0-or-later"
+
+docker_manifests:
+  - name_template: "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}"
+    image_templates:
+      - "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}-amd64"
+      - "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}-arm64"
+  - name_template: "ghcr.io/benjitrapp/raccoons-den:latest"
+    image_templates:
+      - "ghcr.io/benjitrapp/raccoons-den:latest-amd64"
+      - "ghcr.io/benjitrapp/raccoons-den:latest-arm64"
+
+checksum:
+  name_template: "checksums.txt"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

@@ -1,0 +1,56 @@
+title: Ephemeral GitHub Codespace Provisioned as Egress Hop (GitHub Audit)
+id: 9c4d1e07-5a62-4f38-b0d1-7e3a9c2f4b16
+status: experimental
+description: |
+  Detects the PROVISIONING footprint of the operator-side egress-IP rotator's
+  GitHub Codespaces backend (pkg/egress/codespaces.go, controller `egress
+  --provider codespaces`) inside the operator's OWN GitHub org/enterprise audit
+  log. This is the honest counterpart to a limitation the tool surfaces itself
+  (`egress gaps`): "GitHub PUBLISHES its Codespaces egress ranges and can flag/kill
+  abusive codespaces; provisioning is logged in the operator's own audit trail."
+
+  THE SIGNAL (stateless, what this rule keys on):
+    A `codespaces.create` action. The tool creates one codespace per requested geo
+    via `POST /user/codespaces`, then tunnels a local SOCKS5 exit into it over SSH
+    (ssh -D via the gh CLI) so operator tooling egresses from GitHub's Codespaces
+    IP pool. A short-lived codespace created against a repo, opened, and deleted
+    minutes later is the cheap marker.
+
+  THE STRONGER SIGNAL (NOT expressible in stateless Sigma — called out honestly):
+    The SAME actor creating MANY codespaces across DIFFERENT geos (location field:
+    EuropeWest / UsEast / UsWest / SoutheastAsia / AustraliaCentral) in a short
+    window, each followed shortly by `codespaces.destroy`. That multi-geo fan-out +
+    rapid churn is the true tell and is a BEHAVIORAL correlation — join on
+    actor + org across `data` (location/geo) within minutes in your SIEM.
+
+  TARGET-SIDE EQUIVALENT (different logsource, not in this rule):
+    Sensitive-endpoint hits whose source IPs fall in GitHub's PUBLISHED Codespaces
+    ranges (GET https://api.github.com/meta → .actions / codespaces netblocks) —
+    the same shape as egress_rotator_inbound_cloud_ips.yml for the cloud providers.
+references:
+  - pkg/egress/codespaces.go
+  - controller/egress.go
+  - detection/sigma/egress_rotator_provisioning.yml
+  - detection/sigma/egress_rotator_inbound_cloud_ips.yml
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://attack.mitre.org/techniques/T1583/003/   # Acquire Infrastructure: Virtual Private Server
+  - https://attack.mitre.org/techniques/T1090/        # Proxy
+author: raccoons-den (paired detection)
+date: 2026/09/22
+logsource:
+  product: github
+  service: audit
+detection:
+  create_codespace:
+    action: 'codespaces.create'
+  condition: create_codespace
+falsepositives:
+  - Legitimate developer use of Codespaces (baseline actors who routinely spin up
+    codespaces; the tell is many short-lived codespaces across multiple geos by one
+    actor, followed by destroy).
+level: low
+tags:
+  - attack.command_and_control
+  - attack.t1090
+  - attack.resource_development
+  - attack.t1583.003

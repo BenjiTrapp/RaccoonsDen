@@ -1,0 +1,44 @@
+\section{Tactics, Techniques and Procedures}
+
+This chapter maps the engagement to the MITRE ATT\&CK matrix for enterprise.
+Every technique named here was exercised during the testing phase; the numbers
+are counts of \emph{actions taken}, with the two honesty constraints stated in
+the methodology chapter --- a tag means an action corresponds to the technique,
+not that it succeeded or went unseen.
+
+\input{generated/ttps}
+
+\subsection{Procedures in context}
+
+The table says \emph{what}. This is the \emph{how}, for the three tactics that
+carried this engagement.
+
+\textbf{Initial access.} Access came through an internal phishing mail
+\cite{T1534}, not an external one. That is the decisive difference: a mail sent
+through the internal relay passes neither SPF nor DMARC checks and carries no
+external-sender banner. For the defence it means a control at the perimeter
+cannot see this path --- detection has to start from the behaviour of the
+receiving system, not from the origin of the mail.
+
+\textbf{Credential access.} Two routes were attempted, and the difference
+between them is the most important technical statement in this report. Access to
+the logon service's memory \cite{T1003.001} is loud, and it was detected.
+Requesting Kerberos service tickets \cite{T1558.003} is an ordinary directory
+operation that any authenticated user may perform, and is barely
+distinguishable from legitimate traffic. That the second route worked while the
+first was blocked is not a gap in the EDR --- it follows from password quality
+being the only effective control at that point. The third variant, credentials
+in a file \cite{T1552.001}, needed no attack at all: the file was readable.
+
+\textbf{Lateral movement and command and control.} Movement ran over SMB with
+valid credentials \cite{T1021.002} --- that is, as an ordinary administrative
+connection, which stands out in logs only by its origin and timing, not by its
+content. The back channel ran over HTTPS to a CDN-fronted endpoint
+\cite{T1071.001, T1090.004} and went unnoticed for six days. Both are cases
+where an allowlist achieves more than a signature.
+
+\textbf{Not in the table.} Discovery techniques \cite{T1033, T1082} make up the
+largest share of the action counts, and that is misleading if the numbers are
+read as weighting. They are cheap, they run often and they contribute nothing to
+the outcome --- they are in the table because they were logged, not because they
+mattered.

@@ -1,0 +1,436 @@
+{
+  "note": "Conformance vectors for `persist install|remove|status` (pkg/command/persist.go). NORMATIVE: an implementation is correct when it sanitizes every `sanitize` case to the same string, produces every `paths` entry for the given $HOME, renders every `units`, `plists` and `windows_run_commands` case byte for byte, and answers with the `replies` strings. sanitizeArgsFrom IS THE CENTRE OF THIS FILE: its output is written into a systemd unit, a launchd plist and a scheduled task, where it survives on disk for the engagement and is readable by anybody who can read the file. A `--psk` that survived redaction is the whole mesh. A SENSITIVE FLAG TAKES ITS VALUE WITH IT — a port that dropped only the flag would leave the secret as a bare positional argument. THE MATCH IS EXACT OR `=`-PREFIXED AND NOT A SUBSTRING, so `--pskfile /tmp/k` and `--passphrase=SECRET` are both KEPT: measured gaps, recorded rather than silently fixed, because widening the list changes what every Go rascal writes and that is the operator's decision and not a port's. A SENSITIVE FLAG WITH NO VALUE EATS THE NEXT TOKEN, so `--psk --listen 4001` becomes `4001`. The comparison is case-INSENSITIVE and the output is NOT lower-cased. THE TWO HOME FALLBACKS DIFFER: Linux falls back to `/root` and macOS to `/var/root`, each being root's home on its own platform. darwinPlistContent DOES NOT XML-ESCAPE: `\u0026` and `\u003c` go through raw and produce a plist that is not valid XML. Recorded rather than fixed, because the failure is LOUD — launchctl refuses the job and darwinInstall says so instead of claiming an active agent — and because escaping would change the bytes every Go rascal writes. TWO RENDERINGS END IN A TRAILING SPACE when there are no arguments (the unit's ExecStart and the Windows run command), which is what the format strings produce and which a port that trimmed would get wrong. `remove` ANSWERS \"persistence removed\" ON ALL THREE PLATFORMS and ignores every error on the way: a removal must leave as little as it can even when half the steps fail. THE WINDOWS PATH IS DECLARED AND NOT COMPUTED, because filepath.Join uses the HOST separator; it is machine-checked only when these tests run on Windows. WHAT THIS FILE DOES NOT DEFINE: whether an install SUCCEEDS, which is host state; the launchctl bootstrap-then-legacy-load fallback and the method string it reports; the OPSEC warning appended to a successful darwin install, which is prose checked separately; and the parameterised apply/revert/verify family, which is its own file. Regenerate with: go test ./pkg/command/ -run TestPersistInstallVectorsFileIsCurrent -update-install",
+  "constants": {
+    "darwin_binary_name": "SoftwareUpdateAgent",
+    "darwin_label": "com.softwareupdate.agent",
+    "darwin_opsec_warning": "\n⚠ OpSec: the copied binary keeps its ORIGINAL code signature (likely unsigned/ad-hoc). An unsigned LaunchAgent target is itself an IOC on modern macOS and may be blocked or logged when spawned — ad-hoc-sign it. The label, install path and binary name are fixed defaults (correlatable across deployments) and are visible in the plist; override them per engagement. A LaunchDaemon (root, boot-time) was NOT used — this is a user agent (no root).",
+    "darwin_vendor_dir": "SoftwareUpdate",
+    "error_prefixes": {
+      "launchctl_refused": "plist written to ",
+      "mkdir": "mkdir: ",
+      "mkdir_plist_dir": "mkdir plist dir: ",
+      "mkdir_unit_dir": "mkdir unit dir: ",
+      "read_self": "read self: ",
+      "self": "cannot locate self: ",
+      "task_create": "schtasks create: ",
+      "write_plist": "write plist: ",
+      "write_target": "write target: ",
+      "write_unit": "write unit: "
+    },
+    "goos_covered": [
+      "darwin",
+      "linux",
+      "windows"
+    ],
+    "launchctl_methods": [
+      "bootstrap gui/\u003cuid\u003e",
+      "load -w (legacy)"
+    ],
+    "linux_binary_name": "dbus-broker",
+    "linux_install_dir": "/var/lib/.dbus",
+    "linux_service_name": "dbus-session-bridge",
+    "match_case_folded": true,
+    "match_is_substring": false,
+    "modes": {
+      "install_dir": "0755",
+      "plist_file": "0644",
+      "target_binary": "0755",
+      "unit_file": "0644"
+    },
+    "output_case_folded": false,
+    "plist_xml_escaped": false,
+    "removed_reply": "persistence removed",
+    "sensitive_flags": [
+      "--psk",
+      "-psk",
+      "--key",
+      "-key",
+      "--secret",
+      "-secret",
+      "--token",
+      "-token",
+      "--password",
+      "-password",
+      "--pass",
+      "-pass",
+      "--hash",
+      "-hash"
+    ],
+    "supported_os": [
+      "linux",
+      "darwin",
+      "windows"
+    ],
+    "windows_binary_name": "GoogleUpdate.exe",
+    "windows_install_dir": "C:\\ProgramData\\Google\\Update",
+    "windows_run_key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+    "windows_task_name": "ChromeUpdateCheck"
+  },
+  "sanitize": [
+    {
+      "name": "nothing",
+      "args": null,
+      "want": "",
+      "why": "no arguments is the empty string, not a space"
+    },
+    {
+      "name": "ordinary-args-survive",
+      "args": [
+        "--listen",
+        "4001",
+        "--relay",
+        "x"
+      ],
+      "want": "--listen 4001 --relay x",
+      "why": "the args are rejoined with single spaces, whatever separated them originally"
+    },
+    {
+      "name": "space-form",
+      "args": [
+        "--psk",
+        "SECRET"
+      ],
+      "want": "",
+      "why": "THE FLAG TAKES ITS VALUE WITH IT. A port that dropped only the flag would leave SECRET in the unit as a bare positional argument"
+    },
+    {
+      "name": "equals-form",
+      "args": [
+        "--psk=SECRET"
+      ],
+      "want": "",
+      "why": "and the =value form goes whole"
+    },
+    {
+      "name": "single-dash",
+      "args": [
+        "-psk",
+        "SECRET"
+      ],
+      "want": "",
+      "why": "both spellings are listed, because Go's own flag package accepts both"
+    },
+    {
+      "name": "uppercase-flag",
+      "args": [
+        "--PSK",
+        "SECRET"
+      ],
+      "want": "",
+      "why": "the comparison is case-INSENSITIVE"
+    },
+    {
+      "name": "mixed-case-equals",
+      "args": [
+        "--Key=ABC",
+        "--keep",
+        "yes"
+      ],
+      "want": "--keep yes",
+      "why": "`--Key=ABC` is dropped and `--keep` is NOT — `keep` is not a listed flag, and a port matching on a prefix of the name would redact it"
+    },
+    {
+      "name": "kept-args-keep-their-case",
+      "args": [
+        "--Listen",
+        "4001"
+      ],
+      "want": "--Listen 4001",
+      "why": "THE OUTPUT IS NOT LOWER-CASED, only the comparison is. A port that emitted the folded string would rewrite an operator's own paths"
+    },
+    {
+      "name": "every-sensitive-flag",
+      "args": [
+        "--psk",
+        "a",
+        "--key",
+        "b",
+        "--secret",
+        "c",
+        "--token",
+        "d",
+        "--password",
+        "e",
+        "--pass",
+        "f",
+        "--hash",
+        "g",
+        "--keep",
+        "yes"
+      ],
+      "want": "--keep yes",
+      "why": "all seven families, each taking its value, and one ordinary flag surviving"
+    },
+    {
+      "name": "sensitive-flag-last",
+      "args": [
+        "--listen",
+        "4001",
+        "--psk"
+      ],
+      "want": "--listen 4001",
+      "why": "a trailing sensitive flag with no value drops cleanly rather than panicking"
+    },
+    {
+      "name": "no-value-eats-the-next-flag",
+      "args": [
+        "--psk",
+        "--listen",
+        "4001"
+      ],
+      "want": "4001",
+      "why": "MEASURED, AND SURPRISING: the skip is unconditional, so `--listen` is consumed as the psk's value and only `4001` survives. A port that checked whether the next token looks like a flag would write a DIFFERENT unit"
+    },
+    {
+      "name": "prefix-is-not-enough",
+      "args": [
+        "--pskfile",
+        "/tmp/k"
+      ],
+      "want": "--pskfile /tmp/k",
+      "why": "MEASURED GAP: `--pskfile` neither equals a listed flag nor starts with one followed by `=`, so it and its value are KEPT. The path to a key file is not the key, so this is defensible — but it is recorded, because a port that redacted it would diverge"
+    },
+    {
+      "name": "passphrase-is-not-redacted",
+      "args": [
+        "--passphrase=SECRET"
+      ],
+      "want": "--passphrase=SECRET",
+      "why": "MEASURED GAP, AND THE ONE THAT MATTERS: the list carries `--pass` and `--password`, and `--passphrase=` matches neither. A secret passed this way reaches the unit file. Recorded here rather than silently fixed, because widening the list changes what every Go rascal writes and that is a decision for the operator, not for a port"
+    },
+    {
+      "name": "value-that-looks-like-a-flag",
+      "args": [
+        "--token=--not-a-flag"
+      ],
+      "want": "",
+      "why": "the =form does not care what the value looks like"
+    },
+    {
+      "name": "positional-args-survive",
+      "args": [
+        "serve",
+        "--listen",
+        "4001"
+      ],
+      "want": "serve --listen 4001",
+      "why": "a subcommand is not a flag and is kept where it was"
+    }
+  ],
+  "homes": [
+    {
+      "goos": "linux",
+      "fallback": "/root",
+      "why": "root's home on Linux. linuxUnitPath falls back to it when $HOME is unset, which is the case for a service started without a login session"
+    },
+    {
+      "goos": "darwin",
+      "fallback": "/var/root",
+      "why": "AND IT IS A DIFFERENT PATH: root's home on macOS is /var/root, not /root. A port that used one fallback for both platforms would write to a directory that does not exist on the other"
+    }
+  ],
+  "paths": [
+    {
+      "goos": "linux",
+      "home": "/home/op",
+      "kind": "unit",
+      "path": "/home/op/.config/systemd/user/dbus-session-bridge.service",
+      "why": "the unit lives under the user's own config, so no root is needed"
+    },
+    {
+      "goos": "linux",
+      "home": "/home/op",
+      "kind": "binary",
+      "path": "/var/lib/.dbus/dbus-broker",
+      "why": "the binary does NOT: /var/lib/.dbus is system-wide and the leading dot hides it from a casual ls"
+    },
+    {
+      "goos": "darwin",
+      "home": "/home/op",
+      "kind": "plist",
+      "path": "/home/op/Library/LaunchAgents/com.softwareupdate.agent.plist",
+      "why": "a user LaunchAgent, not a LaunchDaemon — no root"
+    },
+    {
+      "goos": "darwin",
+      "home": "/home/op",
+      "kind": "binary",
+      "path": "/home/op/Library/Application Support/SoftwareUpdate/SoftwareUpdateAgent",
+      "why": "under Application Support, with a NON-hidden vendor directory: a hidden one is itself an anomaly there"
+    },
+    {
+      "goos": "linux",
+      "home": "",
+      "kind": "unit",
+      "path": "/root/.config/systemd/user/dbus-session-bridge.service",
+      "why": "the /root fallback, in the path it produces"
+    },
+    {
+      "goos": "darwin",
+      "home": "",
+      "kind": "plist",
+      "path": "/var/root/Library/LaunchAgents/com.softwareupdate.agent.plist",
+      "why": "and the /var/root one"
+    },
+    {
+      "goos": "linux",
+      "home": "/",
+      "kind": "unit",
+      "path": "/.config/systemd/user/dbus-session-bridge.service",
+      "why": "HOME=/ — filepath.Join Cleans, so this is /.config/... and not //.config/..., and the locator is a ledger key"
+    },
+    {
+      "goos": "darwin",
+      "home": "/",
+      "kind": "plist",
+      "path": "/Library/LaunchAgents/com.softwareupdate.agent.plist",
+      "why": "the same on darwin: /Library/LaunchAgents/... with one separator"
+    },
+    {
+      "goos": "darwin",
+      "home": "/",
+      "kind": "binary",
+      "path": "/Library/Application Support/SoftwareUpdate/SoftwareUpdateAgent",
+      "why": "and the install dir it is built from, which the revert path also joins"
+    },
+    {
+      "goos": "windows",
+      "home": "",
+      "kind": "binary",
+      "path": "C:\\ProgramData\\Google\\Update\\GoogleUpdate.exe",
+      "why": "DECLARED, not computed: filepath.Join uses the HOST separator, so this vector built on a Unix host would carry a forward slash. Checked for real only when this test runs on Windows"
+    }
+  ],
+  "units": [
+    {
+      "name": "with-args",
+      "target": "/var/lib/.dbus/dbus-broker",
+      "args": "--listen 4001",
+      "text": "[Unit]\nDescription=D-Bus Session Bridge\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=/var/lib/.dbus/dbus-broker --listen 4001\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n",
+      "why": "the ordinary unit. ExecStart carries the sanitized args VERBATIM, which is why the redaction matters"
+    },
+    {
+      "name": "no-args",
+      "target": "/var/lib/.dbus/dbus-broker",
+      "args": "",
+      "text": "[Unit]\nDescription=D-Bus Session Bridge\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=/var/lib/.dbus/dbus-broker \nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n",
+      "why": "with nothing to pass, ExecStart ends in a TRAILING SPACE. Recorded because it is what Go's format string produces and a port that trimmed it would write a different file"
+    }
+  ],
+  "plists": [
+    {
+      "name": "with-args",
+      "label": "com.softwareupdate.agent",
+      "target": "/x/SoftwareUpdateAgent",
+      "args": [
+        "--listen",
+        "4001"
+      ],
+      "text": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\"\n  \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n  \u003ckey\u003eLabel\u003c/key\u003e\n  \u003cstring\u003ecom.softwareupdate.agent\u003c/string\u003e\n  \u003ckey\u003eProgramArguments\u003c/key\u003e\n  \u003carray\u003e\n    \u003cstring\u003e/x/SoftwareUpdateAgent\u003c/string\u003e\n    \u003cstring\u003e--listen\u003c/string\u003e\n    \u003cstring\u003e4001\u003c/string\u003e\n  \u003c/array\u003e\n  \u003ckey\u003eRunAtLoad\u003c/key\u003e\n  \u003ctrue/\u003e\n  \u003ckey\u003eKeepAlive\u003c/key\u003e\n  \u003ctrue/\u003e\n  \u003ckey\u003eStandardErrorPath\u003c/key\u003e\n  \u003cstring\u003e/dev/null\u003c/string\u003e\n  \u003ckey\u003eStandardOutPath\u003c/key\u003e\n  \u003cstring\u003e/dev/null\u003c/string\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "why": "the ordinary plist: the target is the FIRST ProgramArguments element"
+    },
+    {
+      "name": "no-args",
+      "label": "com.softwareupdate.agent",
+      "target": "/x/SoftwareUpdateAgent",
+      "args": null,
+      "text": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\"\n  \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n  \u003ckey\u003eLabel\u003c/key\u003e\n  \u003cstring\u003ecom.softwareupdate.agent\u003c/string\u003e\n  \u003ckey\u003eProgramArguments\u003c/key\u003e\n  \u003carray\u003e\n    \u003cstring\u003e/x/SoftwareUpdateAgent\u003c/string\u003e\n  \u003c/array\u003e\n  \u003ckey\u003eRunAtLoad\u003c/key\u003e\n  \u003ctrue/\u003e\n  \u003ckey\u003eKeepAlive\u003c/key\u003e\n  \u003ctrue/\u003e\n  \u003ckey\u003eStandardErrorPath\u003c/key\u003e\n  \u003cstring\u003e/dev/null\u003c/string\u003e\n  \u003ckey\u003eStandardOutPath\u003c/key\u003e\n  \u003cstring\u003e/dev/null\u003c/string\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "why": "with no args the array holds the target alone, and the indentation does not change"
+    },
+    {
+      "name": "unescaped-ampersand",
+      "label": "com.x",
+      "target": "/tmp/a\u0026b",
+      "args": [
+        "a\u003cb\u003ec"
+      ],
+      "text": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003c!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\"\n  \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"\u003e\n\u003cplist version=\"1.0\"\u003e\n\u003cdict\u003e\n  \u003ckey\u003eLabel\u003c/key\u003e\n  \u003cstring\u003ecom.x\u003c/string\u003e\n  \u003ckey\u003eProgramArguments\u003c/key\u003e\n  \u003carray\u003e\n    \u003cstring\u003e/tmp/a\u0026b\u003c/string\u003e\n    \u003cstring\u003ea\u003cb\u003ec\u003c/string\u003e\n  \u003c/array\u003e\n  \u003ckey\u003eRunAtLoad\u003c/key\u003e\n  \u003ctrue/\u003e\n  \u003ckey\u003eKeepAlive\u003c/key\u003e\n  \u003ctrue/\u003e\n  \u003ckey\u003eStandardErrorPath\u003c/key\u003e\n  \u003cstring\u003e/dev/null\u003c/string\u003e\n  \u003ckey\u003eStandardOutPath\u003c/key\u003e\n  \u003cstring\u003e/dev/null\u003c/string\u003e\n\u003c/dict\u003e\n\u003c/plist\u003e\n",
+      "why": "MEASURED: THERE IS NO XML ESCAPING. `\u0026` and `\u003c` go through raw, producing a plist that is not valid XML. It is recorded rather than fixed because the failure is LOUD — launchctl refuses the job and darwinInstall reports \"plist written to … but launchctl refused it\" instead of claiming an active agent — and because escaping would change the bytes every Go rascal writes. A port must NOT escape, or the two would disagree on every path"
+    }
+  ],
+  "windows_run_commands": [
+    {
+      "target": "C:\\ProgramData\\Google\\Update\\GoogleUpdate.exe",
+      "args": "--listen 4001",
+      "want": "\"C:\\ProgramData\\Google\\Update\\GoogleUpdate.exe\" --listen 4001",
+      "why": "THE TARGET IS QUOTED AND THE ARGS ARE NOT. The args arrive already joined by spaces, so an argument containing a space is indistinguishable from two by the time it gets here — quoting them as one token would be a guess"
+    },
+    {
+      "target": "C:\\x\\y.exe",
+      "args": "",
+      "want": "\"C:\\x\\y.exe\" ",
+      "why": "with no args the command ends in a TRAILING SPACE, as the format string says"
+    }
+  ],
+  "replies": [
+    {
+      "name": "removed",
+      "text": "persistence removed",
+      "why": "ALL THREE PLATFORMS ANSWER THE SAME STRING, and all three ignore every error on the way: stop, disable, unlink and reload are each best-effort. The reasoning is that a removal must leave as little as it can even when half the steps fail, and the operator's next step is `status` either way"
+    },
+    {
+      "name": "linux-status-active",
+      "text": "service: active",
+      "why": "systemctl's own word, passed through"
+    },
+    {
+      "name": "linux-status-inactive",
+      "text": "service: inactive (inactive)",
+      "why": "a FAILED is-active is not an error: the word is reported in parentheses, so the operator sees what systemctl said rather than a generic miss"
+    },
+    {
+      "name": "windows-status-missing",
+      "text": "task: not found",
+      "why": "a failed task query is reported as absence, not as a failure"
+    },
+    {
+      "name": "windows-status-registered",
+      "text": "task: registered",
+      "why": "the task exists but its output carried no Status: line"
+    },
+    {
+      "name": "darwin-status-missing",
+      "text": "agent: not loaded",
+      "why": "and launchctl's miss the same way"
+    },
+    {
+      "name": "unsupported-os",
+      "text": "unsupported OS: plan9",
+      "why": "install, remove and status all refuse the same way off the three platforms — an ERROR here, unlike `gatekeeper`, because there is no honest partial answer to \"install persistence\""
+    }
+  ],
+  "success_lines": [
+    {
+      "goos": "linux",
+      "target": "/var/lib/.dbus/dbus-broker",
+      "where": "/home/op/.config/systemd/user/dbus-session-bridge.service",
+      "method": "",
+      "text": "installed: /var/lib/.dbus/dbus-broker → /home/op/.config/systemd/user/dbus-session-bridge.service (systemd user service)",
+      "why": "both paths, because the operator needs to know what to delete if a `remove` is ever impossible"
+    },
+    {
+      "goos": "windows",
+      "target": "C:\\ProgramData\\Google\\Update\\GoogleUpdate.exe",
+      "where": "",
+      "method": "",
+      "text": "installed: C:\\ProgramData\\Google\\Update\\GoogleUpdate.exe (schtasks + registry run key)",
+      "why": "the binary only: the task name and the Run key are fixed constants, so repeating them would say nothing the operator cannot look up"
+    },
+    {
+      "goos": "darwin",
+      "target": "/home/op/Library/Application Support/SoftwareUpdate/SoftwareUpdateAgent",
+      "where": "/home/op/Library/LaunchAgents/com.softwareupdate.agent.plist",
+      "method": "bootstrap gui/501",
+      "text": "installed: /home/op/Library/Application Support/SoftwareUpdate/SoftwareUpdateAgent → /home/op/Library/LaunchAgents/com.softwareupdate.agent.plist (launchd user agent, bootstrap gui/501)\n⚠ OpSec: the copied binary keeps its ORIGINAL code signature (likely unsigned/ad-hoc). An unsigned LaunchAgent target is itself an IOC on modern macOS and may be blocked or logged when spawned — ad-hoc-sign it. The label, install path and binary name are fixed defaults (correlatable across deployments) and are visible in the plist; override them per engagement. A LaunchDaemon (root, boot-time) was NOT used — this is a user agent (no root).",
+      "why": "THE LONGEST REPLY ON THIS SURFACE, and the warning is most of it: the copied binary keeps whatever signature it had, the label and paths are fixed defaults that correlate across deployments, and this is a USER agent and not a root LaunchDaemon. A port that shortened it would drop a warning the operator acts on. The method says whether launchctl took the modern bootstrap or the legacy load"
+    },
+    {
+      "goos": "darwin",
+      "target": "/x/agent",
+      "where": "/x/a.plist",
+      "method": "load -w (legacy)",
+      "text": "installed: /x/agent → /x/a.plist (launchd user agent, load -w (legacy))\n⚠ OpSec: the copied binary keeps its ORIGINAL code signature (likely unsigned/ad-hoc). An unsigned LaunchAgent target is itself an IOC on modern macOS and may be blocked or logged when spawned — ad-hoc-sign it. The label, install path and binary name are fixed defaults (correlatable across deployments) and are visible in the plist; override them per engagement. A LaunchDaemon (root, boot-time) was NOT used — this is a user agent (no root).",
+      "why": "the legacy fallback's method string, which is how an operator tells a pre-Big-Sur path from the modern one"
+    }
+  ]
+}

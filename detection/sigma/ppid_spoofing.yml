@@ -1,0 +1,51 @@
+title: Parent Process ID (PPID) Spoofing via Attribute List
+id: b2e1d4f3-0c52-4e8b-9a32-1f6d2b8c4e10
+status: experimental
+description: |
+  Detects PPID spoofing (bof-src/ppid): the implant opens a target with
+  PROCESS_CREATE_PROCESS and passes PROC_THREAD_ATTRIBUTE_PARENT_PROCESS in a
+  STARTUPINFOEX attribute list so the child is reparented onto a chosen process.
+  The tell is a creation-time parent/child relationship that the recorded parent
+  never actually initiated. Sysmon EventID 1 records the *attributed* parent; an
+  EDR with kernel process-callback visibility records the *real* creator — the
+  divergence is the signal. This rule surfaces the common spoof shape (a shell/
+  implant-spawned child claiming a benign system parent) for correlation.
+references:
+  - bof-src/ppid/README.md
+  - https://attack.mitre.org/techniques/T1134/004/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  # Child claims a stable system parent commonly abused for reparenting…
+  spoofed_parent:
+    ParentImage|endswith:
+      - '\explorer.exe'
+      - '\svchost.exe'
+      - '\services.exe'
+      - '\winlogon.exe'
+  # …while itself being a LOLBIN/shell that such parents do not normally spawn
+  # directly. Tune the child set to your baseline; the real detection is the
+  # attributed-vs-real parent mismatch from EDR kernel telemetry.
+  suspicious_child:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+  condition: spoofed_parent and suspicious_child
+fields:
+  - Image
+  - ParentImage
+  - ParentProcessId
+  - CommandLine
+  - IntegrityLevel
+falsepositives:
+  - Legitimate parents that genuinely spawn shells (login scripts, management
+    agents) — resolve with the EDR real-creator field where available
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1134.004

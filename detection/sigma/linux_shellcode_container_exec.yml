@@ -1,0 +1,132 @@
+title: Linux Shell Exec from an Anonymous Executable Mapping (Shellcode Container)
+id: 7c4a21b8-93e6-4d57-8a10-2fb6c0e94d31
+status: experimental
+description: |
+  Paired behavioural detection for pkg/scwrap's Linux containers: a shared
+  object loaded through LD_PRELOAD or dlopen, or a standalone ELF executable,
+  each carrying raw shellcode in a data section and detonating it in its own
+  process.
+
+  WHY THIS IS THE REAL ARM ON LINUX. The file-level rules in
+  detection/yara/scwrap_native_containers.yar anchor on mmap + mprotect +
+  .init_array plus a tight size bound. They matched the executed artefacts and
+  scored 0 false positives across 677 files in a slim Debian container — but
+  that corpus is narrow, the size bound is the main discriminator, and padding a
+  file or linking the syscalls directly defeats all of it. On macOS there is a
+  rare API to anchor on (pthread_jit_write_protect_np); on Linux there is none.
+  So the durable surface here is behaviour.
+
+  WHAT THE BEHAVIOUR IS, and all three parts survive recompilation:
+
+  1) AN ANONYMOUS MAPPING BECOMES EXECUTABLE. The container maps anonymous
+     memory writable, copies the payload in, and calls mprotect to add
+     PROT_EXEC. A W->X transition on an anonymous region is the core event. On
+     auditd this is the mprotect syscall with PROT_EXEC on a region with no
+     backing file; with eBPF tooling (Tetragon, Falco, bpftrace) it is directly
+     observable, and this tree's own eBPF notes are in
+     detection/sigma — see the ebpf arm below.
+
+  2) THE PROCESS THEN EXECS A SHELL. pkg/scgen's exec payload calls
+     execve("/bin/sh", {"/bin/sh","-c",CMD,NULL}, NULL). Because execve REPLACES
+     the image, the pid that appears to be running /bin/sh is the same pid that
+     was running the container a moment earlier — with no fork in between. A pid
+     whose executable path changes without a fork is the single highest-value
+     observation in this rule.
+
+  3) FOR THE .so CASE, LD_PRELOAD IS IN THE ENVIRONMENT. It is plainly readable
+     in /proc/<pid>/environ and in the exec event's environment on any collector
+     that records it. An LD_PRELOAD pointing at a path outside the package
+     manager's control — /tmp, /dev/shm, /var/tmp, a user home — is worth
+     alerting on by itself, independently of anything in this tree.
+
+  WHAT THIS RULE CANNOT SEE:
+
+  - Without eBPF or auditd rules on mprotect, arm 1 is invisible, and the rule
+    degrades to "something exec'd a shell", which on a busy Linux host is noise.
+    The mprotect arm is what makes it worth deploying.
+  - It says nothing about a payload that does NOT exec — a reverse-TCP stub, for
+    example, would trip arm 1 and nothing else. pkg/scgen has no such payload
+    today; when it does, this file does not cover it.
+  - setuid binaries ignore LD_PRELOAD entirely, so arm 3 is absent for exactly
+    the targets an operator would most want.
+  - The ELF-executable container has no LD_PRELOAD and no library load at all:
+    only arms 1 and 2 apply.
+
+references:
+  - https://attack.mitre.org/techniques/T1620/      # Reflective Code Loading
+  - https://attack.mitre.org/techniques/T1574/006/  # Dynamic Linker Hijacking
+  - https://attack.mitre.org/techniques/T1059/004/  # Unix Shell
+  - internal:pkg/scwrap/scwrap.go
+  - internal:pkg/scgen/linux_arm64.go
+  - internal:detection/yara/scwrap_native_containers.yar
+author: raccoons-den (paired detection)
+date: 2026/10/14
+tags:
+  - attack.execution
+  - attack.t1059.004
+  - attack.defense-evasion
+  - attack.t1620
+  - attack.persistence
+  - attack.t1574.006
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  # Arm 2: a shell with -c.
+  shell_dash_c:
+    Image|endswith:
+      - '/bin/sh'
+      - '/bin/dash'
+      - '/bin/bash'
+    CommandLine|contains: ' -c '
+  # Arm 3: an LD_PRELOAD from a location no package manager writes to. This is
+  # the strongest single field here and is worth its own rule in most
+  # environments.
+  preload_from_writable_path:
+    Environment|contains:
+      - 'LD_PRELOAD=/tmp/'
+      - 'LD_PRELOAD=/dev/shm/'
+      - 'LD_PRELOAD=/var/tmp/'
+      - 'LD_PRELOAD=/home/'
+      - 'LD_PRELOAD=/run/user/'
+  # Arm 1, as seen in an exec event whose image was replaced in place. Field
+  # names differ per collector; this is the shape, not a vendor schema.
+  image_replaced_same_pid:
+    EventType: 'exec'
+    PreviousImage|exists: true
+  # A parent that has no business in this chain.
+  parent_in_writable_path:
+    ParentImage|startswith:
+      - '/tmp/'
+      - '/dev/shm/'
+      - '/var/tmp/'
+  filter_shell_parents:
+    ParentImage|endswith:
+      - '/bin/sh'
+      - '/bin/dash'
+      - '/bin/bash'
+      - '/usr/bin/make'
+      - '/usr/bin/dpkg'
+  condition: >
+    preload_from_writable_path
+    or (shell_dash_c and (image_replaced_same_pid or parent_in_writable_path)
+        and not filter_shell_parents)
+fields:
+  - ProcessId
+  - Image
+  - PreviousImage
+  - CommandLine
+  - ParentImage
+  - ParentCommandLine
+  - Environment
+falsepositives:
+  - Build systems and CI runners exec shells from temporary directories
+    constantly; the parent_in_writable_path arm alone is close to useless on a
+    build host.
+  - Legitimate LD_PRELOAD users exist — jemalloc and tcmalloc wrappers,
+    profilers, the `faketime` and `proot` families, some container runtimes.
+    Those normally live under /usr/lib, which is why the paths above are
+    restricted to writable locations.
+  - Interpreters that shell out are filtered only when the immediate parent is a
+    shell or a known build tool, which is often not the case.
+level: medium

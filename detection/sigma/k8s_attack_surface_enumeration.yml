@@ -1,0 +1,183 @@
+title: Kubernetes Attack-Surface Enumeration From a Compromised Pod
+id: 3f1c6b84-9d2e-4a57-b0c3-8e5d41a7f92b
+status: experimental
+description: |
+  Detects the enumeration phase of an in-cluster attack-path assessment: a
+  workload's own ServiceAccount systematically mapping what it may do and what
+  the cluster contains. Raccoon's Den does this in-process from the pod
+  (pkg/k8srecon) with no kubectl, no client-go and no binary on disk beyond the
+  implant itself.
+
+  WHAT IS NOT A SIGNAL HERE, first, because this is where a rule on this
+  technique goes wrong:
+
+    * THE USER-AGENT. The enumerator speaks the plain REST API with Go's own
+      HTTP client. It does not announce itself, and a rule keyed on "kubectl"
+      or on a tool name catches a careless operator and nothing else.
+    * A SINGLE SelfSubjectRulesReview OR SelfSubjectAccessReview. Both are
+      granted to every authenticated identity by system:basic-user, so they are
+      not a permission violation — and `kubectl auth can-i` issues them
+      constantly. One is noise.
+    * FAILED REQUESTS. A 403 is the NORMAL answer for a minimal ServiceAccount
+      and appears in healthy clusters all day. Alerting on forbidden alone
+      produces a stream nobody reads.
+
+  WHAT IS A SIGNAL, and what this rule keys on: the VOLUME and the SHAPE of the
+  review traffic from one identity. The access-review matrix is 40 checks per
+  namespace in scope plus the cluster-scoped ones; against a four-namespace
+  foothold that is ~61 reviews in a few seconds, and the namespace-discovery
+  sweep adds one SelfSubjectRulesReview per candidate name — measured at 553
+  candidates in a single run. No legitimate workload reviews its own
+  permissions hundreds of times in a burst; controllers check what they need
+  once at startup and then act.
+
+  THE DISCRIMINATOR IS THE SUBJECT, not the verb. These are `create` calls
+  against the authorization.k8s.io review subresources, which is what the API
+  requires — so the interesting field is `user.username` being a
+  `system:serviceaccount:` principal rather than a human or a controller, and
+  the count from that one principal inside a short window.
+
+  NAMESPACE DISCOVERY HAS ITS OWN SHAPE and is the strongest single indicator:
+  SelfSubjectRulesReview carrying a `spec.namespace` that does not exist. The
+  API answers those happily — it is a permission question, not an object
+  lookup — so a burst of reviews naming namespaces absent from the cluster is
+  an identity guessing names. That comparison cannot be made in a stateless
+  rule and is written below as a query.
+references:
+  - pkg/k8srecon/permissions.go
+  - pkg/k8srecon/nsbrute.go
+  - pkg/k8sgraph/inference.go
+  - https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access
+  - https://attack.mitre.org/techniques/T1613/
+  - https://attack.mitre.org/techniques/T1069/
+author: raccoons-den (paired detection)
+date: 2026/10/10
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  # ONE selection and ONE filter, deliberately. Measured with pySigma 1.5.1 +
+  # pysigma-backend-splunk 2.1.0: two selections joined by `or` render without
+  # parentheses and Splunk's implicit AND binds tighter than OR, so the filter
+  # would apply to only one branch (see web_crawl_enumeration.yml for the same
+  # finding).
+  review_api:
+    objectRef.apiGroup: 'authorization.k8s.io'
+    objectRef.resource:
+      - 'selfsubjectrulesreviews'
+      - 'selfsubjectaccessreviews'
+    verb: 'create'
+    # A workload identity, not a person and not a node. Humans run
+    # `kubectl auth can-i` legitimately, and the kubelet reviews on behalf of
+    # others — neither is what this rule is about.
+    user.username|startswith: 'system:serviceaccount:'
+  known_reviewers:
+    # Controllers that legitimately review permissions as part of their job.
+    # NOT a complete list and not a security boundary: an attacker who lands in
+    # one of these ServiceAccounts is excluded by this rule, which is exactly
+    # why the cardinality query below keys on the principal and not on the name.
+    user.username|contains:
+      - 'system:serviceaccount:kube-system:'
+      - 'system:serviceaccount:gatekeeper-system:'
+      - 'system:serviceaccount:kyverno:'
+      - 'system:serviceaccount:cattle-system:'
+  condition: review_api and not known_reviewers
+fields:
+  - user.username
+  - user.groups
+  - sourceIPs
+  - objectRef.resource
+  - objectRef.namespace
+  - requestObject.spec.namespace
+  - requestObject.spec.resourceAttributes
+  - responseStatus.code
+falsepositives:
+  - An application that genuinely checks its own permissions at startup. It will
+    do so ONCE per process, so the cardinality query below separates it; a
+    stateless match on this rule alone will see it.
+  - CI runners and operators using `kubectl auth can-i` from inside a pod with a
+    ServiceAccount token.
+  - Service meshes and policy engines not covered by the filter above.
+level: medium
+tags:
+  - attack.discovery
+  - attack.t1613
+  - attack.t1069
+# ── THE PART SIGMA CANNOT SAY ────────────────────────────────────────────────
+# The rule above is the cheap tripwire. These are what actually identify an
+# enumeration run, and they need state the rule cannot hold.
+#
+# 1) REVIEW CARDINALITY PER IDENTITY — the primary signal. Measured against the
+#    lab: one recon run sent 61 access reviews plus 553 rules-reviews from a
+#    single ServiceAccount inside a few seconds.
+#
+#    Splunk:
+#      index=k8s_audit objectRef.apiGroup="authorization.k8s.io" verb=create
+#      | bin _time span=1m
+#      | stats count AS reviews,
+#              dc('requestObject.spec.resourceAttributes.resource') AS distinct_resources,
+#              dc('requestObject.spec.namespace') AS namespaces_asked
+#          BY user.username, _time
+#      | where reviews > 30
+#      | sort - reviews
+#
+#    A controller checking its own rights scores reviews≈1-3 and
+#    distinct_resources≈1-3. An enumeration scores reviews in the dozens to
+#    hundreds with distinct_resources above 10, because it is walking a table.
+#
+# 2) REVIEWS NAMING NAMESPACES THAT DO NOT EXIST — the strongest single
+#    indicator, and the one with almost no benign explanation. The API answers a
+#    SelfSubjectRulesReview for a nonexistent namespace normally, because it is
+#    a permission question; so an identity asking about names that are not there
+#    is guessing them.
+#
+#    Splunk (requires a lookup of current namespaces, refreshed from the API):
+#      index=k8s_audit objectRef.resource=selfsubjectrulesreviews verb=create
+#      | eval ns='requestObject.spec.namespace'
+#      | search ns=*
+#      | lookup k8s_namespaces name AS ns OUTPUT name AS exists
+#      | where isnull(exists)
+#      | stats dc(ns) AS guessed_namespaces, values(ns) AS names BY user.username
+#      | where guessed_namespaces > 5
+#
+#    Nothing legitimate asks about a namespace that is not there. Five is a
+#    generous floor; the lab's run named 552 of them.
+#
+# 3) THE ENUMERATION THAT FOLLOWS. Reviews are the loud part; the object sweep
+#    after them is a `list` on many resource types from one identity in one
+#    window — namespaces, serviceaccounts, pods, secrets, roles, rolebindings,
+#    clusterroles, clusterrolebindings, webhooks, CRDs:
+#
+#      index=k8s_audit verb=list
+#      | bin _time span=2m
+#      | stats dc(objectRef.resource) AS resource_kinds, count AS lists
+#          BY user.username, _time
+#      | where resource_kinds >= 8
+#
+#    A controller lists the one or two kinds it watches. Eight or more distinct
+#    kinds from one ServiceAccount in two minutes is an inventory sweep.
+#
+# 4) WHAT DEFEATS ALL OF THE ABOVE, stated so nobody over-trusts this rule.
+#    `--stealth` skips SSRR and SSAR entirely: the enumeration then produces NO
+#    review traffic at all and only the object `list` calls in (3) remain — and
+#    with `--namespace` restricting the scope, even those shrink to a handful
+#    that look like an application reading its own namespace. The operator pays
+#    for it in results (no permission picture at all), which is the trade-off,
+#    but a quiet run exists and this rule will not see it.
+#
+#    AND THE HALF THAT IS NOT DETECTABLE HERE AT ALL: the attack-path graph, the
+#    Dijkstra search and the 46 inference rules run on the OPERATOR's console,
+#    from a report file. No request reaches the cluster, so no audit rule can
+#    observe the analysis — only the collection. That is stated as part of this
+#    rule on purpose: a detection pack that quietly omits the half it cannot
+#    cover implies coverage it does not have.
+#
+# 5) THE DEFENDER'S CHEAPEST WIN is not detection. Three settings remove most of
+#    what the enumerator reads:
+#      * automountServiceAccountToken: false on every pod that does not call the
+#        API — most do not, and without a token there is no identity to enumerate
+#        with.
+#      * audience-scope projected tokens, so one stolen token is not also valid
+#        for a cloud STS.
+#      * Pod Security Admission `restricted`, which removes the privileged /
+#        hostPath / hostPID escape routes the graph ranks cheapest.

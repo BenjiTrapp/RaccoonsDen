@@ -1,0 +1,168 @@
+title: Product-Specific Request Headers Sent to the Wrong Destination
+id: e2cbe329-1550-4521-a233-1d3d676b0349
+status: experimental
+description: |
+  Detects a cover profile that carries a product's real request headers while
+  talking to a host that product never talks to.
+
+  WHAT THE OFFENSIVE SIDE DOES. Raccoon's Den's cover profiles
+  (pkg/evasion/profiles.go) mimic a specific product's traffic — UA, uTLS
+  ClientHello, SNI, endpoint paths — and now also that product's documented
+  request headers. `onedrive-stealth` sends what Microsoft Graph documents:
+
+      Accept: application/json
+      client-request-id: <a fresh GUID per request>
+      return-client-request-id: true
+
+  The GUID is regenerated on EVERY request (pkg/polling expandHeaderValue, the
+  `{{uuid}}` placeholder). That is deliberate and it closes a detection
+  opportunity rather than opening one — see "NOT A SIGNAL" below.
+
+  WHAT IS NOT A SIGNAL, said first because this is where a rule on this
+  technique goes wrong:
+
+    * A GUID-VALUED HEADER IS NOT SUSPICIOUS. `client-request-id` carrying a
+      fresh GUID per call is exactly what the Microsoft Graph SDKs do, on every
+      platform. A rule that flags "request contains a GUID header" flags
+      Microsoft's own clients across the estate.
+    * `Accept: application/json` IS NOT SUSPICIOUS. It is what every API client
+      on the network sends.
+    * THE USER-AGENT IS NOT THE WEAK POINT HERE. The profile's UA is the real
+      OneDrive sync client string, and pkg/polling suppresses the Chromium-only
+      `sec-ch-ua` hints under a non-Chromium UA precisely so the UA and the
+      header set stay coherent. There is no UA/header contradiction to catch.
+
+  WHAT IS A SIGNAL, and what this rule keys on: the header pair is
+  Graph-SPECIFIC. `client-request-id` + `return-client-request-id` is a Microsoft
+  identity/Graph convention; no other major API asks for it. So a request
+  carrying it to a destination that is not Microsoft is the mismatch — and that
+  is the realistic operator mistake, because the headers live in the profile
+  while the destination is a separate field: repointing `network.poll_url` at
+  operator infrastructure (or at a redirector, a CDN front, a compromised
+  third-party host) leaves the headers behind, pointing at the wrong product.
+
+  WHEN THE OPERATOR DOES NOT MAKE THAT MISTAKE, THIS RULE SEES NOTHING. If the
+  profile is used as shipped — Graph headers toward graph.microsoft.com — the
+  headers are genuinely correct and there is no header anomaly at all. The
+  remaining levers are in "THE PART SIGMA CANNOT SAY" below: the absent
+  Authorization header and the resulting 401 pattern, and the per-request-GUID
+  reuse check that catches an operator who ignored the builder's linter warning.
+  Stating that plainly is part of the rule: the header work this rule is paired
+  with made the profiles MORE coherent, so honest coverage here is partial.
+references:
+  - pkg/evasion/profiles.go
+  - pkg/evasion/network.go
+  - pkg/polling/mimicry.go
+  - https://learn.microsoft.com/en-us/graph/best-practices-concept
+  - https://attack.mitre.org/techniques/T1071/001/
+  - https://attack.mitre.org/techniques/T1036/
+author: raccoons-den (paired detection)
+date: 2026/10/09
+logsource:
+  category: proxy
+detection:
+  # Requires a proxy that logs request headers. If yours logs only the UA, this
+  # rule is not implementable on your telemetry — use the queries at the bottom
+  # against whatever does see headers (TLS-terminating proxy, WAF, Zeek http.log
+  # with a header extraction script), rather than approximating it with the UA.
+  ms_identity_headers:
+    cs-headers|contains:
+      - 'client-request-id'
+      - 'return-client-request-id'
+  microsoft_destination:
+    # The hosts that convention legitimately belongs to. Deliberately broad:
+    # a false negative on a genuine Microsoft endpoint costs nothing here,
+    # whereas a 401-heavy alert stream on Teams traffic gets the rule disabled.
+    cs-host|endswith:
+      - '.microsoft.com'
+      - '.microsoftonline.com'
+      - '.office.com'
+      - '.office365.com'
+      - '.live.com'
+      - '.sharepoint.com'
+      - '.windows.net'
+      - '.azure.com'
+      - '.azureedge.net'
+  # ONE selection and ONE filter, on purpose. Measured with pySigma 1.5.1 +
+  # pysigma-backend-splunk 2.1.0: two selections joined by `or` render without
+  # parentheses, and Splunk's implicit AND binds tighter than OR, so the filter
+  # would apply to only one branch. See web_crawl_enumeration.yml for the same
+  # finding.
+  condition: ms_identity_headers and not microsoft_destination
+fields:
+  - src_ip
+  - cs-host
+  - c-uri
+  - cs-method
+  - cs-user-agent
+  - sc-status
+  - cs-bytes
+  - sc-bytes
+falsepositives:
+  - An internal application or API gateway that adopted the `client-request-id`
+    convention for its own request tracing. This is the main one, it is not rare
+    in Microsoft-centric shops, and it is worth enumerating your own services
+    once and filtering them by host rather than lowering the rule's level.
+  - A proxy or reverse proxy that forwards the header onward to a non-Microsoft
+    upstream on the client's behalf.
+  - Azure/Graph SDK traffic to a sovereign or government cloud whose hostname is
+    not in the list above (e.g. `.microsoftonline.us`, `.chinacloudapi.cn`). Add
+    the clouds you actually use.
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1071.001
+  - attack.defense_evasion
+  - attack.t1036
+# ── THE PART SIGMA CANNOT SAY ────────────────────────────────────────────────
+# These cover the case the rule above cannot: the profile used as shipped, with
+# correct headers toward the correct host.
+#
+# 1) THE ABSENT AUTHORIZATION HEADER, which is the strongest remaining tell.
+#    Real Graph traffic always carries `Authorization: Bearer <token>`. The
+#    profile deliberately carries none, because a baked fake token would be a
+#    static signature. The consequence is a 401 on every single request, and no
+#    genuine sync client produces a sustained 401 stream to Graph:
+#
+#    Splunk:
+#      index=proxy cs_host="graph.microsoft.com" sc_status=401
+#      | bin _time span=10m
+#      | stats count AS unauthorized, dc(c_uri) AS paths BY src_ip, _time
+#      | where unauthorized > 10
+#
+#    A real client 401s once and then refreshes its token — so the shape to look
+#    for is 401s with NO subsequent success and NO token-endpoint request to
+#    login.microsoftonline.com in between. That absence is the discriminator;
+#    the 401 count alone will catch expired-credential users.
+#
+# 2) PER-REQUEST GUID REUSE, which catches the operator who ignored the warning.
+#    The Evasion Builder's linter warns when a header holds a FIXED
+#    unique-looking value, because every beacon in the estate would then send the
+#    same GUID forever. An operator who types a literal GUID instead of the
+#    {{uuid}} placeholder hands you a near-perfect correlator:
+#
+#    Splunk:
+#      index=proxy cs_client_request_id=*
+#      | stats dc(src_ip) AS hosts, count AS requests, min(_time) AS first,
+#              max(_time) AS last BY cs_client_request_id
+#      | where requests > 1
+#      | eval span_hours=round((last-first)/3600,1)
+#      | sort - requests
+#
+#    A value that appears more than once at all is already wrong. One that
+#    appears on multiple source IPs over hours is an implant fleet enumerating
+#    itself for you. This query is cheap and should be standing, not ad hoc.
+#
+# 3) THE SAME CHECK, GENERALISED. Any header whose value is supposed to be
+#    per-request — trace ids, correlation ids, request ids, idempotency keys —
+#    is subject to the same test, and the test is one line of stats. It is one of
+#    the few detections where the attacker's convenience (a static config) and
+#    the defender's signal point the same way.
+#
+# WHAT DEFEATS ALL OF IT, stated so nobody over-trusts this rule: the LoTS
+# channel (pkg/lots, see lots_saas_beacon.yml). With a real delegated token the
+# headers are correct, the host is correct, the Authorization header is present
+# and valid, and the 401 pattern never appears. At that point nothing in the
+# request shape is wrong and detection has to move entirely to cadence (a
+# beaconing analytic over the connection log) and to the identity plane — which
+# token, issued to which app registration, consented by whom.

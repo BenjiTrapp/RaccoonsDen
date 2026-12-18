@@ -1,0 +1,52 @@
+title: Binary Deletes Its Own Image Shortly After Spawning a Child Process
+id: b1e7d305-4c9a-4f21-8e6b-92a0f4c1d7e5
+status: experimental
+description: |
+  Detects the self-deleting stub behavior of the Mode-2 "staged" delivery flow
+  (pkg/staging/exec_*.go + cleanup.go, docs/archive/STAGED_PAYLOAD_BLUEPRINT_V5.md): the
+  stub decrypts a payload, executes it (memfd on Linux, temp-file spawn on
+  Windows), and then removes its own on-disk image so little forensic artifact
+  remains. The observable is a file-delete whose TargetFilename equals the
+  Image path of the deleting process — i.e. a process deleting the very
+  executable it is running from — occurring close to a child-process creation.
+
+  Pure Sigma cannot express the temporal join to the child spawn; this rule
+  fires on the self-delete primitive and is best paired with a correlation rule
+  (self-delete within N seconds of a ProcessCreate by the same Image) in the SIEM.
+references:
+  - docs/archive/STAGED_PAYLOAD_BLUEPRINT_V5.md
+  - pkg/staging/exec_common.go
+  - pkg/staging/exec_windows.go
+  - https://attack.mitre.org/techniques/T1070/004/
+author: raccoons-den (paired detection)
+date: 2026/09/03
+logsource:
+  product: windows
+  category: file_delete   # Sysmon EventID 23 / 26
+detection:
+  selfdelete:
+    # The deleting process removes its own image (field equality is enforced in
+    # the SIEM; expressed here as the observable to key on).
+    Image|endswith: '.exe'
+    TargetFilename|endswith: '.exe'
+  writable_or_temp_origin:
+    Image|contains:
+      - '\Users\'
+      - '\ProgramData\'
+      - '\Windows\Temp\'
+      - '\AppData\'
+  condition: selfdelete and writable_or_temp_origin
+fields:
+  - Image
+  - TargetFilename
+  - ProcessId
+  - User
+falsepositives:
+  - Installers and updaters that delete their own bootstrapper after handing off
+    to an installed service. Weight on — origin in a user-writable/temp path, the
+    binary being unsigned, and a child ProcessCreate immediately preceding the
+    delete.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1070.004

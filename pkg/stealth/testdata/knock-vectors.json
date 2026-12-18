@@ -1,0 +1,644 @@
+{
+  "note": "Conformance vectors for the connection gate frame (--gatekeeper, pkg/stealth/knock.go) and the wire-obfuscation stream (--obfs, pkg/stealth/obfs.go). Emitted by Go and checked against by Go and by core-rs; this file is the contract and prose is not.\n\nLAYERING THIS FILE DOES NOT DEFINE. In Go the knock is the first thing sent INSIDE the finished TLS session, and the obfs IV exchange follows it, also inside TLS (pkg/transport/utls.go: knock, then obfs, client side; the gatekeeper's check, then obfs, server side). The file pins bytes, not that order, and not what carries them.\n\nWHAT THE FILE PINS, PIECE BY PIECE. frames: the 56 bytes for a given key, timestamp and nonce, big-endian. verdicts: the verdict on ONE frame against a fixed clock with a fresh replay cache. cache: the Go replay cache on its own (witness), including that a repeat does not extend an entry and that an entry survives exactly two windows. composed: sequences through verdict plus cache where Go and a correct port agree. obfs: the full wire transcript in each direction, including the IV that travels in the clear ahead of the ciphertext.\n\nWHAT THE FILE DELIBERATELY DOES NOT DEFINE. (1) The clock and the randomness: a nonce or IV is any 16 random bytes and must be fresh per frame and per connection; a repeated nonce is a replay of yourself. (2) What to do with a refused connection: Go hands it to a cover website with the bytes already read put back in front, after a 50-200ms random delay. A port that merely closes is distinguishable from a web server, and this file cannot say so. (3) Deadlines: knock_timeout_seconds and obfs_handshake_timeout_seconds are listed but nothing here enforces them. (4) A frame longer than 56 bytes: Go reads exactly 56 from a stream and leaves the rest, so 'longer' is not a frame property; a verifier that is handed a slice must decide, and the Rust one refuses anything but 56. (5) Which side of obfs speaks first: Go's client sends its IV, then reads; its server reads, then sends. The transcripts are consistent with that and do not prove it; a server that sends first interoperates with Go and shows a prober an IV before it has said anything.\n\nWHAT IS COMPOSED AND WHAT MUST NOT BE COPIED FROM GO. The composed section holds only sequences where Go's behaviour is the required behaviour. The divergences section holds the two cases where it is not, each with go (what Go does) and want (what a conforming implementation must do): (a) Go's replay cache forgets a nonce 2 windows after RECEIPT, but a frame dated up to a window in the future stays fresh until its TIMESTAMP plus a window, so a captured future-dated frame can be replayed for up to a second after the cache lets go. A composition must hold a nonce until the frame can no longer be fresh: timestamp + window_seconds + 1, as well as 2 windows from receipt. (b) Go accepts a server IV equal to the client's, which makes both directions use one keystream and leak the XOR of the two plaintexts; a conforming implementation refuses it. Whoever composes a verifier from the verdicts and cache sections alone reproduces (a).\n\nA NIL REPLAY CACHE IN GO DISABLES REPLAY PROTECTION. That is a Go convenience for unit tests and is not the contract: a verifier must always have a cache. Replay is refused after the MAC check, so an unauthenticated sender cannot use it to burn a genuine nonce (composed: forged_frame_does_not_burn_the_nonce).\n\nOne more thing the file records because it was a defect: Go computed the clock skew in signed 64-bit arithmetic, so a frame dated 2^63 + now (MAC valid, signed with the PSK) passed the window check. Fixed in Go; the verdicts ts_wraps_the_clock_delta pins the fix. Timestamps are unsigned 64-bit on the wire and must be compared without wrapping.\n\nA CLOCK BEFORE 1970 AUTHENTICATES NOTHING. Go refuses every frame while its clock reads before the epoch (the skew is taken as unbounded), and a conforming implementation must too, rather than compute the true skew: with a clock that has lost its time, a frame dated 0 would otherwise pass. The verdicts clock_before_1970_* pin it and the_epoch_itself_is_a_clock pins that only a negative clock is refused.",
+  "constants": {
+    "frame_size": 56,
+    "timestamp_len": 8,
+    "nonce_len": 16,
+    "mac_len": 32,
+    "window_seconds": 30,
+    "knock_timeout_seconds": 3,
+    "replay_retention_windows": 2,
+    "knock_label": "knock",
+    "obfs_label": "obfs",
+    "obfs_iv_size": 16,
+    "obfs_handshake_timeout_seconds": 5
+  },
+  "psk": "knock-vectors-psk",
+  "knock_key_hex": "b2c960d0f4304f5dc72fd6ab490403e8fa5776da941a2e2633fed9ded0614425",
+  "other_psk": "knock-vectors-other-psk",
+  "other_knock_key_hex": "8d81a9d9b1e84b472b73044a70cf582c5da9435ef84ca97afdae013a7b3d6309",
+  "frames": [
+    {
+      "name": "typical",
+      "why": "an ordinary frame: the clock, a nonce, the MAC under the knock key",
+      "key": "main",
+      "timestamp": 1800000000,
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c"
+    },
+    {
+      "name": "timestamp_is_big_endian",
+      "why": "eight distinct bytes, so a little-endian or truncated timestamp cannot pass",
+      "key": "main",
+      "timestamp": 72623859790382856,
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "frame_hex": "0102030405060708000102030405060708090a0b0c0d0e0f40798a2e77b6a9183608b4f95b2a0b10fc660b3c700da37a41e4ddc5a6cfcdeb"
+    },
+    {
+      "name": "all_zero_nonce_and_timestamp",
+      "why": "the zero frame's MAC still depends on the key: an implementation that skips the HMAC over zeros is caught",
+      "key": "main",
+      "timestamp": 0,
+      "nonce_hex": "00000000000000000000000000000000",
+      "frame_hex": "000000000000000000000000000000000000000000000000c989ba648d37357f582ae2109b81dff2cc4b5b0ba35d2285a43bd5c29909419b"
+    },
+    {
+      "name": "other_key",
+      "why": "the same header under another PSK's knock key: the MAC is keyed, not a hash of the header",
+      "key": "other",
+      "timestamp": 1800000000,
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0f3ea8040a81466dc5a0f1ac134541c80423d14626f044b1da16d7d7820dec241f"
+    },
+    {
+      "name": "top_bit_set",
+      "why": "a timestamp with the top bit set must stay unsigned in the MAC input",
+      "key": "main",
+      "timestamp": 9223372038654775808,
+      "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "frame_hex": "800000006b49d200a0a1a2a3a4a5a6a7a8a9aaabacadaeafbc507ed02a8a3bf8808706f1884885d54fb5c18c1000be617364d03166663863"
+    }
+  ],
+  "verdicts": [
+    {
+      "name": "valid",
+      "why": "a fresh frame under the right key",
+      "key": "main",
+      "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "accepted"
+    },
+    {
+      "name": "past_edge_is_fresh",
+      "why": "exactly one window behind is still inside: the window is closed",
+      "key": "main",
+      "frame_hex": "000000006b49d1e2000102030405060708090a0b0c0d0e0f53ede5c960c0065cb02c6a30f711a951d3417f93fe177ec14b4f7c2885a231c6",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "accepted"
+    },
+    {
+      "name": "future_edge_is_fresh",
+      "why": "exactly one window ahead is still inside: clock skew runs both ways",
+      "key": "main",
+      "frame_hex": "000000006b49d21e000102030405060708090a0b0c0d0e0f5e405a402fed5ae71e2881b4079e75f7d89d7d0a4b822a24b35388654ac50d85",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "accepted"
+    },
+    {
+      "name": "one_second_past_the_edge",
+      "why": "31 seconds behind is refused",
+      "key": "main",
+      "frame_hex": "000000006b49d1e1000102030405060708090a0b0c0d0e0fe76970f44ac2e8aea2e458c0df000e33193e87b776f4655aea1de9c55ff96cb1",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "one_second_beyond_the_future_edge",
+      "why": "31 seconds ahead is refused as firmly as 31 behind",
+      "key": "main",
+      "frame_hex": "000000006b49d21f000102030405060708090a0b0c0d0e0fe87d8cf75a64c2f363948112f4536961639a0a0405b6421051b01dee066ccce2",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "past_edge_late_in_the_second",
+      "why": "now is 999999999ns into the second and the frame is 30 whole seconds behind: skew is whole seconds, floored, so this is fresh; rounding the clock up refuses it",
+      "key": "main",
+      "frame_hex": "000000006b49d1e2000102030405060708090a0b0c0d0e0f53ede5c960c0065cb02c6a30f711a951d3417f93fe177ec14b4f7c2885a231c6",
+      "now_secs": 1800000000,
+      "now_nanos": 999999999,
+      "want": "accepted"
+    },
+    {
+      "name": "future_edge_late_in_the_second",
+      "why": "same floor on the other side: 30 ahead is fresh at 999999999ns",
+      "key": "main",
+      "frame_hex": "000000006b49d21e000102030405060708090a0b0c0d0e0f5e405a402fed5ae71e2881b4079e75f7d89d7d0a4b822a24b35388654ac50d85",
+      "now_secs": 1800000000,
+      "now_nanos": 999999999,
+      "want": "accepted"
+    },
+    {
+      "name": "beyond_the_past_edge_late_in_the_second",
+      "why": "31 behind stays refused late in the second",
+      "key": "main",
+      "frame_hex": "000000006b49d1e1000102030405060708090a0b0c0d0e0fe76970f44ac2e8aea2e458c0df000e33193e87b776f4655aea1de9c55ff96cb1",
+      "now_secs": 1800000000,
+      "now_nanos": 999999999,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "beyond_the_future_edge_late_in_the_second",
+      "why": "31 ahead stays refused late in the second",
+      "key": "main",
+      "frame_hex": "000000006b49d21f000102030405060708090a0b0c0d0e0fe87d8cf75a64c2f363948112f4536961639a0a0405b6421051b01dee066ccce2",
+      "now_secs": 1800000000,
+      "now_nanos": 999999999,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "ts_zero",
+      "why": "the epoch, correctly MAC'd: stale, not a special case",
+      "key": "main",
+      "frame_hex": "0000000000000000000102030405060708090a0b0c0d0e0f53a797c68ae550a12df57204b63015eb1418a23fd254e897b3fc3ebc69c42a91",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "ts_all_ones",
+      "why": "u64::MAX is -1 as a signed number; it must be far in the future, not one second ago",
+      "key": "main",
+      "frame_hex": "ffffffffffffffff000102030405060708090a0b0c0d0e0f07d81ed773944778583159ae73f62d36ac82385c12fd7fd58494dc35d54d25e9",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "ts_top_bit_only",
+      "why": "2^63, the most negative signed timestamp: refused",
+      "key": "main",
+      "frame_hex": "8000000000000000000102030405060708090a0b0c0d0e0f8635564d57fd44ea23a2507c60a6de0e6a6007ce0e3ca49147c01ae6890cf5c5",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "ts_wraps_the_clock_delta",
+      "why": "2^63 + now, correctly MAC'd: in signed 64-bit arithmetic now minus this wraps to the most negative number, whose absolute value is itself, which is not greater than the window. Go accepted it before this was pinned",
+      "key": "main",
+      "frame_hex": "800000006b49d200000102030405060708090a0b0c0d0e0f85eb628fc66a5ef903d550d9e4b0571a49c3c280131d0a2d44c995799dd4f53e",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "clock_before_1970_refuses_the_epoch",
+      "why": "the verifier's clock reads ten seconds before 1970 and the frame is dated 0, correctly MAC'd. Go refuses every frame against such a clock (a clock that has lost its time is not one to authenticate against); the true skew here is only ten seconds, so an implementation that merely computes it accepts",
+      "key": "main",
+      "frame_hex": "0000000000000000000102030405060708090a0b0c0d0e0f53a797c68ae550a12df57204b63015eb1418a23fd254e897b3fc3ebc69c42a91",
+      "now_secs": -10,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "clock_before_1970_refuses_a_near_timestamp",
+      "why": "five seconds before 1970 against a frame dated 0: well inside the window by arithmetic, refused all the same",
+      "key": "main",
+      "frame_hex": "0000000000000000000102030405060708090a0b0c0d0e0f53a797c68ae550a12df57204b63015eb1418a23fd254e897b3fc3ebc69c42a91",
+      "now_secs": -5,
+      "now_nanos": 999999999,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "clock_before_1970_refuses_the_wrapped_negative",
+      "why": "now is -10 and the frame is dated 2^64-10, which is -10 as a signed number: the skew is zero in wrapping 64-bit arithmetic. Refused",
+      "key": "main",
+      "frame_hex": "fffffffffffffff6000102030405060708090a0b0c0d0e0ff70ea63e60aa88af420266f2257ed0ad2600624d2f4615099d8e6e74796d7535",
+      "now_secs": -10,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "the_epoch_itself_is_a_clock",
+      "why": "now is exactly 1970-01-01T00:00:00Z: not before it, so the ordinary window applies and a frame dated 0 is fresh. Only a NEGATIVE clock is refused",
+      "key": "main",
+      "frame_hex": "0000000000000000000102030405060708090a0b0c0d0e0f53a797c68ae550a12df57204b63015eb1418a23fd254e897b3fc3ebc69c42a91",
+      "now_secs": 0,
+      "now_nanos": 0,
+      "want": "accepted"
+    },
+    {
+      "name": "wrong_key",
+      "why": "a frame MAC'd under another PSK: a prober with the right shape and the wrong secret",
+      "key": "main",
+      "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0f3ea8040a81466dc5a0f1ac134541c80423d14626f044b1da16d7d7820dec241f",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "mac"
+    },
+    {
+      "name": "timestamp_changed_after_signing",
+      "why": "one in-window timestamp bit flipped after the MAC: the timestamp is covered",
+      "key": "main",
+      "frame_hex": "000000006b49d201000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "mac"
+    },
+    {
+      "name": "nonce_changed_after_signing",
+      "why": "one nonce bit flipped: the nonce is covered, so a replayer cannot mint a new nonce from a captured frame",
+      "key": "main",
+      "frame_hex": "000000006b49d200010102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "mac"
+    },
+    {
+      "name": "mac_first_byte_changed",
+      "why": "the first MAC byte flipped",
+      "key": "main",
+      "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe81eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "mac"
+    },
+    {
+      "name": "mac_last_byte_changed",
+      "why": "the last MAC byte flipped: a comparison that stops early or ignores the tail passes the others and not this",
+      "key": "main",
+      "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985d",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "mac"
+    },
+    {
+      "name": "zero_mac",
+      "why": "a right-shaped, fresh frame with an all-zero MAC",
+      "key": "main",
+      "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0f0000000000000000000000000000000000000000000000000000000000000000",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "mac"
+    },
+    {
+      "name": "stale_and_forged",
+      "why": "stale AND badly MAC'd: the freshness check comes first, so the local cause is expired. This is the order of a local diagnostic only; nothing outside the process may be able to tell the two apart",
+      "key": "main",
+      "frame_hex": "000000006b49ce18000102030405060708090a0b0c0d0e0f0000000000000000000000000000000000000000000000000000000000000000",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "expired"
+    },
+    {
+      "name": "empty",
+      "why": "no bytes at all",
+      "key": "main",
+      "frame_hex": "",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "malformed"
+    },
+    {
+      "name": "one_byte",
+      "why": "one byte",
+      "key": "main",
+      "frame_hex": "00",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "malformed"
+    },
+    {
+      "name": "one_byte_short",
+      "why": "a valid frame missing its last MAC byte: a short read is never a frame",
+      "key": "main",
+      "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e98",
+      "now_secs": 1800000000,
+      "now_nanos": 0,
+      "want": "refused",
+      "cause": "malformed"
+    }
+  ],
+  "cache": [
+    {
+      "name": "first_then_repeat",
+      "why": "the second sight of a nonce is a replay; a different nonce is not",
+      "steps": [
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want_replay": false
+        },
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000001,
+          "now_nanos": 0,
+          "want_replay": true
+        },
+        {
+          "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+          "now_secs": 1800000001,
+          "now_nanos": 0,
+          "want_replay": false
+        },
+        {
+          "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+          "now_secs": 1800000002,
+          "now_nanos": 0,
+          "want_replay": true
+        }
+      ]
+    },
+    {
+      "name": "held_for_exactly_two_windows",
+      "why": "an entry is still held when it is exactly 60s old: pruning is strictly older than the cutoff",
+      "steps": [
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000000,
+          "now_nanos": 500,
+          "want_replay": false
+        },
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000060,
+          "now_nanos": 500,
+          "want_replay": true
+        }
+      ]
+    },
+    {
+      "name": "forgotten_one_nanosecond_later",
+      "why": "one nanosecond past two windows the entry is gone and the nonce reads as new",
+      "steps": [
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000000,
+          "now_nanos": 500,
+          "want_replay": false
+        },
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000060,
+          "now_nanos": 501,
+          "want_replay": false
+        }
+      ]
+    },
+    {
+      "name": "a_repeat_does_not_extend_the_entry",
+      "why": "seeing a nonce again must not refresh it, or a replayer could keep a dead nonce alive for ever",
+      "steps": [
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want_replay": false
+        },
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000050,
+          "now_nanos": 0,
+          "want_replay": true
+        },
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000061,
+          "now_nanos": 0,
+          "want_replay": false
+        }
+      ]
+    },
+    {
+      "name": "other_nonces_are_pruned_by_their_own_age",
+      "why": "pruning one nonce does not touch a younger one",
+      "steps": [
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want_replay": false
+        },
+        {
+          "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+          "now_secs": 1800000040,
+          "now_nanos": 0,
+          "want_replay": false
+        },
+        {
+          "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+          "now_secs": 1800000061,
+          "now_nanos": 0,
+          "want_replay": false
+        },
+        {
+          "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+          "now_secs": 1800000061,
+          "now_nanos": 0,
+          "want_replay": true
+        }
+      ]
+    }
+  ],
+  "composed": [
+    {
+      "name": "a_replayed_frame_is_refused",
+      "why": "the same bytes a second time, inside the window: refused as a replay",
+      "steps": [
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want": "accepted"
+        },
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+          "now_secs": 1800000001,
+          "now_nanos": 0,
+          "want": "refused",
+          "cause": "replay"
+        }
+      ]
+    },
+    {
+      "name": "distinct_nonces_in_one_second_both_pass",
+      "why": "two honest knocks in the same second differ by nonce and must both be accepted: a cache keyed on the timestamp would refuse the second",
+      "steps": [
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want": "accepted"
+        },
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200a0a1a2a3a4a5a6a7a8a9aaabacadaeaf683ec05130bdc9493725aead0bf15310f95ad5274a8f992ddec89ecff1371d38",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want": "accepted"
+        }
+      ]
+    },
+    {
+      "name": "forged_frame_does_not_burn_the_nonce",
+      "why": "a frame with a known nonce and a bad MAC arrives first and is refused; the genuine frame with that nonce must still pass. If the nonce is recorded before the MAC is checked, anyone who has seen a nonce in flight can make the genuine knock fail",
+      "steps": [
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f48a5c419930ee8b1e95e2cae095e985c",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want": "refused",
+          "cause": "mac"
+        },
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want": "accepted"
+        }
+      ]
+    },
+    {
+      "name": "stale_frame_does_not_burn_the_nonce",
+      "why": "a refused-as-stale frame must leave no trace in the cache",
+      "steps": [
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d1e1000102030405060708090a0b0c0d0e0fe76970f44ac2e8aea2e458c0df000e33193e87b776f4655aea1de9c55ff96cb1",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want": "refused",
+          "cause": "expired"
+        },
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want": "accepted"
+        }
+      ]
+    },
+    {
+      "name": "a_replay_after_two_windows_is_stale_not_new",
+      "why": "once the cache has let go, the timestamp check is what still refuses the same frame",
+      "steps": [
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+          "now_secs": 1800000000,
+          "now_nanos": 0,
+          "want": "accepted"
+        },
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d200000102030405060708090a0b0c0d0e0fe91eb35a18ecc2abe9f551b32e76bd6f49a5c419930ee8b1e95e2cae095e985c",
+          "now_secs": 1800000061,
+          "now_nanos": 0,
+          "want": "refused",
+          "cause": "expired"
+        }
+      ]
+    }
+  ],
+  "knock_divergences": [
+    {
+      "name": "future_dated_frame_replayed_inside_its_window",
+      "why": "a frame dated 30s ahead is accepted at T+0.9s. Go's cache forgets the nonce at T+60.9s (two windows after RECEIPT) but the frame stays fresh until its timestamp plus a window: whole second T+60. At T+60.95s the cache has let go and the closed window has not, so Go accepts the same bytes a second time. A conforming implementation holds a nonce until timestamp + window + 1 as well, and refuses",
+      "steps": [
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d21e000102030405060708090a0b0c0d0e0f5e405a402fed5ae71e2881b4079e75f7d89d7d0a4b822a24b35388654ac50d85",
+          "now_secs": 1800000000,
+          "now_nanos": 900000000,
+          "want": "accepted"
+        },
+        {
+          "key": "main",
+          "frame_hex": "000000006b49d21e000102030405060708090a0b0c0d0e0f5e405a402fed5ae71e2881b4079e75f7d89d7d0a4b822a24b35388654ac50d85",
+          "now_secs": 1800000060,
+          "now_nanos": 950000000,
+          "want": "refused",
+          "cause": "replay",
+          "go": "accepted"
+        }
+      ]
+    }
+  ],
+  "obfs": {
+    "key_hex": "6d5d527315d613b86de98b32dfe792dff9471c84ef51397d4c49b3dd4370bb45",
+    "streams": [
+      {
+        "name": "short_messages",
+        "why": "a few bytes each way, the IVs in the clear in front: the client's stream is keyed by the client's IV and the server's by the server's, never the reverse",
+        "client_iv_hex": "000102030405060708090a0b0c0d0e0f",
+        "server_iv_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "plaintext_client_to_server_hex": "70696e672066726f6d20636c69656e74",
+        "wire_client_to_server_hex": "000102030405060708090a0b0c0d0e0f32360fcc8079d20724e070ac8c802be2",
+        "plaintext_server_to_client_hex": "706f6e67",
+        "wire_server_to_client_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff5eed1f19"
+      },
+      {
+        "name": "crosses_block_boundaries",
+        "why": "100 bytes each way: not a multiple of the 16-byte block, so a keystream that restarts per message or per block is caught",
+        "client_iv_hex": "000102030405060708090a0b0c0d0e0f",
+        "server_iv_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "plaintext_client_to_server_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273",
+        "wire_client_to_server_hex": "000102030405060708090a0b0c0d0e0f524e73b8b40ab67f51d909dbf9f85b89d042ad29b02c7c1317f050e50fc15f834f2c30379fba4753c5f8f0eb6863ef86247013ea3f123606179fbd6707a0d8aa5dff51e472a2e2758aa369ee7c8aadb4abbb72a5e0773ee568de9139a72716f822df2444",
+        "plaintext_server_to_client_hex": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4",
+        "wire_server_to_client_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeffbe13e3ed100aa0217d9187dd0cae6065e7e45373eaa1ad5b2fce3d57d8a639680503b2767487e6d3d9317822200a91124be5b635ce9ceeeed1b2276b985d20cda203bb4eacf530e4b2248aebaa197451c1cf33a22a0277cf7d4efab7f78f237affccc2d374"
+      },
+      {
+        "name": "counter_wraps_the_whole_iv",
+        "why": "a client IV of all ones: the 128-bit big-endian counter wraps to zero after the first block, as Go's does. An implementation whose counter is 64 or 32 bits wide, or that errors at the end, diverges here",
+        "client_iv_hex": "ffffffffffffffffffffffffffffffff",
+        "server_iv_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "plaintext_client_to_server_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "wire_client_to_server_hex": "ffffffffffffffffffffffffffffffff28d6a8e2c6634d8d27125056bd31d575a7688378af4564222fca4124e58a6d100dcbba45d00edbf6c3a1e171d1a228f5735af8ce142d91457c0fe2d3e98d11f3",
+        "plaintext_server_to_client_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "wire_server_to_client_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff6ec3333dc0da70f1ad41570ddc7eb0b51714a3831a515dabdf3ecda72856c998"
+      },
+      {
+        "name": "counter_carries_across_the_halves",
+        "why": "a server IV whose low 64 bits are all ones: the second block carries into the high half",
+        "client_iv_hex": "000102030405060708090a0b0c0d0e0f",
+        "server_iv_hex": "0000000000000000ffffffffffffffff",
+        "plaintext_client_to_server_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "wire_client_to_server_hex": "000102030405060708090a0b0c0d0e0f627e4388843a864f61e939ebc9c86bb9c052bd39a03c6c0307e040f51fd14f933f5c4047efca3723b588809b18139ff6",
+        "plaintext_server_to_client_hex": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+        "wire_server_to_client_hex": "0000000000000000ffffffffffffffff89c5f8480cee13b6661259128f5907c304cc8e3fde8b510d76f138ccc5a177a01e9a62c493150d9c364cc4d93c109ed407554db6c945c0ee341792c05fd7e900"
+      },
+      {
+        "name": "asymmetric_lengths",
+        "why": "one direction carries far more than the other, so a single shared counter cannot match",
+        "client_iv_hex": "000102030405060708090a0b0c0d0e0f",
+        "server_iv_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "plaintext_client_to_server_hex": "000102",
+        "wire_client_to_server_hex": "000102030405060708090a0b0c0d0e0f425e63",
+        "plaintext_server_to_client_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647",
+        "wire_server_to_client_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeffae03f3fd001ab0316d8197cd1cbe7075d7d46343da919d6b1ffe0d67e89609581513a2666497f6c3c9216832301a81023b95c645beec9e9ea1c2571be82d50bdb213ab5ebce520f4a2349afbba096441f1ff03921a3247ff4d7eca87c7bf134aefdcd2c364a583d73e97b6d329bfe1b26b0a5b799cdbd4e47bec81f9f5448fa5dad296e8c84e247e073ffdd63f0637595191f212fcbd4f18708965ed9a9f664fda635989091955207b13949f0441d6c87217e3df277aea703cbfa1e96fe6855e44997aa76f1500bc"
+      }
+    ],
+    "divergences": [
+      {
+        "name": "identical_ivs",
+        "why": "a server IV equal to the client's puts both directions on one keystream, so an observer XORs the two wire streams and gets the XOR of the plaintexts. Honest peers draw 128 random bits and never collide; a peer or a middle-box that reflects the client's IV forces it. Go completes the handshake. A conforming implementation refuses",
+        "iv_hex": "000102030405060708090a0b0c0d0e0f",
+        "go": "accepted",
+        "want": "refused"
+      }
+    ]
+  }
+}

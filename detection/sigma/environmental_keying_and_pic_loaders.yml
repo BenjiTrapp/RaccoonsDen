@@ -1,0 +1,136 @@
+title: Machine Identity Collected Immediately Before Executable Memory Is Allocated
+id: a1c74f28-6b03-4d59-9e12-83f05ab2c6d7
+status: experimental
+description: |
+  Detects the behavioural shape of environmental keying used as DECRYPTION
+  rather than as a gate (T1480.001): a process reads the facts that identify the
+  host — AD domain, computer name, user — and then allocates or protects memory
+  as executable, because it has just derived a key from those facts and
+  decrypted a payload with it.
+
+  WHY THE KEY MATTERS MORE THAN THE GATE. A keying GATE is a branch: an analyst
+  who flips one jump has the payload. A keying KEY is not: if the decryption key
+  is derived from facts that exist only on the target, the ciphertext cannot be
+  opened anywhere else, by anyone, including whoever built it. So the static
+  artefact tells a defender almost nothing, and the only place the technique is
+  visible is this sequence — collect identity, then make memory executable.
+
+  THE HONEST LIMIT, AND IT DECIDES WHETHER THIS RULE IS USABLE AT ALL. Standard
+  Windows telemetry does NOT carry API calls: Security 4688 and Sysmon Event 1
+  record the command line, not GetComputerNameW or VirtualAlloc. This rule is
+  written for the sources that do — an EDR with API or memory telemetry, or
+  Sysmon's own Event 10 (process access) and Event 8 (remote thread) as weak
+  proxies. If your telemetry cannot answer it, this technique has NO detection
+  in your environment, and knowing that is more useful than a rule that appears
+  to cover it.
+references:
+  - pkg/shellcode/shellcode.go
+  - detection/yara/keyed_shellcode_blob.yar
+  - https://attack.mitre.org/techniques/T1480/001/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.defense-evasion
+  - attack.t1480.001
+  - attack.t1027
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  identity_in_the_command_line:
+    # Where identity collection IS in standard telemetry: a script or a
+    # living-off-the-land invocation that gathers the facts before a loader runs.
+    CommandLine|contains:
+      - 'USERDNSDOMAIN'
+      - 'USERDOMAIN'
+      - 'COMPUTERNAME'
+      - 'Get-ADDomain'
+      - 'wmic computersystem get domain'
+      - '[System.Net.Dns]::GetHostName'
+      - 'NetGetJoinInformation'
+      - 'nltest /dsgetdc'
+  script_host:
+    Image|endswith:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\mshta.exe'
+      - '\cmd.exe'
+  filter_inventory:
+    # Asset inventory and logon scripts read exactly these values all day. This
+    # is where yours go; empty by default, because an allow-list shipped blind
+    # silences the rule in somebody's environment without them knowing.
+    ParentImage|endswith:
+      - '\REPLACE-WITH-YOUR-INVENTORY-AGENT.exe'
+  condition: identity_in_the_command_line and script_host and not filter_inventory
+fields:
+  - CommandLine
+  - Image
+  - ParentImage
+  - User
+falsepositives:
+  - Logon scripts, asset inventory and helpdesk diagnostics, which read these values constantly. This is the dominant source of noise and the reason the level is low — the rule is a feed into a sequence query (identity read, then executable memory in the same process tree within seconds), which Sigma cannot express on its own.
+  - Domain-join and imaging workflows
+level: low
+---
+title: Donut-Family In-Memory PE Loader Behaviour (Fritter and relatives)
+id: b2d85a39-7c14-4e60-af23-94a16bc3d7e8
+status: experimental
+description: |
+  A behavioural anchor for position-independent loaders of the Donut lineage —
+  Donut itself, Fritter, and the many forks — which map a PE in memory, resolve
+  imports by hash, invoke the entrypoint and then wipe their own pages.
+
+  THIS RULE DOES NOT TRY TO BE A STATIC SIGNATURE, AND SAYING WHY IS THE POINT.
+  Fritter's entire design is to defeat exactly that: the entry stub, the
+  polymorphic XOR decoder, the keys and much of the structure are regenerated on
+  every invocation, and the cipher constants, hash constants, API-resolution
+  table layout, PEB-walk direction and wipe patterns are regenerated on every
+  BUILD of the tool. A byte pattern that matches one output will not match the
+  next, and a pattern that matches one operator's build will not match another's.
+  Writing a content rule and calling it coverage would be dishonest.
+
+  WHAT REMAINS. The loader still has to do loader things: allocate RW memory,
+  write a PE into it, flip it executable, and start a thread there. Those are
+  observable where memory telemetry exists, and they are what every PIC loader
+  shares regardless of how its bytes are arranged.
+
+  AND THE CHEAPEST ANSWER IS NOT A RULE AT ALL. Donut's lineage is public and so
+  is Fritter; the loader's job is to run an UNSIGNED PE that was never written to
+  disk. Where application control (WDAC, AppLocker in enforce mode) is in place,
+  that is the control that stops this, not detection.
+references:
+  - pkg/fritter/fritter.go
+  - https://github.com/0xROOTPLS/Fritter
+  - https://github.com/TheWover/donut
+  - https://attack.mitre.org/techniques/T1620/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.defense-evasion
+  - attack.t1620
+  - attack.t1055
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  thread_created:
+    # Sysmon Event 8. A PIC loader in the "fork" or "thread" exit mode starts a
+    # thread at an address that belongs to no module on disk.
+    StartModule: null
+  filter_known_injectors:
+    # Debuggers, profilers and some EDR agents create threads in other processes
+    # legitimately. Yours go here.
+    SourceImage|endswith:
+      - '\REPLACE-WITH-YOUR-EDR-AGENT.exe'
+  condition: thread_created and not filter_known_injectors
+fields:
+  - SourceImage
+  - TargetImage
+  - StartAddress
+  - StartFunction
+falsepositives:
+  - Debuggers, profilers, injection-based EDR agents and some installers. A thread with no backing module is unusual but not rare, which is why this is medium and belongs in a hunt rather than in a pager rotation.
+  - .NET and Java runtimes, whose JIT-generated code legitimately has no module
+level: medium

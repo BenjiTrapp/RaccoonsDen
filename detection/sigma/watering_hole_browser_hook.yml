@@ -1,0 +1,210 @@
+title: Third-Party Script Served Selectively From a Trusted Site (Watering Hole)
+id: 7c41a9d2-5e38-4b07-9af6-2d1c8e0b3f45
+status: experimental
+description: |
+  A watering hole plants a script on a site the target already trusts and visits. The
+  script itself is the same shape as any analytics include, and the compromised site
+  is a site your users are SUPPOSED to visit — so the usual network indicators
+  (unknown domain, bad reputation, odd TLD) all come back clean.
+
+  WHAT IS ACTUALLY ANOMALOUS IS THE SELECTIVITY. An operator running a watering hole
+  cannot afford to arm every visitor: the payload carries its own channel key, so a
+  crawler or a URL-scanning mail gateway that keeps a copy is a burned operation.
+  Targeting is therefore done at the serving end — by source address, user agent,
+  Accept-Language or Referer — and the refused visitor is served an EMPTY body with
+  the same status and the same content type.
+
+  That produces a signature no individual request shows: **the same script URL
+  returning two very different response sizes to different clients of the same
+  organisation**, with the larger body going to a small, consistent subset. A real
+  feature-flagged asset varies by user too — but it varies with the SITE's own logic
+  (logged-in vs anonymous, A/B cohort), which does not correlate with "this subnet" or
+  "this language".
+
+  The three columns that make this findable:
+    * `cs-uri` (the same path) with a bimodal `sc-bytes` distribution — a cluster near
+      zero and a cluster in the tens of kilobytes;
+    * the large-body requests concentrated in one address range, one user-agent family
+      or one `Accept-Language`;
+    * a third-party host serving it, i.e. not the site's own origin.
+
+  PREREQUISITES (honest):
+    * Proxy or CDN logs with RESPONSE SIZE per request, and enough of them to see a
+      distribution. A single request proves nothing here, by construction.
+    * The script must be fetched through something you log. A watering hole on a site
+      reached over a split-tunnel VPN or from a personal device is invisible to this.
+    * It is retrospective. By the time the distribution is visible, the subset that got
+      the large body has been running it.
+references:
+  - pkg/browserhook/target.go
+  - https://attack.mitre.org/techniques/T1189/
+author: raccoons-den (paired detection)
+date: 2026/10/07
+logsource:
+  category: proxy
+detection:
+  script_fetch:
+    cs-uri|endswith:
+      - '.js'
+      - '.mjs'
+  third_party:
+    cs-host|contains: '.'
+  own_origin:
+    cs-host|fieldref: 'cs-referer-host'
+  condition: script_fetch and third_party and not own_origin
+fields:
+  - cs-host
+  - cs-uri
+  - sc-bytes
+  - cs-referer
+  - cs-user-agent
+  - cs-accept-language
+  - src_ip
+falsepositives:
+  - Feature-flagged and A/B-tested assets, which legitimately return different bodies
+    to different users. This is the dominant false positive. The separator is WHAT the
+    variation correlates with — site logic (account state, cohort cookie) versus
+    network identity (subnet, language, user-agent family).
+  - Tag managers and consent platforms that serve a near-empty stub until a consent
+    cookie is present.
+  - CDN edge logic that returns 204 for unsupported browsers.
+level: low
+tags:
+  - attack.initial_access
+  - attack.t1189
+  - attack.t1185
+---
+title: Browser Fetches a Burst of Internal Hosts and Ports (Intranet Probe From a Page)
+id: 1d58e7b3-9a04-4c62-8f17-6b2e0d5a9c38
+status: experimental
+description: |
+  A hooked page can probe the victim's internal network by fetching internal
+  addresses and timing what happens. It cannot READ any of the responses — they are
+  opaque — so this is reachability inference, and it is LOUD in exactly the way that
+  makes it detectable: every probe is a real connection from a real browser.
+
+  The shape is a browser making a rapid series of requests to internal hosts and
+  ports that have no business being subresources of a web page:
+    * many distinct internal destinations within a few seconds, from ONE source;
+    * `Sec-Fetch-Mode: no-cors` with `Sec-Fetch-Dest: empty` — a page's script asking
+      for something it will not read;
+    * no `Referer` relationship between the destinations and the page (the page is on
+      one origin, the probes go to unrelated internal hosts);
+    * a mixture of connection outcomes: some refused, some timing out, some answering
+      — which is what a probe sweep looks like and not what asset loading looks like.
+
+  WHERE IT IS SEEN. On the internal services themselves (a connection from a
+  workstation that never talks to them), on an internal proxy, or in host-based
+  network telemetry on the workstation. NOT in the compromised page's own logs.
+
+  WHAT LIMITS THE ATTACK IS ALSO WHAT LIMITS THE DETECTION. Chrome refuses roughly
+  eighty ports outright (SSH/22, SMTP/25, NetBIOS/139, LDAP/389+636 and others), and
+  Private Network Access blocks a public page from reaching private addresses in the
+  first place, so a probe sweep in a modern browser is mostly limited to HTTP-ish
+  ports on hosts the page's own origin is allowed to reach. A sweep that hits SSH is
+  therefore NOT this technique — it is something running outside the browser.
+references:
+  - pkg/browserhook/modules.go
+  - https://attack.mitre.org/techniques/T1046/
+author: raccoons-den (paired detection)
+date: 2026/10/07
+logsource:
+  category: proxy
+detection:
+  from_page_script:
+    sec-fetch-mode: 'no-cors'
+    sec-fetch-dest: 'empty'
+  internal_destination:
+    cs-host|startswith:
+      - '10.'
+      - '192.168.'
+      - '172.16.'
+      - '172.17.'
+      - '172.18.'
+      - '172.19.'
+      - '172.2'
+      - '172.30.'
+      - '172.31.'
+      - '127.'
+  condition: from_page_script and internal_destination
+fields:
+  - src_ip
+  - cs-host
+  - cs-uri-port
+  - cs-referer
+  - sc-status
+  - time_taken
+falsepositives:
+  - Enterprise web applications that genuinely probe a local agent on 127.0.0.1 — card
+    readers, badge printers, licence dongles, security agents with a local HTTP API.
+    This is common and is the reason the rule is low — allowlist those destinations
+    first and look at what is left.
+  - Development machines fetching from local services.
+  - WebRTC/mDNS discovery traffic, which is not HTTP but shows up in some flow logs.
+level: low
+tags:
+  - attack.discovery
+  - attack.t1046
+  - attack.t1185
+---
+title: Service Worker Registered From a Script That Is Not the Site's Own
+id: 9f2b6c74-8d15-4e39-b0a2-7c3e1d4f8a56
+status: experimental
+description: |
+  A browser hook normally dies with the tab. A SERVICE WORKER does not: once
+  registered it holds its scope across navigations and browser restarts, and it can
+  rewrite every HTML navigation inside that scope — including re-inserting the hook
+  script, so the victim re-hooks on their next visit with no lure involved.
+
+  THE REQUIREMENT IS ALSO THE DETECTION OPPORTUNITY. A worker must be served from the
+  site's OWN origin, over HTTPS, at its own URL. A cross-origin script cannot register
+  one. So this only happens where the attacker can place a file on the site — which is
+  precisely the watering-hole case — and it leaves a file and a registration that are
+  both visible:
+    * a new worker script URL on the origin that no release introduced;
+    * a `fetch` handler that calls `fetch(request)` and then REWRITES the HTML it got
+      back — a legitimate worker caches, pre-caches or serves offline fallbacks, it
+      does not splice script tags into live responses;
+    * `clients.claim()` plus `skipWaiting()` in install/activate, so it takes over
+      existing tabs immediately rather than on the next cold start.
+
+  WHERE TO LOOK, in order of reliability: the site's own deploy manifest versus what
+  is being served; `chrome://serviceworker-internals` or DevTools ▸ Application on an
+  affected host; and a CSP report or proxy log showing the worker's own fetches.
+
+  WHAT REMOVES IT: an unregister, a `Clear-Site-Data: storage` header from the origin,
+  or a profile wipe. Nothing on the network does.
+references:
+  - pkg/browserhook/modules.go
+  - https://attack.mitre.org/techniques/T1189/
+author: raccoons-den (paired detection)
+date: 2026/10/07
+logsource:
+  product: webserver
+  category: webserver
+detection:
+  worker_script:
+    cs-uri|endswith:
+      - 'sw.js'
+      - 'service-worker.js'
+      - 'serviceworker.js'
+  fetched_as_worker:
+    sec-fetch-dest: 'serviceworker'
+  condition: worker_script or fetched_as_worker
+fields:
+  - cs-host
+  - cs-uri
+  - sc-bytes
+  - cs-user-agent
+  - src_ip
+falsepositives:
+  - Every progressive web application registers a service worker, usually at exactly
+    these paths. On a site that already has one, THIS RULE IS NOISE — its value is on
+    an origin that has never had a worker, where a first registration is an event, and
+    as a trigger to compare the served file against the deploy manifest.
+level: informational
+tags:
+  - attack.persistence
+  - attack.initial_access
+  - attack.t1189
+  - attack.t1185

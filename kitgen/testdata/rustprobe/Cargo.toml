@@ -1,0 +1,16 @@
+[package]
+name = "rustprobe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# rustprobe is the Task-2 gate's instrument, not a product crate. It exists to
+# exercise the expensive half of the Rust toolchain — boring2 drags in nasm,
+# CMake and bindgen/clang — and nothing else: no keyderiv, no mesh, no rascal
+# code. See kitgen/testdata/rustprobe/README.md and
+# scripts/gate-rust-toolchain-embed.sh.
+[dependencies]
+boring2 = "4.15.15"
+
+[profile.release]
+strip = true

@@ -1,0 +1,300 @@
+title: Local Privilege-Escalation Enumeration and GTFOBins Exploitation (Linux)
+id: 3c7a5e91-2d64-4b18-8f0a-6e9b1c4d7a52
+status: experimental
+description: |
+  Detects the local privilege-escalation engine (pkg/privesc, exposed to operators
+  as the `privesc` command). `privesc scan` is READ-ONLY enumeration; `privesc
+  exploit <id>` drives the runnable vectors (SUID/sudo/file-capability GTFOBins
+  forms) to run a command as root. This rule deliberately covers BOTH, because the
+  enumeration is the reconnaissance half of the attack and is itself high signal
+  on an endpoint where no operator is supposed to be probing for root.
+
+  Signals, all observable without any implant-specific instrumentation:
+
+    (1) The enumeration commands the engine shells out to. It does NOT walk /proc
+        by hand for these: it runs `getcap -r /` (file-capability sweep), `sudo -n
+        -l` (NOPASSWD rule parse), `pkexec --version` / `sudo --version` (CVE-range
+        checks), and `uname -r` (kernel lead). A short-lived `getcap -r /` or
+        `sudo -n -l` whose parent is an unprivileged, non-interactive process is
+        the cleanest catch for the scan.
+
+    (2) The exploit step. Every runnable vector ends in a PRIVILEGE-PRESERVING
+        shell — `sh -p -c …`, `bash -p -c …`, `dash -p -c …`, `env /bin/sh -p -c
+        …` — or a find/awk/tar/zip child that execs one. `-p` (privileged) is rare
+        in normal automation and means "keep euid 0", which is exactly the exploit.
+
+    (3) The engine passes the operator's command in the environment variable
+        RD_PRIVESC_CMD. When your telemetry records the exec environment (auditd
+        with an execve env record, eBPF/EDR process telemetry, /proc/<pid>/environ
+        at catch time), that string is unique to this tool.
+
+    (4) The read targets: the scan reads /etc/shadow, /etc/sudoers, /etc/exports,
+        /proc/1/cgroup and the binary directories; the exploit writes to a SUID
+        binary, /etc/passwd, /etc/sudoers.d, /etc/ld.so.preload, or a cron/systemd
+        unit.
+
+  MITRE T1548.001 (setuid/setgid), T1548.003 (sudo), T1068 (exploitation for
+  privilege escalation), T1611 (escape to host), T1574.007 (PATH interception),
+  plus T1082/T1033 discovery for the scan.
+references:
+  - pkg/privesc/enum_linux.go
+  - pkg/privesc/gtfobins.go
+  - pkg/privesc/exploit_linux.go
+  - pkg/command/privesc.go
+  - https://attack.mitre.org/techniques/T1548/001/
+  - https://attack.mitre.org/techniques/T1548/003/
+  - https://attack.mitre.org/techniques/T1068/
+  - https://attack.mitre.org/techniques/T1611/
+author: raccoons-den (paired detection)
+date: 2026/10/11
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  # (1) enumeration: capability sweep + NOPASSWD parse + version probes.
+  selection_enum_getcap:
+    Image|endswith: '/getcap'
+    CommandLine|contains: '-r /'
+  selection_enum_sudo_list:
+    Image|endswith: '/sudo'
+    CommandLine|contains: ' -l'
+  selection_enum_sudo_noninteractive:
+    Image|endswith: '/sudo'
+    CommandLine|contains: '-n'
+  selection_enum_version:
+    Image|endswith:
+      - '/pkexec'
+      - '/sudo'
+    CommandLine|contains: '--version'
+  # (2) the exploit: privilege-preserving shells and their find/awk/tar/zip hosts.
+  selection_suid_shell:
+    CommandLine|contains:
+      - 'sh -p -c'
+      - 'bash -p -c'
+      - 'dash -p -c'
+      - 'env /bin/sh -p'
+  selection_sh_p_exec:
+    CommandLine|contains:
+      - '-exec /bin/sh -p'
+      - 'exec {"/bin/sh"} "/bin/sh","-p"'
+      - 'os.execl("/bin/sh","sh","-p"'
+  # (3) the engine's own command channel.
+  #
+  # RD_PRIVESC_CMD WAS THE WHOLE CHANNEL AND IS NO LONGER. The templates used
+  # to read that environment variable, and this selection was the sharpest
+  # thing in the rule. Then measuring them showed that `sudo` RESETS the
+  # environment — env_reset is in every stock sudoers — so nine of fourteen
+  # templates ran and printed nothing. The command now travels base64-encoded
+  # in the command line itself, which is a BETTER indicator and a different
+  # one: the variable still appears on the SUID path, where the environment
+  # survives, but the sudo path no longer mentions it at all.
+  selection_env:
+    CommandLine|contains: 'RD_PRIVESC_CMD'
+  # (3b) the base64 command channel, which replaced it.
+  #
+  # `printf %s <base64> | base64 -d | sh` is the shape, and the pipeline is the
+  # indicator rather than the base64 itself: an operator pasting a base64 blob
+  # is ordinary, but DECODING one straight into a shell is not something a
+  # normal administrative command does. Two selections because the decode may
+  # be done by a language runtime instead of by coreutils, which is what the
+  # awk/python/perl/ruby/php templates do.
+  selection_b64_to_shell:
+    CommandLine|contains:
+      - 'base64 -d|sh'
+      - 'base64 -d | sh'
+      - 'base64 --decode|sh'
+      - 'base64 -d|/bin/sh'
+  selection_b64_in_runtime:
+    CommandLine|contains:
+      - 'base64.b64decode('
+      - 'MIME::Base64'
+      - 'decode_base64('
+      - 'Base64.decode64('
+      - 'base64_decode('
+      - 'Buffer.from('
+  # (3c) the pseudo-terminal, which the interactive forms need.
+  #
+  # OPENING /dev/ptmx IS THE DISTINCTIVE PART, and a process_creation rule
+  # cannot see it — it needs a file-open source (auditd, Falco, an EDR). The
+  # auditd rule for it is in the comment block below. What a process rule CAN
+  # see is the command the pty was opened for: a pager, an editor or `watch`
+  # started under sudo with the argument shapes these forms use.
+  selection_pty_pager_under_sudo:
+    Image|endswith: '/sudo'
+    CommandLine|contains:
+      - ' less /'
+      - ' more /'
+      - ' nano /'
+      - ' vi -R /'
+      - ' vim -R /'
+      - 'core.pager=less'
+      - 'watch -n 1 -x'
+  # (4b) the container-runtime socket route.
+  #
+  # This is the one path in the engine that is NOT a shell template: it talks
+  # the Docker Engine API over the unix socket with an HTTP client, so there is
+  # no `docker` process to see at all. A process_creation rule therefore cannot
+  # catch the API call — only its EFFECT, which is a container with the host
+  # root bind-mounted. The daemon's own event stream and the runtime's audit
+  # (Falco's `container_started`, Kubernetes' audit log, Docker's events API)
+  # are where this belongs, and the queries are in the hunting block below.
+  #
+  # The label the engine sets is deliberate and is the cheapest possible
+  # detection: it tags its own container `rd.privesc=docker-socket`. An
+  # operator who wants to be invisible has to change the code, which is the
+  # right trade — a tool that hides its own artefacts by default makes the
+  # blue-team exercise it is paired with impossible.
+  selection_docker_socket_label:
+    CommandLine|contains: 'rd.privesc'
+  selection_host_root_bind:
+    CommandLine|contains:
+      - '-v /:/'
+      - '--volume /:/'
+      - '"Binds":["/:/'
+      - 'chroot /hostfs'
+      - 'chroot /mnt'
+  # (4) the classic read/write targets of an escalation attempt.
+  selection_shadow:
+    Image|endswith:
+      - '/cat'
+      - '/head'
+      - '/tail'
+      - '/grep'
+      - '/awk'
+      - '/cut'
+    CommandLine|contains: '/etc/shadow'
+  selection_sudoers:
+    CommandLine|contains:
+      - '/etc/sudoers'
+      - '/etc/sudoers.d'
+  condition: 1 of selection_*
+# ── what a process_creation rule cannot see ──────────────────────────────────
+#
+# Two of the three routes above leave their most distinctive mark somewhere
+# else, and a rule that did not say so would imply coverage it does not have.
+#
+# THE PSEUDO-TERMINAL. The interactive GTFOBins forms open /dev/ptmx and then
+# ioctl TIOCGPTN/TIOCSPTLCK on it. That is a file open plus two ioctls, none of
+# which is a process creation. An auditd watch catches it:
+#
+#   -w /dev/ptmx -p r -k ptmx_open
+#
+# On its own that is noisy — every terminal multiplexer, every ssh session and
+# every IDE opens /dev/ptmx. The SIGNAL is the sequence: a /dev/ptmx open
+# followed within a second by an execve of sudo or of a setuid binary, from a
+# process that is not a shell, a terminal emulator or sshd. That correlation
+# needs a SIEM and is written out in the hunting block rather than claimed here.
+#
+# THE DOCKER SOCKET. The engine speaks the Engine API with an HTTP client over
+# the unix socket, so there is no `docker` binary in the process tree. What
+# exists instead:
+#
+#   - a write to /var/run/docker.sock by a process that is not dockerd and not
+#     the docker CLI:
+#       -w /var/run/docker.sock -p rw -k docker_sock
+#   - the daemon's own event stream: `docker events --filter event=create` shows
+#     the container, its image and its binds
+#   - Falco's container rules see the host-root mount directly
+#
+# A container with `/` bind-mounted is the finding. It is also what several
+# legitimate things do — node_exporter, backup agents, monitoring sidecars — so
+# the discriminator is the COMBINATION with a short-lived container that runs a
+# shell and is removed within seconds.
+#
+# ── hunting queries ─────────────────────────────────────────────────────────
+#
+# Splunk, a pty opened and sudo exec'd by the same process within a second:
+#
+#   index=linux (key=ptmx_open OR syscall=execve)
+#   | transaction pid maxspan=1s
+#   | search key=ptmx_open AND exe="*/sudo"
+#   | table _time host pid ppid exe comm auid
+#
+# Splunk, a short-lived container with the host root mounted:
+#
+#   index=docker_events event IN (create, destroy) Mounts="*\"/\":*"
+#   | transaction container_id maxspan=60s
+#   | where eventcount=2
+#   | table _time host container_id image Mounts
+#
+# Splunk, a base64 blob decoded straight into a shell under sudo:
+#
+#   index=linux syscall=execve exe="*/sudo"
+#   | search proctitle="*base64*" proctitle="*|*sh*"
+#   | table _time host auid proctitle
+#
+# ── prevention ──────────────────────────────────────────────────────────────
+#
+# Every route above is a misconfiguration and not a vulnerability, which means
+# each has a fix rather than a patch:
+#
+#   NOPASSWD sudo on any binary in GTFOBins is equivalent to NOPASSWD: ALL.
+#   There is no safe subset — `sudo find`, `sudo awk`, `sudo flock`, `sudo
+#   nice` and `sudo timeout` all run an arbitrary command as root by design.
+#
+#   Membership of the docker group is equivalent to root, and so is a writable
+#   docker.sock. Rootless Docker or Podman changes that; nothing else does.
+#
+#   SUID on an interpreter (python, perl) is root for anyone who can run it.
+#   gawk, tar, zip, ruby and node drop setuid privileges themselves, which is
+#   why they are NOT on that list — measured, not assumed.
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+  - pid
+  - ppid
+falsepositives:
+  - Configuration-management and hardening scanners (Lynis, CIS benchmarks,
+    OpenSCAP, Ansible audit roles) run `getcap -r /` and `find / -perm -4000` on
+    purpose, and their runs are scheduled and parented by the mgmt agent.
+  - An administrator typing `sudo -l` interactively — a real TTY, a human parent
+    shell, and a normal login UID. BASELINE legitimate `sudo -l` and `getcap`
+    callers, then alert on the out-of-baseline ones (unprivileged parent, no TTY,
+    container entrypoint, or a package-manager/service parent).
+  - A bare `sh -p -c` can appear in old boot scripts; treat it as low-signal ALONE and
+    high-signal when the parent is an unprivileged process or a shell spawned by
+    a non-login service.
+level: medium
+tags:
+  - attack.privilege_escalation
+  - attack.t1548.001
+  - attack.t1548.003
+  - attack.t1068
+  - attack.t1611
+  - attack.t1574.007
+  - attack.discovery
+  - attack.t1082
+  - attack.t1033
+# ── AUDITD (kernel-level, no process telemetry needed) ───────────────────────
+# Watch the elevation primitives directly. These rules catch the exploit even if
+# the shell string above is reworded:
+#   -a always,exit -F arch=b64 -S execve -F path=/usr/bin/sudo -k priv_esc
+#   -a always,exit -F arch=b64 -S execve -F path=/usr/bin/getcap -k priv_esc
+#   -a always,exit -F arch=b64 -S execve -F path=/usr/bin/pkexec -k priv_esc
+#   -a always,exit -F arch=b64 -S setuid -S setgid -F exit=0 -F auid>=1000 -k priv_esc
+#   -w /etc/shadow   -p rwa -k priv_esc
+#   -w /etc/sudoers  -p rwa -k priv_esc
+#   -w /etc/sudoers.d -p rwa -k priv_esc
+#   -w /etc/passwd   -p wa  -k priv_esc
+#   -w /etc/ld.so.preload -p wa -k priv_esc
+# Then: ausearch -k priv_esc -i   (a non-root auid successfully calling setuid(0),
+# or reading /etc/shadow, is the finding).
+#
+# ── HOST HUNT (no rules pre-installed) ───────────────────────────────────────
+# The enumeration leaves no persistent artifact, but a process that is CURRENTLY
+# running it is easy to catch: its command line contains the tell-tale strings.
+#   for p in /proc/[0-9]*; do
+#     tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -Eq 'getcap -r /|sudo -n -l|RD_PRIVESC_CMD' && \
+#       echo "$p -> $(tr '\0' ' ' < $p/cmdline)"
+#   done
+# And a live exploit is a shell holding euid 0 while its ruid is not:
+#   grep -E '^(Uid|Gid):' /proc/<pid>/status   # real != effective uid/ gid = escalation
+#
+# ── PREVENTION ───────────────────────────────────────────────────────────────
+# The scan only finds what configuration left open. Close the top vectors: no
+# passwordless sudo on interpreters/editors; `nosuid` on user-writable mounts; no
+# docker/lxd/disk group membership for unprivileged users; keep the kernel and
+# sudo/polkit patched (the CVE ranges this tool matches); and make /etc/shadow,
+# /etc/sudoers, /etc/passwd and unit directories root-only.

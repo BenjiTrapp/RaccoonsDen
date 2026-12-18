@@ -1,0 +1,268 @@
+title: Remote Command Execution via WinRM (winrshost / wsmprovhost parent)
+id: 7c1e3a52-9b40-4d1f-8e26-0a5c7d9f4b21
+status: experimental
+description: |
+  Detects commands executed on a host over WinRM (WS-Management) — the technique
+  the `winrm` peer command (pkg/recon.RunWinRM) uses for SMB-less lateral
+  movement. Whatever the operator runs is spawned as a CHILD of the WinRM host
+  process:
+    * cmd-shell commands  -> parent winrshost.exe  (WinRS host)
+    * PowerShell commands -> parent wsmprovhost.exe (WSMan provider host)
+  So a process whose parent is winrshost.exe / wsmprovhost.exe is, by
+  definition, remote execution arriving over WinRM. This generalizes to
+  evil-winrm, Enter-PSSession, Invoke-Command and impacket's evil-winrm-style
+  clients — not just this tool.
+
+  The durable, high-signal detection is the parent-process relationship, not the
+  child image (which the operator controls). A wsmprovhost/winrshost parent
+  spawning cmd.exe, powershell.exe, whoami.exe, net.exe etc. from a service
+  account or off an interactive-user's workstation is the tell.
+
+  PREREQUISITES (honest):
+    * Process-creation logging with parent image: Sysmon Event 1, or Security
+      4688 with "Audit Process Creation" + "Include command line" enabled
+      (SubCategory + the ProcessCreationIncludeCmdLine_Enabled GPO).
+  Map ParentImage/Image to your source's field names (4688:
+  ParentProcessName / NewProcessName).
+references:
+  - pkg/recon/winrm.go
+  - pkg/command/winrm.go
+  - https://attack.mitre.org/techniques/T1021/006/   # Remote Services: WinRM
+  - https://attack.mitre.org/techniques/T1059/         # Command and Scripting Interpreter
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  winrm_host_parent:
+    ParentImage|endswith:
+      - '\wsmprovhost.exe'   # PowerShell remoting host
+      - '\winrshost.exe'     # WinRS / cmd-shell host
+  condition: winrm_host_parent
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+  - IntegrityLevel
+falsepositives:
+  - Legitimate remote administration over WinRM (Ansible win_* modules, DSC,
+    Exchange management shell, SCCM/Intune, admin PowerShell remoting). Baseline
+    the known management accounts / source hosts and alert on the rest.
+level: high
+tags:
+  - attack.execution
+  - attack.lateral_movement
+  - attack.t1021.006
+  - attack.t1059
+---
+title: WinRM Inbound Session Created (WSMan Operational)
+id: 3f8b6d09-2a71-4c94-bf13-5e0a2c7d81f6
+status: experimental
+description: |
+  Detects inbound WinRM sessions on the WSMan Operational channel — a
+  transport-level companion to the process-creation rule above. When the `winrm`
+  peer command connects, the target's Microsoft-Windows-WinRM/Operational log
+  records session creation (Event ID 91) and shell/command operations (Event ID
+  168 and related). On its own this is noisy on estates that manage over WinRM;
+  correlate with the winrshost/wsmprovhost child-process rule and with the source
+  address (a workstation or unusual host initiating WinRM to servers is the
+  anomaly).
+
+  PREREQUISITES (honest — this channel is NOT the Security log and may be off):
+    * Enable/collect the Microsoft-Windows-WinRM/Operational channel (it exists
+      by default but is frequently not forwarded to the SIEM).
+    * Event field names differ from the Security log; map accordingly.
+references:
+  - pkg/recon/winrm_conn.go
+  - https://attack.mitre.org/techniques/T1021/006/
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  service: winrm            # Microsoft-Windows-WinRM/Operational
+detection:
+  session:
+    EventID:
+      - 91    # Creating WSMan session (server)
+      - 168   # WSMan operation (shell/command)
+  condition: session
+fields:
+  - EventID
+  - Computer
+  - SubjectUserName
+falsepositives:
+  - Routine WinRM-based management (Ansible/DSC/SCCM/PS remoting). This rule is
+    best used correlated, not standalone; baseline management sources.
+level: low
+tags:
+  - attack.lateral_movement
+  - attack.t1021.006
+---
+title: WinRM Authenticated with NTLM Instead of Kerberos (pass-the-hash indicator)
+id: 7c1e4a93-6b25-4f08-9d52-3a0cf7b18e44
+status: experimental
+description: |
+  Detects a WinRM (WS-Management, 5985/5986) logon that authenticated with **NTLM**
+  where a domain-joined estate would normally use Kerberos — the host-side
+  signature of pass-the-hash against WinRM, as performed by the `winrm` peer
+  command's NT-hash path (pkg/ntlmv2 + pkg/recon/winrm_pth.go) and by
+  evil-winrm/impacket.
+
+  WHY THIS IS THE SIGNAL: a hash cannot produce a Kerberos ticket. An attacker
+  holding only an NT hash must fall back to NTLM, so a Network (Type 3) logon to
+  the WinRM service with AuthenticationPackageName = NTLM, from a source that
+  normally speaks Kerberos, is the anomaly. The command itself looks identical to
+  a legitimate remote-management session — the AUTH PACKAGE is what differs.
+
+  Correlate with the two rules above (winrshost/wsmprovhost child process, WSMan
+  Operational session) and with 4776 (NTLM credential validation on the DC or the
+  local SAM). A burst of 4624/NTLM to many hosts from one source within minutes is
+  hash spraying.
+
+  PREREQUISITES / HONEST LIMITS:
+    * 4624 does not name the service, so this keys on Type 3 + NTLM + the
+      LogonProcessName/ProcessName of the WinRM stack. Field availability varies
+      by Windows version — verify against your own estate before deploying.
+    * On a workgroup/standalone host NTLM is NORMAL and this rule is noise there;
+      scope it to domain-joined servers.
+    * Legitimate NTLM-over-WinRM exists: IP-literal targets, hosts without SPNs,
+      cross-forest without trust, and many backup/monitoring agents. This is a
+      hunting rule, not a blocking one.
+    * It cannot distinguish a password-derived NTLMv2 logon from a hash-derived
+      one — they are byte-identical by design. It detects "NTLM where Kerberos was
+      expected", which is the actionable question.
+  SCHEMA CAVEAT: models the Windows Security log (4624). Tune the
+  LogonProcessName / service-account allowlist to your estate.
+references:
+  - pkg/ntlmv2/ntlmv2.go
+  - pkg/recon/winrm_pth.go
+  - pkg/command/winrm.go
+  - https://attack.mitre.org/techniques/T1550/002/
+  - https://attack.mitre.org/techniques/T1021/006/
+author: raccoons-den (paired detection)
+date: 2026/10/05
+logsource:
+  product: windows
+  service: security
+detection:
+  network_logon:
+    EventID: 4624
+    LogonType: 3
+  ntlm_package:
+    AuthenticationPackageName: 'NTLM'
+  winrm_stack:
+    ProcessName|endswith:
+      - '\wsmprovhost.exe'
+      - '\svchost.exe'      # the WinRM service host; noisy — see falsepositives
+  filter_machine_accounts:
+    TargetUserName|endswith: '$'
+  filter_anonymous:
+    TargetUserName:
+      - 'ANONYMOUS LOGON'
+      - '-'
+  condition: network_logon and ntlm_package and winrm_stack and not (filter_machine_accounts or filter_anonymous)
+fields:
+  - TargetUserName
+  - TargetDomainName
+  - IpAddress
+  - WorkstationName
+  - ProcessName
+  - LogonProcessName
+falsepositives:
+  - Workgroup / non-domain-joined targets, where NTLM is the only option.
+  - Connecting to an IP literal or a host without a registered SPN — Kerberos
+    cannot be used, so Windows falls back to NTLM legitimately.
+  - Backup, monitoring and CI agents configured with local accounts.
+  - The svchost.exe ProcessName clause is broad on purpose (the WinRM service runs
+    there); drop it and keep only wsmprovhost.exe for a higher-precision, lower-
+    recall variant.
+level: medium
+tags:
+  - attack.lateral_movement
+  - attack.defense_evasion
+  - attack.t1550.002
+  - attack.t1021.006
+---
+title: Kerberos TGT Requested with RC4-HMAC (overpass-the-hash indicator)
+id: 1d6f52b8-47ae-4c1b-9a03-8e2b5fd74c19
+status: experimental
+description: |
+  Detects an AS-REQ (Event ID 4768, Kerberos authentication ticket requested) whose
+  ticket encryption type is **RC4-HMAC (0x17)** on a domain where accounts have AES
+  keys — the host-side signature of **overpass-the-hash**: an attacker holding only
+  an NT hash uses it as the RC4-HMAC long-term key to mint a real TGT, then
+  authenticates with Kerberos. That is exactly what the `winrm --kerberos` NT-hash
+  source does (pkg/krbauth.KeytabFromNTHash), and what Rubeus `asktgt /rc4` and
+  Impacket's getTGT.py with `-hashes` do.
+
+  WHY RC4 IS THE SIGNAL: a modern domain-joined Windows client requests AES
+  (0x11/0x12) because the account has AES keys. An NT hash cannot produce an AES
+  key — only RC4 — so the downgrade is forced on the attacker. It is the same
+  reasoning as the NTLM rule above: the attacker cannot choose the stronger
+  option.
+
+  Correlate with: the absence of a preceding interactive logon for that account on
+  that source (a TGT appearing with no logon), the TGS requests (4769) that follow,
+  and the WinRM session rules above. One account requesting TGTs for many services
+  from an unusual source within minutes is the actionable pattern.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Requires Kerberos audit logging on the DOMAIN CONTROLLERS (4768 is a DC
+      event, not an endpoint one). Audit "Kerberos Authentication Service" must be
+      enabled — it is not on by default everywhere.
+    * Estates that still permit RC4 for compatibility (legacy appliances, old
+      trusts, some NAS/Linux integrations) generate this legitimately. BASELINE
+      FIRST: in many domains the RC4 population is small and stable, which is what
+      makes this rule work; where RC4 is widespread it is unusable.
+    * Accounts whose msDS-SupportedEncryptionTypes still lacks AES will always use
+      RC4 — exclude them explicitly rather than lowering the level.
+    * It cannot see the difference between a hash-derived and a password-derived
+      RC4 TGT request. It detects the *downgrade*, which is the actionable signal.
+    * The ccache ticket source produces NO 4768 at all (an existing ticket is
+      reused) — that path is invisible here by design, and is covered instead by
+      the WinRM session/process rules above.
+  SCHEMA CAVEAT: models the Windows Security log on a domain controller (4768).
+  Field names for the encryption type differ across Windows versions and SIEM
+  mappings (TicketEncryptionType / TicketEncryptionTypeName) — verify yours.
+references:
+  - pkg/krbauth/krbauth.go
+  - pkg/recon/winrm_krb.go
+  - https://attack.mitre.org/techniques/T1550/002/
+  - https://attack.mitre.org/techniques/T1558/
+author: raccoons-den (paired detection)
+date: 2026/10/05
+logsource:
+  product: windows
+  service: security
+detection:
+  tgt_request:
+    EventID: 4768
+  rc4_downgrade:
+    TicketEncryptionType: '0x17'
+  filter_machine_accounts:
+    TargetUserName|endswith: '$'
+  filter_krbtgt:
+    TargetUserName: 'krbtgt'
+  condition: tgt_request and rc4_downgrade and not (filter_machine_accounts or filter_krbtgt)
+fields:
+  - TargetUserName
+  - TargetDomainName
+  - IpAddress
+  - ServiceName
+  - TicketEncryptionType
+  - PreAuthType
+falsepositives:
+  - Domains that still allow RC4 for legacy interoperability (appliances, old
+    trusts, third-party Kerberos clients). Baseline the RC4 population before
+    enabling.
+  - Accounts without AES keys in msDS-SupportedEncryptionTypes — exclude by name.
+  - Service accounts created long ago and never re-keyed.
+level: medium
+tags:
+  - attack.lateral_movement
+  - attack.defense_evasion
+  - attack.credential_access
+  - attack.t1550.002
+  - attack.t1558

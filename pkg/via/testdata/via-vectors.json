@@ -1,0 +1,113 @@
+{
+  "note": "Conformance vectors for the via forward protocol (pkg/via). NORMATIVE: a forwarder is correct when it reads every `headers` vector back to the same target and hops, refuses every `header_failures` case, and uses the `statuses` bytes with the stated meaning. HEADER LAYOUT: a uvarint-length-prefixed target string, then a UVARINT hop count, then that many uvarint-length-prefixed hop ids. The prefixes are UVARINTS, not fixed-width integers -- `target-over-255-bytes` is the vector that catches a port using one byte, which would read a 304-byte target as 48 bytes and dial something nobody asked for. AN EMPTY HOP LIST MEANS THIS PEER IS THE EXIT: it makes the real TCP connection. A non-empty list means it forwards to hops[0] and replays the header with hops[1:]. The hops are ORDERED and the order is the route. STATUS: the exit writes one byte back toward the initiator before any payload -- 0 for a successful dial, 1 for a failure, and after a 1 a short unframed reason may follow because a failed dial carries no payload and nothing can misread it as data. An older initiator that returns on any non-zero status simply ignores the trailer. WHAT THIS FILE DOES NOT DEFINE: the stream protocol ID (PSK-derived, label `via`, pinned by core-rs/testdata/keyderiv-vectors.json), the bridging itself (raw bytes, no framing), the handshake timeout, and any per-peer authorisation -- there is none, and that is a documented rest-gap of this package: the stream rides the PSK-protected, libp2p-authenticated transport and mesh membership is the whole gate. Regenerate with: go test ./pkg/via/ -run TestViaVectorsFileIsCurrent -update",
+  "constants": {
+    "default_protocol_id": "/app/via/1.0.0",
+    "handshake_timeout_secs": 20,
+    "max_hop_len": 256,
+    "max_hops": 8,
+    "max_target_len": 512,
+    "protocol_label": "via",
+    "status_dial_fail": 1,
+    "status_ok": 0
+  },
+  "headers": [
+    {
+      "name": "exit-hop-no-hops",
+      "target": "10.0.0.9:445",
+      "hops": null,
+      "wire_hex": "0c31302e302e302e393a34343500",
+      "why": "the common case: an empty hop list means THIS peer is the exit and dials the target"
+    },
+    {
+      "name": "one-hop",
+      "target": "10.0.0.9:445",
+      "hops": [
+        "12D3KooWRelayOne"
+      ],
+      "wire_hex": "0c31302e302e302e393a3434350110313244334b6f6f5752656c61794f6e65",
+      "why": "one hop left: this peer forwards to it and replays the header with the hops that remain"
+    },
+    {
+      "name": "chain-keeps-its-order",
+      "target": "10.0.0.9:22",
+      "hops": [
+        "12D3KooWRelayOne",
+        "12D3KooWRelayTwo",
+        "12D3KooWRelayThree"
+      ],
+      "wire_hex": "0b31302e302e302e393a32320310313244334b6f6f5752656c61794f6e6510313244334b6f6f5752656c617954776f12313244334b6f6f5752656c61795468726565",
+      "why": "hops are ORDERED and the order is the route; hops[0] is contacted next"
+    },
+    {
+      "name": "hops-at-the-cap",
+      "target": "10.0.0.9:22",
+      "hops": [
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "h7",
+        "h8"
+      ],
+      "wire_hex": "0b31302e302e302e393a323208026831026832026833026834026835026836026837026838",
+      "why": "exactly maxHops, which must be accepted"
+    },
+    {
+      "name": "target-over-255-bytes",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:443",
+      "hops": null,
+      "wire_hex": "b0026161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613a34343300",
+      "why": "THE ONE THAT CATCHES A FIXED-WIDTH LENGTH: a 304-byte target needs a two-byte uvarint, and a port using one byte reads a target of 48 bytes and dials something else"
+    },
+    {
+      "name": "empty-target",
+      "target": "",
+      "hops": null,
+      "wire_hex": "0000",
+      "why": "a zero-length target is encodable; the exit hop's dial is what refuses it, so a port must not reject it at the header"
+    }
+  ],
+  "header_failures": [
+    {
+      "name": "hops-one-over-the-cap",
+      "wire_hex": "0c31302e302e302e393a34343509026831026832026833026834026835026836026837026838026839",
+      "why": "a count above maxHops is refused before any hop string is read, so a malformed or looping header cannot make a forwarder walk a long chain"
+    },
+    {
+      "name": "target-over-the-cap",
+      "wire_hex": "810462626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626200",
+      "why": "a target longer than maxTargetLen is refused; the bound exists so a peer cannot make a forwarder allocate on its say-so"
+    },
+    {
+      "name": "empty",
+      "wire_hex": "",
+      "why": "an empty stream is not a header"
+    },
+    {
+      "name": "count-but-no-hops",
+      "wire_hex": "03783a3103",
+      "why": "a count of 3 with no hop strings behind it: the count is trusted only as far as the bytes that follow"
+    },
+    {
+      "name": "truncated-target",
+      "wire_hex": "0a6162",
+      "why": "a target claiming ten bytes with two present"
+    }
+  ],
+  "statuses": [
+    {
+      "name": "ok",
+      "byte": 0,
+      "means": "the exit dialled the target; everything after this byte is bridged payload",
+      "reason_follows": ""
+    },
+    {
+      "name": "dial-failed",
+      "byte": 1,
+      "means": "the exit could not reach the target; the stream carries no payload, so a short reason follows and the stream closes",
+      "reason_follows": "the rest of the stream, unframed"
+    }
+  ]
+}

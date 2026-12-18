@@ -1,0 +1,80 @@
+title: BloodHound / SharpHound Security-Descriptor Collection over LDAP (SD_FLAGS)
+id: 6b1d0f9a-3e27-4c58-9a44-2f7c5b8e1d63
+status: experimental
+description: |
+  Detects the ACL-collection signature of the `bloodhound` peer command
+  (pkg/recon/bloodhound.Collect — a Go-native bofhound), and of SharpHound /
+  BloodHound.py / bofhound generally: bulk subtree LDAP searches that request the
+  nTSecurityDescriptor attribute WITH the LDAP_SERVER_SD_FLAGS control
+  (OID 1.2.840.113556.1.4.801) set to OWNER|GROUP|DACL (0x07, SACL omitted so no
+  SeSecurityPrivilege is needed) across every object class. Reading the DACL of
+  every user/group/computer/OU/GPO/container in one pass is the tell that ACL
+  attack-path edges (GenericAll/WriteDacl/ForceChangePassword/DCSync/…) are being
+  harvested — normal applications read one object's SD, not the whole directory's.
+
+  Two independent detection angles are provided (use whichever source you have):
+
+  (1) directory_service — the SD_FLAGS request control OID on the wire. This is
+      the highest-fidelity tell: legitimate apps rarely attach SD_FLAGS to a
+      whole-subtree search. Requires a source that records LDAP controls:
+        * DC-side "Expensive/Inefficient/Search-Time" LDAP diagnostic logging
+          (registry: NTDS\Diagnostics\15 Field Engineering = 5) → Directory-Service
+          Event 1644 (may carry the search filter / controls), OR
+        * the Microsoft-Windows-LDAP-Client ETW provider, OR
+        * a network sensor (Zeek/Suricata) that parses LDAP controls.
+      Map the control-OID field to your source's field name.
+
+  (2) object_access — bulk nTSecurityDescriptor reads via Event 4662. On a DC
+      with directory-service-access auditing and a SACL that audits Read Property
+      on nTSecurityDescriptor, each SD read raises Event 4662. A single principal
+      reading the SD across MANY distinct objects in a short window is the bulk
+      ACL-harvest tell. nTSecurityDescriptor's schemaIDGUID is fixed forest-wide:
+      bf967a7f-0de6-11d0-a285-00aa003049e2.
+
+  PREREQUISITES (honest — this rule is inert without the source-side logging above).
+references:
+  - pkg/recon/bloodhound/collect.go
+  - pkg/command/bloodhound.go
+  - https://github.com/coffeegist/bofhound
+  - https://attack.mitre.org/techniques/T1069/002/   # Permission Groups Discovery: Domain
+  - https://attack.mitre.org/techniques/T1087/002/   # Account Discovery: Domain
+  - https://attack.mitre.org/techniques/T1482/         # Domain Trust Discovery
+author: raccoons-den (paired detection)
+date: 2026/09/08
+logsource:
+  product: windows
+  service: directory-service   # angle (1) Event 1644 / ETW / network; adapt field names
+detection:
+  sd_flags_control:
+    # LDAP_SERVER_SD_FLAGS_OID — the control that returns nTSecurityDescriptor
+    # without SeSecurityPrivilege. Map to your source's control-OID field.
+    SearchControls|contains:
+      - '1.2.840.113556.1.4.801'
+  requests_sd:
+    SearchFilter|contains:
+      - 'nTSecurityDescriptor'
+  condition: sd_flags_control or requests_sd
+  # SIEM fan-out escalation (angle 2, Event 4662):
+  #   count(distinct ObjectName) by SubjectUserName
+  #     where EventID=4662
+  #       AND Properties contains '{bf967a7f-0de6-11d0-a285-00aa003049e2}'  # nTSecurityDescriptor
+  #     over 10m  >= 50 -> ALERT   (bulk DACL harvest across the directory)
+fields:
+  - SubjectUserName
+  - ClientIPAddress
+  - SearchFilter
+  - SearchControls
+  - ObjectName
+  - Properties
+falsepositives:
+  - Blue-team / IdM tooling that legitimately reads security descriptors at scale
+    (BloodHound run by defenders, ACL-audit tools, PingCastle/PurpleKnight);
+    baseline the known source hosts/accounts.
+  - AD administration consoles inspecting object permissions (single-object reads,
+    not a whole-subtree SD_FLAGS sweep).
+level: high
+tags:
+  - attack.discovery
+  - attack.t1069.002
+  - attack.t1087.002
+  - attack.t1482

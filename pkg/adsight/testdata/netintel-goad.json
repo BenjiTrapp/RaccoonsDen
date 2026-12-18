@@ -1,0 +1,23 @@
+{
+  "interface": "eth0",
+  "duration": "35s",
+  "frames_seen": 4812,
+  "cdp_neighbors": [
+    {"device_id": "sw-core-1", "port_id": "Gi0/12", "native_vlan": 10, "is_switch": true, "source_mac": "00:1b:54:aa:bb:cc"}
+  ],
+  "vlans": [
+    {"id": 10, "frames": 311, "source": "kernel"}
+  ],
+  "vlan_tag_source": "kernel-auxdata",
+  "arp_hosts": [
+    {"ip": "192.168.56.10", "mac": "08:00:27:11:22:01", "vlan": 10},
+    {"ip": "192.168.56.11", "mac": "08:00:27:11:22:02", "vlan": 10}
+  ],
+  "dns": [
+    {"name": "_ldap._tcp.sevenkingdoms.local", "type": "SRV", "srv_target": "kingslanding.sevenkingdoms.local:389"},
+    {"name": "_kerberos._tcp.sevenkingdoms.local", "type": "SRV", "srv_target": "kingslanding.sevenkingdoms.local:88"},
+    {"name": "kingslanding.sevenkingdoms.local", "type": "A"},
+    {"name": "wpad", "type": "A"},
+    {"name": "www.google.com", "type": "A"}
+  ]
+}

@@ -1,0 +1,225 @@
+title: Mountable Disk Container Attached Shortly After a Browser Download (VHD/ISO Mark-of-the-Web Bypass)
+id: 4b1f7a9c-2e58-46d3-8c07-91ad5e3b62f4
+status: experimental
+description: |
+  Detects the Mark-of-the-Web bypass that a mountable container buys an attacker
+  (T1553.005): the browser stamps a Zone.Identifier on the downloaded .vhd /
+  .vhdx / .iso / .img, and files opened from the MOUNTED volume do not inherit
+  it — so a .lnk or .exe inside runs without the SmartScreen and Protected-View
+  friction the same file would trigger if it had been downloaded directly.
+
+  WHY THE MOUNT IS THE EVENT TO WATCH, not the download. A user who downloads a
+  disk image is unusual but not rare; a user who downloads one and attaches it
+  within a minute, as a standard user, is the shape of this attack. Windows logs
+  the attach itself in Microsoft-Windows-VHDMP/Operational for VHD and VHDX,
+  which is the one signal that exists for a technique whose whole purpose is to
+  leave no signal on the files.
+
+  VHD AND ISO ARE NOT THE SAME CONTROL. An organisation that has disabled ISO
+  mounting has usually done it through the ISO/IMG handler; a .vhd is attached
+  by the Virtual Disk Service instead. Whether a given policy covers both is a
+  question about that environment — which is exactly why this rule covers both
+  and why the paired offensive tooling builds both.
+references:
+  - pkg/vhdweapon/vhd.go
+  - pkg/isoweapon/iso.go
+  - https://attack.mitre.org/techniques/T1553/005/
+  - https://attack.mitre.org/techniques/T1204/002/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.defense-evasion
+  - attack.execution
+  - attack.t1553.005
+  - attack.t1204.002
+logsource:
+  product: windows
+  service: vhdmp
+detection:
+  surface_attached:
+    # VHDMP/Operational: 1 = surface (attach) started, 2 = surface completed,
+    # 22/23 = the virtual disk was opened. 1 and 2 are the pair worth alerting
+    # on; the open events fire for backup tooling as well.
+    EventID:
+      - 1
+      - 2
+  from_a_user_profile:
+    # A container a user downloaded lives under their profile. A VHD attached
+    # from a server share or a Hyper-V library is routine administration and
+    # looks nothing like this.
+    FileName|contains:
+      - '\Users\'
+  downloaded_location:
+    FileName|contains:
+      - '\Downloads\'
+      - '\Desktop\'
+      - '\AppData\Local\Temp\'
+      - '\AppData\Local\Microsoft\Windows\INetCache\'
+  filter_hyperv_paths:
+    # Populate with the paths your virtualisation and backup tooling actually
+    # uses. Empty by default ON PURPOSE: a path allow-list shipped blind
+    # silences this somewhere without anybody knowing.
+    FileName|startswith:
+      - 'C:\REPLACE-WITH-YOUR-VM-LIBRARY\'
+  condition: surface_attached and from_a_user_profile and downloaded_location and not filter_hyperv_paths
+fields:
+  - FileName
+  - EventID
+  - UserName
+falsepositives:
+  - Developers and IT staff who legitimately attach VHDs from their own Downloads folder — the dominant source of noise, and the reason this is scoped to user-profile download paths rather than to every attach
+  - Backup and imaging products that stage a VHD under a user profile
+  - Windows Sandbox, WSL and Docker Desktop, which attach virtual disks as part of normal operation but from program-data paths rather than Downloads
+level: medium
+---
+title: Process Started From a Mounted Container Volume
+id: 5c2e83b0-7d14-4af9-9b56-2c80e714da37
+status: experimental
+description: |
+  The second half of the Mark-of-the-Web bypass, and the half that is observable
+  without the VHDMP channel: a process whose IMAGE lives on a volume that is not
+  a fixed local disk, started by the shell.
+
+  THIS IS WHERE THE PAYLOAD ACTUALLY RUNS. The mount is reversible and may be
+  missed; the execution is not. A .lnk inside the container is what the victim
+  double-clicks (T1204.002), and its target runs with the mounted volume as its
+  working directory — so the parent is explorer.exe and the image path begins at
+  a drive letter that was not there a minute ago.
+
+  HONEST LIMIT, and it is the reason the level is medium: a drive letter does not
+  say what kind of volume it is. Software distributed on a USB stick, a
+  roaming-profile share, or a legitimately mounted ISO all look the same here.
+  This is a hunt anchor to be joined against the attach event above, or against
+  a drive-letter inventory — which Sigma cannot express on its own.
+references:
+  - pkg/vhdweapon/vhd.go
+  - pkg/lnkweapon/lnk.go
+  - https://attack.mitre.org/techniques/T1204/002/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.execution
+  - attack.defense-evasion
+  - attack.t1204.002
+  - attack.t1553.005
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  shell_parent:
+    ParentImage|endswith:
+      - '\explorer.exe'
+  # NAME DELIBERATELY NOT "not_a_system_drive": pySigma parses a selection whose
+  # name begins with "not_" as the NOT operator followed by "_a_system_drive",
+  # and fails with "Detection '_a_system_drive' not defined". Measured against
+  # the Splunk backend.
+  nonsystem_drive:
+    # D: through Z:. A container mounted by double-click takes the first free
+    # letter, which on a corporate workstation with a single disk is D or E.
+    Image|re: '^[D-Zd-z]:\\'
+  interesting_image:
+    Image|endswith:
+      - '.exe'
+      - '.scr'
+      - '.com'
+      - '.pif'
+  script_hosts:
+    # The other shape: the container holds a .lnk whose target is a script host
+    # and whose arguments point back at the mounted volume.
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\mshta.exe'
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+    CommandLine|re: '[D-Zd-z]:\\'
+  filter_mapped_drives:
+    # Your mapped network drives and your software-distribution letters belong
+    # here. Empty by default, for the same reason as above.
+    Image|startswith:
+      - 'Z:\REPLACE-WITH-YOUR-MAPPED-DRIVE\'
+  condition: ((shell_parent and nonsystem_drive and interesting_image) or script_hosts) and not filter_mapped_drives
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+  - CurrentDirectory
+falsepositives:
+  - Software run from a USB stick or an optical drive, which is indistinguishable from this at the process-creation level
+  - Portable applications kept on a mapped network drive
+  - Legitimate ISO-distributed installers, which is the single largest source of noise in environments that still ship software that way
+level: medium
+---
+title: Padded Artefact Large Enough to Skip a Scanner's Size Cap (Binary Padding)
+id: 6d3f94a1-8b27-4c50-ae19-73d2c6845f0b
+status: experimental
+description: |
+  Detects the delivery half of binary padding (T1027.001): a file written by a
+  browser or a mail client that is far larger than the artefact it claims to be,
+  because many scanners — mail gateways, proxies and some on-access EDR paths —
+  skip files above a configured size.
+
+  THE TECHNIQUE DOES NOT HIDE ANYTHING. A scanner that still looks at the file
+  sees exactly what it saw before; padding buys the chance of not being looked
+  at. Which means the detection is not about the file's contents at all: it is
+  about the mismatch between a format's typical size and this instance's, and
+  about the fact that your own scanner may have decided to skip it.
+
+  THE MOST USEFUL THING THIS RULE PRODUCES IS AN AUDIT QUESTION. Before tuning
+  the thresholds below, find out what your mail gateway, your proxy and your
+  endpoint agent actually do above their size caps — whether they skip, truncate
+  or block. A rule that fires on a file your scanner already skipped is the only
+  warning you will get about it.
+references:
+  - pkg/inflate/inflate.go
+  - pkg/vhdweapon/vhd.go
+  - https://attack.mitre.org/techniques/T1027/001/
+author: raccoons-den (paired detection)
+date: 2026/10/12
+tags:
+  - attack.defense-evasion
+  - attack.t1027.001
+logsource:
+  product: windows
+  category: file_event
+detection:
+  written_by_a_delivery_app:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\firefox.exe'
+      - '\brave.exe'
+      - '\outlook.exe'
+      - '\thunderbird.exe'
+      - '\teams.exe'
+      - '\slack.exe'
+  container_or_executable:
+    TargetFilename|endswith:
+      - '.vhd'
+      - '.vhdx'
+      - '.iso'
+      - '.img'
+      - '.zip'
+      - '.7z'
+      - '.rar'
+      - '.exe'
+      - '.msi'
+      - '.lnk'
+  into_a_download_path:
+    TargetFilename|contains:
+      - '\Downloads\'
+      - '\Desktop\'
+      - '\AppData\Local\Temp\'
+  condition: written_by_a_delivery_app and container_or_executable and into_a_download_path
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - Any large legitimate download — an OS image, a game, a VM appliance. This rule CANNOT distinguish those on its own, which is why the level is low and why it is written as a feed into a size-outlier query rather than as an alert. Sigma has no file-size field, so the threshold has to live in the SIEM.
+  - Software distribution and patch management, which move large containers by design
+level: low

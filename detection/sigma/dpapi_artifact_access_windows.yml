@@ -1,0 +1,73 @@
+title: DPAPI Artifact Access by a Non-System Process (Offline-Decrypt Staging)
+id: 8b6f2c19-7a4d-4e83-b1c6-2f0d9e4a7c53
+status: experimental
+description: |
+  Detects the on-host footprint of the Raccoon's Den DPAPI artifact collector
+  (`harvest dpapi`, pkg/harvest/dpapi.go). The collector LOCATES and (with
+  `full`) exfiltrates the encrypted DPAPI artifacts — user/machine masterkeys,
+  Credential Manager files, Vault stores, CREDHIST, Wi-Fi profiles — for OFFLINE
+  decryption on the operator host (controller `dpapi` command, pkg/dpapi). There
+  is NO on-host CryptUnprotectData call, so the load-bearing IOC is the
+  FILE-ACCESS primitive against these paths by a process that is not a normal
+  Windows credential consumer.
+
+  THE SIGNAL:
+    A non-system, non-browser process reading:
+      * user masterkeys:   ...\AppData\Roaming\Microsoft\Protect\<SID>\<GUID>
+      * machine masterkeys: C:\Windows\System32\Microsoft\Protect\S-1-5-18\...
+      * Credential Manager: ...\Microsoft\Credentials\<hex>
+      * Vault stores:       ...\Microsoft\Vault\...  (.vpol / .vcrd)
+      * CREDHIST:           ...\Microsoft\Protect\CREDHIST
+      * WLAN profiles:      C:\ProgramData\Microsoft\Wlansvc\Profiles\Interfaces\...
+
+  HONEST SCOPE:
+    Decryption happens OFF-HOST, so no DPAPI/LSASS API IOC fires here — baseline
+    on the file reads. Machine masterkey / WLAN-profile access additionally
+    implies a SYSTEM-context process (privileged). A single burst touching
+    masterkeys AND credential files in quick succession is the higher-confidence
+    tell (harvest reads them together).
+  PREREQUISITES:
+    Sysmon FileAccess/file-open telemetry (EID 11, or EID 24 with an EDR) scoped
+    to the DPAPI paths. Baseline lsass.exe, svchost.exe and the browsers as
+    expected readers.
+references:
+  - pkg/harvest/dpapi.go
+  - pkg/dpapi/
+  - https://attack.mitre.org/techniques/T1555/004/      # Credentials from Password Stores: Windows Credential Manager
+  - https://attack.mitre.org/techniques/T1003/          # OS Credential Dumping
+author: raccoons-den (paired detection)
+date: 2026/09/24
+logsource:
+  product: windows
+  category: file_event
+detection:
+  dpapi_paths:
+    TargetFilename|contains:
+      - '\Microsoft\Protect\'
+      - '\Microsoft\Credentials\'
+      - '\Microsoft\Vault\'
+      - '\Microsoft\Wlansvc\Profiles\Interfaces\'
+  expected_readers:
+    Image|endswith:
+      - '\lsass.exe'
+      - '\svchost.exe'
+      - '\services.exe'
+      - '\winlogon.exe'
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\explorer.exe'
+  condition: dpapi_paths and not expected_readers
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - Backup/sync agents, credential-roaming and endpoint-management tooling read
+    the Protect/Credentials directories. Baseline the expected readers; alert on
+    unsigned binaries from user-writable paths and on SYSTEM-context access to
+    the machine masterkey store outside patch/boot windows.
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1555.004
+  - attack.t1003

@@ -1,0 +1,293 @@
+title: LaTeX Engine Spawning a Shell — \write18 Shell Escape
+id: 3f1c7a94-5be2-4d08-9a63-71c0ed48b5f2
+status: experimental
+description: |
+  Detects a TeX/LaTeX engine executing an arbitrary program — the \write18
+  "shell escape" primitive (T1059 Command and Scripting Interpreter, reached via
+  T1204.002 User Execution: Malicious File). A .tex document is usually treated
+  as inert data, which is why this is an effective delivery path: compiling an
+  attacker-supplied document is enough to execute code, with no macro prompt, no
+  Mark-of-the-Web dialogue and no "enable content" banner for the user to refuse.
+
+  WHY THIS PROJECT SHIPS THE RULE. This console's own report engine renders a
+  LaTeX document whose content is partly attacker-influenced: a finding title, a
+  hostname, a note pasted from a target's screen. Its built-in renderer cannot
+  execute anything at all, and when it hands the project to a real engine it
+  passes `-no-shell-escape` / `--untrusted` and `openout_any=p` explicitly
+  (pkg/texpdf/engine.go). That protects THIS workflow. It does not protect the
+  operator's other LaTeX workflows, the client's, or an analyst who opens a
+  suspicious .tex in their own editor — and the same primitive is what a red team
+  would use against a target that compiles documents it receives. So the rule
+  covers the behaviour, not this tool.
+
+  THE SIGNAL IS THE CHILD PROCESS. A TeX engine legitimately writes files, reads
+  fonts and resolves packages; it has no legitimate reason to spawn a shell. Three
+  shapes to look for:
+    1. engine → shell/interpreter (the escape itself),
+    2. an engine command line that re-enables the escape
+       (`-shell-escape`, `--shell-escape`, `-enable-write18`), which in a build
+       script or a CI job is the finding even without a child process, and
+    3. a `.tex` file containing `\write18` or `\immediate\write18` on disk —
+       the artifact that survives the compile.
+
+  SUB-ENGINES AND WRAPPERS matter for coverage: an operator runs `latexmk`, which
+  runs `pdflatex`, which spawns the shell. Depending on the estate's logging the
+  grandparent may be the only recognisable name, so the engine list below includes
+  the drivers (latexmk, texify, tectonic, arara) as well as the engines
+  (pdflatex, xelatex, lualatex, luatex, pdftex, tex, dvips, mpost, bibtex, biber).
+
+  A SECOND PATH WORTH KNOWING, not covered here because it is not a process
+  event: `\openout` / `\input` with an absolute path lets a document READ or
+  OVERWRITE files without ever spawning a process — a document that writes to
+  `~/.bashrc` needs no shell escape to end up running commands later. That is what
+  `openout_any=p` / `openin_any=p` restrict, and auditing it needs file-write
+  telemetry on the compiling user's home directory, not process creation.
+
+  PREREQUISITES / HONEST LIMITS:
+    * Needs process-creation logging with the PARENT image and the full command
+      line (Sysmon EID 1, Security 4688 with command-line capture enabled, or
+      auditd execve on Linux/macOS EndpointSecurity).
+    * `-shell-escape` has REAL legitimate uses: minted/pygments syntax
+      highlighting, gnuplot via pgfplots' external backend, svg inclusion via
+      Inkscape, and TikZ `externalize`. Those produce a predictable child —
+      `pygmentize`, `gnuplot`, `inkscape`, the engine itself — from a predictable
+      document set. BASELINE those, then alert on everything else; do not lower
+      the level to accommodate them.
+    * Writing `-shell-escape` into a project's `latexmkrc` or a Makefile hides it
+      from the command line this rule reads. Grep build configuration separately.
+    * An engine compiled with shell escape enabled at build time (some
+      distributions' `--enable-write18` default) leaves no flag to match; only
+      the child process gives it away, which is why selection 1 does not require
+      the flag.
+  SCHEMA CAVEAT: models Sysmon EventID 1 for the Windows process half and
+  auditd/execve for the Unix half. Map ParentImage/Image/CommandLine to your
+  estate's fields.
+references:
+  - pkg/texpdf/engine.go
+  - docs/REPORT_ENGINE_BLUEPRINT.md
+  - https://attack.mitre.org/techniques/T1059/
+  - https://attack.mitre.org/techniques/T1204/002/
+  - https://www.kb.cert.org/vuls/id/332928
+author: raccoons-den (paired detection)
+date: 2026/10/18
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  tex_engine_parent:
+    ParentImage|endswith:
+      - '\pdflatex.exe'
+      - '\xelatex.exe'
+      - '\lualatex.exe'
+      - '\luatex.exe'
+      - '\pdftex.exe'
+      - '\tex.exe'
+      - '\latex.exe'
+      - '\latexmk.exe'
+      - '\texify.exe'
+      - '\tectonic.exe'
+      - '\mpost.exe'
+      - '\dvips.exe'
+      - '\bibtex.exe'
+      - '\biber.exe'
+  spawned_interpreter:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\mshta.exe'
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+      - '\curl.exe'
+      - '\certutil.exe'
+      - '\bitsadmin.exe'
+      - '\msiexec.exe'
+      - '\bash.exe'
+      - '\wsl.exe'
+      - '\python.exe'
+      - '\python3.exe'
+  # Known-good shell-escape consumers. Present as a FILTER rather than absent
+  # from the rule, so an estate that uses minted or pgfplots can keep the rule
+  # at high severity instead of disabling it.
+  filter_known_tooling:
+    Image|endswith:
+      - '\pygmentize.exe'
+      - '\gnuplot.exe'
+      - '\inkscape.exe'
+      - '\gs.exe'
+      - '\epstopdf.exe'
+      - '\ghostscript.exe'
+  condition: tex_engine_parent and spawned_interpreter and not filter_known_tooling
+fields:
+  - ParentImage
+  - ParentCommandLine
+  - Image
+  - CommandLine
+  - User
+  - ProcessId
+falsepositives:
+  - Documents that legitimately need shell escape (minted/pygments, pgfplots with
+    the external backend, TikZ externalize, svg via Inkscape). Baseline the
+    specific child binary and the project, rather than lowering the level.
+  - CI jobs that build documentation with `-shell-escape` enabled in the pipeline
+    definition. Those should be identifiable by their service account and build
+    path; an interactive user hitting this is a different event.
+level: high
+tags:
+  - attack.execution
+  - attack.t1059
+  - attack.t1204.002
+---
+title: LaTeX Engine Invoked with Shell Escape Enabled
+id: c5a80b17-24e6-4f3d-8d91-6b2fa7e05913
+status: experimental
+description: |
+  The command-line companion to the rule above: an engine started with
+  `-shell-escape`, `--shell-escape` or `-enable-write18`. This fires whether or
+  not the document actually escapes, which is the point — it finds the WINDOW,
+  not just the exploitation, and it is the version that catches a build script
+  or a CI job that has quietly been running with the escape on for a year.
+
+  TRIAGE ORDER: the user and the working directory decide. A documentation
+  pipeline that needs minted is a baseline entry; the same flag in a user's
+  Downloads directory, or on a document that arrived by mail, is an incident. The
+  `.tex` file named on the command line is the artifact to collect either way.
+
+  The inverse condition is also worth a saved search in any estate that compiles
+  received documents: an engine invoked with NEITHER `-no-shell-escape` nor
+  `--untrusted` is relying on a distribution default, and defaults differ between
+  TeX Live, MiKTeX and a vendored build.
+
+  HONEST LIMITS:
+    * Needs command-line capture, which is off by default in Security 4688.
+    * `latexmkrc`, `.latexmkrc`, a Makefile or a `texmf.cnf` can enable the
+      escape with no flag on the command line — this rule cannot see any of them.
+    * Harmless on its own in an estate that uses minted everywhere; pair it with
+      the child-process rule for alerting and keep this one for inventory.
+  SCHEMA CAVEAT: models Sysmon EventID 1 / Security 4688.
+references:
+  - pkg/texpdf/engine.go
+  - https://attack.mitre.org/techniques/T1059/
+author: raccoons-den (paired detection)
+date: 2026/10/18
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  tex_engine:
+    Image|endswith:
+      - '\pdflatex.exe'
+      - '\xelatex.exe'
+      - '\lualatex.exe'
+      - '\luatex.exe'
+      - '\pdftex.exe'
+      - '\tex.exe'
+      - '\latex.exe'
+      - '\latexmk.exe'
+      - '\texify.exe'
+      - '\tectonic.exe'
+  escape_flag:
+    CommandLine|contains:
+      - ' -shell-escape'
+      - ' --shell-escape'
+      - ' -enable-write18'
+      - ' --enable-write18'
+      - 'shell_escape=t'
+      - 'shell_escape=1'
+  condition: tex_engine and escape_flag
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+  - CurrentDirectory
+falsepositives:
+  - Documentation builds that require minted, pgfplots externalize or svg
+    inclusion. Baseline by user, build path and project.
+level: medium
+tags:
+  - attack.execution
+  - attack.t1059
+  - attack.t1204.002
+---
+title: LaTeX Source Containing a \write18 Shell Escape
+id: 9d4e2c08-b761-45af-8e30-c48f91a6d275
+status: experimental
+description: |
+  The artifact half: a `.tex`, `.sty`, `.cls` or `.latexmkrc` file written to
+  disk whose content contains `\write18`. This is what survives the compile, and
+  the rule to retro-hunt on a host where a document was opened but no process
+  logging existed. It is also the cheapest pre-execution control: a mail gateway
+  or a file-share scanner can apply it to an attachment before anyone compiles it.
+
+  `\immediate\write18{...}` is the usual form, because without `\immediate` the
+  command runs at page shipout and an attacker wants it to run at once. Both are
+  matched.
+
+  WHY FILE CONTENT AND NOT A HASH. There is no malware family here to fingerprint
+  — the payload is one line of ordinary LaTeX, and every instance differs. The
+  construct itself is the indicator, and it is close to never present in a
+  document a human wrote: of the legitimate users of shell escape, minted and
+  pgfplots emit `\write18` from their own package code, which is why the filter
+  below excludes the distribution's own package tree rather than the construct.
+
+  HONEST LIMITS:
+    * Needs file-content inspection — a mail/web gateway, a file integrity
+      monitor with content rules, or a YARA sweep. Sysmon EID 11 gives the write
+      event but not the content, so the Sysmon variant below alerts on a `.tex`
+      landing in a download/temp path and is a TRIAGE trigger, not a detection.
+    * `\write18` can be assembled from `\csname`/`\string` fragments or hidden
+      behind `\expandafter`, which defeats a literal match. A document that
+      obfuscates its own macro names is itself the signal; hunt for
+      `\csname write18` and for `\catcode` manipulation near `\write`.
+    * Legitimate documents in a repository that uses minted will match the
+      package's own files; scope to user-writable and received-file paths.
+  SCHEMA CAVEAT: models Sysmon EventID 11 (file create). A content-matching
+  logsource (mail gateway, CASB, FIM) is the one this rule really wants; the
+  Sysmon mapping is the degraded form most estates actually have.
+references:
+  - pkg/texpdf/engine.go
+  - https://attack.mitre.org/techniques/T1204/002/
+author: raccoons-den (paired detection)
+date: 2026/10/18
+logsource:
+  product: windows
+  category: file_event
+detection:
+  tex_source_written:
+    TargetFilename|endswith:
+      - '.tex'
+      - '.sty'
+      - '.cls'
+      - '.ltx'
+      - 'latexmkrc'
+  received_path:
+    TargetFilename|contains:
+      - '\Downloads\'
+      - '\AppData\Local\Temp\'
+      - '\AppData\Local\Microsoft\Windows\INetCache\'
+      - '\Content.Outlook\'
+      - '\Temporary Internet Files\'
+  filter_distribution:
+    TargetFilename|contains:
+      - '\texlive\'
+      - '\texmf-dist\'
+      - '\MiKTeX\'
+  condition: tex_source_written and received_path and not filter_distribution
+fields:
+  - TargetFilename
+  - Image
+  - User
+falsepositives:
+  - >-
+    A user legitimately receiving or downloading LaTeX sources — common in
+    academia and in any team that collaborates on documents. This is a triage
+    trigger: collect the file and check it for `\write18` and for absolute-path
+    `\input`/`\openout`, rather than treating the write itself as malicious.
+  - Editors and package managers unpacking a distribution into a temp directory.
+level: low
+tags:
+  - attack.execution
+  - attack.t1204.002

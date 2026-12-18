@@ -1,0 +1,69 @@
+name: 🐛 Bug report
+description: A defect in Raccoon's Den (not a security vulnerability — those go to a private advisory).
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for filing a bug. **Do not report security vulnerabilities here** —
+        use a [private security advisory](https://github.com/BenjiTrapp/RaccoonsDen/security/advisories/new)
+        (see `SECURITY.md`). Also **never paste secrets** (PSK, tokens, private keys)
+        or real target hostnames/credentials into this issue.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Pre-flight
+      options:
+        - label: This is a bug in the framework, not a security vulnerability (those go to a private advisory).
+          required: true
+        - label: This is not already a documented rest-gap in `docs/THREAT-MODEL.md` or the blueprints.
+          required: true
+        - label: I have removed any secrets, real credentials, and real target identifiers from this report.
+          required: true
+  - type: input
+    id: component
+    attributes:
+      label: Affected component
+      description: e.g. `rascal`, `controller`, `kitgen`, or a `pkg/…` package.
+      placeholder: pkg/recon
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you observe, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: A minimal, self-contained reproduction. Redact anything sensitive.
+      placeholder: |
+        1. Build with `make ...`
+        2. Run `... ` with flags ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS/arch, Go version, commit/tag, and how you built (plain `go build`, garble, cross-compile).
+      placeholder: |
+        - OS/arch: linux/arm64
+        - Go: go version ...
+        - Commit/tag:
+        - Build: make kitgen / go build ./...
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: How sure are you?
+      description: >-
+        Per the honesty contract: does this reproduce reliably, or once? Compiles vs.
+        actually runs? On which host/arch did you verify?
+    validations:
+      required: false

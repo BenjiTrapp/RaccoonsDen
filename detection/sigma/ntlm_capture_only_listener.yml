@@ -1,0 +1,110 @@
+title: NTLM Capture-Only Listener — Authentication Accepted Then Dropped (Hash Harvest)
+id: c1a7d4e2-0f63-4b8a-9e21-7d5c0a9b3e88
+status: experimental
+description: |
+  Detects capture-only collection (pkg/relay/capture_only.go): a rogue listener
+  that terminates a victim's NTLMSSP handshake with its OWN freshly generated
+  challenge, records the NetNTLMv2 from the CHALLENGE response, and then answers
+  success and drops — WITHOUT relaying. This is the Responder-style harvest, and
+  it is deliberately invisible to the challenge-REUSE rule in `ntlm_relay.yml`,
+  because no challenge is ever forwarded to a second host: here the challenge is
+  unique per connection and never appears twice on the wire.
+
+  The discriminator is behavioural and transport-agnostic:
+    (1) an NTLM CHALLENGE (Type-2) is answered by an AUTHENTICATE (Type-3), so
+        the server ACCEPTED the authentication, and
+    (2) the connection then carries NO post-auth application activity — no SMB
+        TREE_CONNECT / file read, no authenticated HTTP resource fetch: the
+        server solicited the response and discarded the session. A real service
+        that authenticates you goes on to serve something.
+    (3) the authenticating server is a host that is not a known auth endpoint
+        (a workstation / ephemeral IP).
+
+  The module ships both front-ends this can be seen on: an HTTP front-end that
+  answers with a 401 `WWW-Authenticate: NTLM` prompt, and an SMB 2.0.2-only rogue
+  server.
+references:
+  - pkg/relay/capture_only.go     # SinkholeTarget: own challenge, records NetNTLMv2, no target leg
+  - pkg/relay/http_capture.go     # capture-only wiring (discardSink) — no hijackable session
+  - pkg/relay/smb2_capture.go     # the SMB 2.0.2-only capture front-end
+  - https://attack.mitre.org/techniques/T1557/001/
+  - https://attack.mitre.org/techniques/T1110/002/
+author: raccoons-den (paired detection)
+date: 2026/10/11
+logsource:
+  product: zeek
+  service: ntlm
+detection:
+  authenticate:
+    type: 'AUTHENTICATE'
+  condition: authenticate
+  # SIEM correlation (Sigma cannot express "this uid did nothing afterwards"):
+  #   NTLM AUTHENTICATE where
+  #     - no TREE_CONNECT / file access (smb) AND no 2xx resource fetch (http)
+  #       on the SAME uid, and
+  #     - id.resp_h not in known_auth_endpoints, and
+  #     - the CHALLENGE server_challenge for this uid occurs exactly ONCE
+  #       (unique per connection — the contrast with the relay rule)  -> ALERT
+fields:
+  - id.orig_h
+  - id.resp_h
+  - username
+  - hostname
+  - domainname
+falsepositives:
+  - A service that challenges and then legitimately denies access (bad password)
+    also yields AUTHENTICATE with no follow-on activity; the discriminator is
+    that capture-only still answers SUCCESS and the response lands in the
+    attacker's ledger. Treat a lone AUTHENTICATE as weak and corroborate with a
+    coercion trigger to id.resp_h, or with a later offline-cracking attempt.
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1557.001
+  - attack.t1110.002
+---
+title: NTLM Capture-Only Listener — 401/NTLM Prompt From A Non-Auth Host
+id: d2b8e5f3-1a74-4c9b-8f32-6e8b1a0c4f99
+status: experimental
+description: |
+  HTTP-side companion for the capture-only collector (pkg/relay/http_capture.go):
+  the rogue front-end answers EVERY unauthenticated request with a 401 plus a
+  `WWW-Authenticate: NTLM` prompt, to elicit a NetNTLMv2 — but, unlike a real
+  intranet site, it never serves content for any path (it has no document root).
+  The tell is a host that challenges on ARBITRARY paths (favicon, random URIs,
+  machine-name probes) from many distinct clients and returns 401 for all of
+  them, especially when the challenging host is not a known web/proxy endpoint.
+  The victim is typically a machine credential (computer account), because the
+  request was coerced from a service rather than typed by a browser user.
+references:
+  - pkg/relay/http_capture.go     # 401 + WWW-Authenticate: NTLM prompt on any path
+  - pkg/relay/capture_only.go
+  - https://attack.mitre.org/techniques/T1187/
+  - https://attack.mitre.org/techniques/T1557/001/
+author: raccoons-den (paired detection)
+date: 2026/10/11
+logsource:
+  product: zeek
+  service: http
+detection:
+  ntlm_challenge:
+    server_header|contains: 'WWW-Authenticate: NTLM'
+  unauthorized:
+    status_code: 401
+  condition: ntlm_challenge and unauthorized
+fields:
+  - id.orig_h
+  - id.resp_h
+  - host
+  - uri
+  - status_code
+falsepositives:
+  - Intranet IIS/SharePoint sites legitimately prompt NTLM and 401 first; this
+    rule is noisy without a baseline of the known NTLM web endpoints. Alert on
+    NEW challenging hosts, and on hosts that 401 on machine-name/favicon probes,
+    and pair it with the ntlm.log harvest rule above.
+level: medium
+tags:
+  - attack.credential_access
+  - attack.t1187
+  - attack.t1557.001

@@ -1,0 +1,64 @@
+title: SQL Server Command Execution via xp_cmdshell (mssqlbof)
+id: b4f7d2a9-1c83-4e60-9a27-5d0e8c3b6f14
+status: experimental
+description: |
+  Detects the command-execution path of the catalogued mssqlbof
+  (github.com/MazX0p/mssqlbof, MIT — catalogued under Database Attacks, NOT
+  vendored), a native TDS 7.4 BOF whose `--action exec` re-enables and invokes
+  xp_cmdshell to run OS commands on the SQL Server.
+
+  The strongest host-side signal is a child process created under the SQL Server
+  service: sqlservr.exe spawning cmd.exe / powershell.exe / conhost.exe is the
+  observable of xp_cmdshell execution (Sysmon EID 1 ProcessCreate), regardless of
+  the client tool. This is a real, emitted field — not schema-illustrative.
+
+  HONEST SCOPE:
+    * This fires on xp_cmdshell EXECUTION, not on the enable step. The
+      sp_configure 'xp_cmdshell',1 + RECONFIGURE that mssqlbof issues surfaces in
+      the SQL Server DEFAULT TRACE / error log and (if enabled) SQL Audit event
+      33205 — NOT in Sysmon. Enable SQL Server audit for the enable-step signal.
+    * `--action find` performs an LDAP SPN sweep for MSSQL SPNs, visible as DC
+      event 1644 ONLY if LDAP search-field auditing is enabled (off by default).
+    * `--action query` (plain T-SQL) spawns no child process and is invisible to
+      this rule — cover it with SQL Server audit on sensitive statements.
+    * SSPI/NTLM/SQL auth to the server is a normal TDS connection; the anomaly is
+      the child process, not the connection.
+  PREREQUISITES: Sysmon ProcessCreate (EID 1) on the SQL host. For the enable-step
+  and query paths, enable SQL Server Audit.
+references:
+  - https://github.com/MazX0p/mssqlbof
+  - pkg/bof/armory/catalog.go
+  - https://attack.mitre.org/techniques/T1505/001/   # SQL Stored Procedures
+  - https://attack.mitre.org/techniques/T1059/       # Command and Scripting Interpreter
+author: raccoons-den (paired detection)
+date: 2026/09/04
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  sql_parent:
+    ParentImage|endswith: '\sqlservr.exe'
+  child_shell:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\bash.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+  condition: sql_parent and child_shell
+fields:
+  - ParentImage
+  - Image
+  - CommandLine
+  - User
+  - IntegrityLevel
+falsepositives:
+  - Some DBA maintenance jobs and legitimate xp_cmdshell use exist. If xp_cmdshell
+    is disabled by policy on the instance, ANY match is high-signal. Baseline
+    known jobs.
+level: high
+tags:
+  - attack.execution
+  - attack.t1059
+  - attack.t1505.001

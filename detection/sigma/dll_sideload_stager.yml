@@ -1,0 +1,52 @@
+title: DLL Search-Order Sideload from User-Writable Directory
+id: d4a3f6b5-2e74-4a0d-bc54-3b8f4d0e6a32
+status: experimental
+description: |
+  Detects the sideload stager (bof-src/sideload): a signed host binary
+  (e.g. msdtc.exe) is copied into a user-writable staging directory alongside an
+  attacker DLL (e.g. oci.dll) so DLL search order sideloads the payload when the
+  host launches from that directory. Two observable signals: (1) a well-known
+  signed binary running from an unusual path such as C:\Users\Public\..., and
+  (2) that signed process loading an unsigned / hash-unknown DLL from the same
+  writable directory.
+references:
+  - bof-src/sideload/README.md
+  - https://attack.mitre.org/techniques/T1574/002/
+author: raccoons-den (paired detection)
+date: 2026/09/02
+logsource:
+  product: windows
+  category: image_load   # Sysmon EventID 7
+detection:
+  from_writable_dir:
+    ImageLoaded|contains:
+      - '\Users\Public\'
+      - '\Users\'
+      - '\ProgramData\'
+      - '\Windows\Temp\'
+  loader_is_signed_hostbin:
+    # The loading process is a signed binary living outside its install location.
+    Image|endswith:
+      - '\msdtc.exe'
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+    Image|contains:
+      - '\Users\Public\'
+      - '\Users\'
+      - '\ProgramData\'
+  unsigned_dll:
+    Signed: 'false'
+  condition: from_writable_dir and (loader_is_signed_hostbin or unsigned_dll)
+fields:
+  - Image
+  - ImageLoaded
+  - Signed
+  - SignatureStatus
+  - Hashes
+falsepositives:
+  - Portable apps that legitimately ship private DLLs beside a binary in a user
+    directory; weight on Signed=false + SignatureStatus and the host-binary path
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1574.002

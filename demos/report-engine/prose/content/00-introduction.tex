@@ -1,0 +1,49 @@
+\section{Introduction}
+
+This document reports the conduct and the outcome of the \rdTitle{} performed
+for \rdCompany{}. It is written for two audiences at once, and is structured so
+that neither has to read the other's chapters: management will find the overall
+picture in the executive summary, and the engineers who have to fix what is
+described will find reproducible detail in the findings chapter.
+
+% A COLON, NOT A FULL STOP AFTER THE VALUE. The subtitle is operator text and
+% may already end in one — "Offensive Roots. Defensive Mission." read
+% "Mission.." in the deliverable. A colon carries both inputs.
+\rdIfSet{\rdSubtitle}{The engagement covered: \rdSubtitle\par}{}
+
+\subsection{Scope and authorisation}
+
+The work described here was authorised in writing in advance and bounded by a
+written scope. Everything outside that boundary was treated as unreachable for
+the duration of the engagement --- including systems that would have been
+accessible from a position the team already held. Where the team deliberately
+did \emph{not} take an action that was available, that decision is recorded in
+the narrative rather than omitted: a boundary the report does not mention reads,
+to the defending side, like a control that held.
+
+Three boundaries were agreed explicitly and were respected:
+
+\begin{itemize}
+  \item \textbf{Production payment traffic} was never triggered. Access to the
+        SWIFT release process is \emph{demonstrated}, not used --- see
+        section~\ref{sec:attackflow}.
+  \item No action carrying an availability risk (no denial of service, no change
+        to production configuration).
+  \item No exfiltration of customer data. Where data access was possible, the
+        \emph{possibility} is documented, not the content.
+\end{itemize}
+
+\input{generated/engagement}
+
+\subsection{How to read this report}
+
+Findings carry a severity, a measurable impact statement, the MITRE ATT\&CK
+techniques they correspond to, and a recommendation. Severity describes
+\emph{what} the issue is; it is not a prediction of what it is worth in every
+environment. The recommendation text proposes a direction, not a change ticket:
+the team reporting a weakness is rarely the team best placed to decide how it is
+closed in a given estate.
+
+A finding identifier (\rdAssessment-001 and onward) is stable. It stays the same
+after a revision of this document, which is what makes it the right thing to
+quote when corresponding about this report.

@@ -1,0 +1,117 @@
+# The single source of required Windows-only test names.
+#
+# Read by three things, which must never disagree:
+#   - .github/workflows/ci.yml's "Prove the Windows-only tests actually ran"
+#     step, which greps win-test.log for "--- PASS: <name>" per line below.
+#   - scripts/test/run-windows-tests.sh, which applies the identical gate to
+#     a log pulled back from the lab host.
+#   - scripts/test/windows_required_test.go, which guards this file against
+#     both of the above growing a second, hand-maintained copy.
+#
+# One name per line. Lines starting with # and blank lines are comments and
+# are stripped by every reader; they carry no test name.
+TestLockFileBySpinExcludesASecondProcess
+TestForeignExclusiveHolderGenuinelyBlocksRemoval
+TestLockFileBySpinDoesNotHangWhenAForeignHolderBlocksRemoval
+TestLockHeldRecognisesTheWindowsWaysOfSayingHeld
+TestLedgerFileModeIsNotPrivateOnWindowsWhichIsAStatedGap
+TestDllProxyApplyDiscreteWritesTheLibraryAndLeavesPreviousEmpty
+# The final review's Critical 1 / Important 1 / payload-minor
+# guards: apply reads the staged library before any mutation and
+# refuses a forward target, architecture or payload that does not
+# match the install. These run ONLY here — //go:build windows
+# code cannot execute on the darwin console that wrote it — so a
+# build-tag mistake or a fixture that stopped being staged would
+# otherwise be invisible.
+TestDllProxyApplySlotRefusesALibraryForwardingToADifferentModule
+TestDllProxyApplyDiscreteRefusesALibraryThatForwardsAtAll
+TestDllProxyApplyRefusesAWrongArchitectureLibrary
+TestDllProxyApplyRefusesALibraryThatIsNotAPEAtAll
+TestDllProxyApplyRefusesALibraryNotBuiltWithThisPayload
+TestDllProxyLocateRefusesADisagreeingLibraryButNotAnUnstagedOne
+TestDllProxyForwardModuleStripsTheKnownExportNameNotADot
+TestDllProxyApplySlotRenamesTheGenuineAndRecordsItsPathAndHash
+TestDllProxyApplySlotRefusesWhenGenuineIsNotAtPosition
+TestDllProxyApplySlotRefusesWhenTheBackupNameIsAlreadyTaken
+TestDllProxyApplyReturnsItsArtefactAlongsideALaterError
+TestDllProxyApplyRefusesAPositionOutsideTheHostBinarysDirectory
+TestDllProxyApplyDiscreteRefusesWhenPositionIsAlreadyOccupied
+TestCopyFileContentsExclusiveRefusesRatherThanTruncating
+TestRenameWithoutOverwriteRefusesWhenDestinationExists
+TestDllProxyApplyNormalisesThePositionItRecords
+TestDllProxyApplySlotNormalisesGenuineBeforeComputingTheBackupLocator
+TestSameWindowsDirIsCaseInsensitiveAndNormalisesSeparators
+TestDllProxyRevertDiscreteDeletesTheLibraryAndIsIdempotent
+TestDllProxyRevertSlotRestoresTheGenuineFromTheBackup
+TestDllProxyRevertSlotStrandsOnAHashMismatchRatherThanRestoring
+TestDllProxyRevertSlotStrandsWhenTheBackupIsGone
+TestDllProxyRevertRefusesAnArtefactWhoseKindIsNotItsOwn
+TestDllProxyRevertMatchesAPositionSpelledInADifferentCase
+TestDllProxyRevertStillRefusesAGenuinelyDifferentPath
+TestDllProxyRevertRefusesASiblingFileMasqueradingAsTheBackup
+TestDllProxyRevertSlotRestoresEvenWhenTheProxyIsAlreadyGone
+TestDllProxyVerifyPresentRequiresBothTheLibraryAndTheBackup
+TestDllProxyVerifyReportsUnknownWhenItCouldNotLook
+TestDllProxyVerifyWithNoArtefactsIsUnknownAndAnError
+TestDllProxyVerifyProxyGoneButBackupPresentIsNotAbsent
+TestDllProxyLocateDiscreteReportsOccupiedWhenSomethingIsAtThePosition
+TestDllProxyLocateSlotExpectsThePositionOccupiedAndChecksTheBackupNameInstead
+TestDllProxyLocateNamesTheCollidingLocatorInItsReason
+TestDllProxyLocateReportsOccupiedWhenTheCheckCouldNotRun
+TestDllProxyLocateInfeasibleWhenTheDirectoryIsNotWritable
+TestDllProxyScanFindsAMarkedLibraryInATriggerDerivedDirectory
+TestDllProxyScanReportsAnUnreadableFileAsAProblemNotAnAbsence
+TestDllProxyScanReturnsHitsAlongsideAPartialFailure
+TestDllProxyScanDocumentsItsOwnIncompleteness
+TestTriggerDirectoriesReturnsTheParentOfATargetWithNoMatchingTrigger
+# finding C2, measured in full: the spec recorded this as ONE omission (the
+# six pkg/command/limit_writer_test.go tests below). TestEveryWindowsOnlyTest-
+# InTheFourPackagesIsRequired's own first run found the omission was actually
+# THREE separate tests/groups, 8 names total — the two TestSlot... names
+# below are genuine //go:build windows tests in
+# pkg/command/persist_apply_dllproxy_windows_test.go (lines 964, 1395) that
+# were never in ci.yml's original array either. Ruled in: both exercise the
+# slot revert/verify path that restores a renamed genuine DLL on a customer
+# host, and absence from this gate is exactly the coverage-goes-to-zero-
+# unnoticed failure mode this file exists to prevent. (Both names also exist
+# in pkg/command/persist_apply_dylibproxy_darwin_test.go — expected and
+# harmless, since this gate greps a WINDOWS run's own log.)
+TestLimitWriter_UnderLimit
+TestLimitWriter_ExactLimit
+TestLimitWriter_OverLimit
+TestLimitWriter_MultipleWrites
+TestLimitWriter_AfterLimitReached
+TestLimitWriter_ZeroLimit
+TestSlotRevertIsIdempotentWhenTheGenuineIsAlreadyBack
+TestSlotVerifyUsesTheRecordedGenuineHash
+# The hand-rolled Windows path rules, against Go's own path/filepath. These
+# exist because `path/filepath` IS GOOS-DEPENDENT — on Windows `\` is a
+# separator and everywhere else it is an ordinary character — and the dll-proxy
+# family used it on Windows paths. The conformance vectors, generated on a Mac,
+# therefore recorded the NON-Windows answers while their own `why` fields
+# described the Windows ones: three rows contradicted themselves, and the
+# `slot-clean` row's forward target became the FULL PATH, which a second row
+# calls wrong.
+#
+# The rules are now a VERBATIM PORT of filepath's own lexical Windows rules
+# (pkg/command/persist_dll_pure.go) rather than an approximation of them, so
+# every host gives the answer Windows gives, and an explicit table in
+# persist_dll_paths_test.go checks them on any host. THIS pair is the only check
+# that can RE-DERIVE them, and it is the one that cannot run until somebody has a
+# Windows machine — which is precisely the coverage-goes-to-zero-unnoticed case
+# this gate exists for.
+#
+# THE SECOND NAME CHANGED ON 2026-11-24, and why is the point of this gate.
+# It was TestTheExtendedLengthShapeIsTheOneKnownDivergence, which recorded that
+# `\\?\C:` was a volume to filepath and not to the hand-rolled rule. That was
+# false — both answered `\\?\C:` — and the test could not say so, because its
+# only assertion was `sameWindowsPathPure(p, p)`, a path against itself. On its
+# first and only real run it printed "the known divergence is GONE" and PASSED,
+# and the 57/57 report read the names and not the output. A required test that
+# cannot fail is worse than no test: it makes a false claim unassailable.
+#
+# Its replacement asserts a CONSEQUENCE instead of a rule — that the family's own
+# same-directory judgement agrees with filepath — because both divergences that
+# ever mattered were found through a judgement and not through a path.
+TestTheHandRolledWindowsRulesMatchFilepathOnWindows
+TestTheWindowsRulesAreUsedByTheDecisionsThatMatter

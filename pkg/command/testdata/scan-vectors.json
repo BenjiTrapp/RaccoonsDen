@@ -1,0 +1,808 @@
+{
+  "note": "Conformance vectors for `scan`'s argument layer, CIDR expansion and result shape (pkg/command/scan.go). NORMATIVE: an implementation is correct when it reproduces every `ports`, `jitter`, `args` and `cidr` outcome — including the error strings, which an operator reads — and emits the `result_shape` JSON for the same values. WHY NOT THE SCAN ITSELF: its output depends on the network and cannot be committed. What CAN be is everything upstream of the first packet, which is what decides whether a scan is a careful probe or a sweep that lights up every monitor on the segment — and a port that diverged there would be caught by nothing, because the JSON would still look right. THE COMPOSITION ORDER IS: defaults, then the --stealth preset, then explicit flags, REGARDLESS OF THEIR POSITION. `explicit-then-stealth` is the vector that catches a port applying them in reading order. --no-shuffle exists so the preset can be partly undone, and an explicit --timeout wins even below the preset's floor: the floor applies to the preset's own value, not the operator's. --syn-drop-rst IMPLIES --syn. --rate is an alias for --concurrency. THE FIRST BARE ARGUMENT after the CIDR is a port spec and a SECOND is an error. UNKNOWN FLAGS ARE REFUSED by name here, unlike `retime`/`reident` which answer with a usage line: the two commands differ and both are recorded. GO PARSES PORTS AND JITTER WITH fmt.Sscanf, WHICH IS LENIENT: `80abc` is port 80 and `22-80x` is the range 22-80. MEASURED, not assumed — a stricter port refuses input the reference accepts. expandCIDR MASKS THE HOST BITS OFF FIRST, then drops the first and last address ONLY IF MORE THAN TWO came out: a /30 yields 2 hosts, a /31 yields 2 untrimmed, a /32 yields 1, and a bare IP is one host. A port that always trimmed would scan nothing on a /31. A SCAN THAT FOUND NOTHING MARSHALS AS `null`, not `[]`. A PORT LIST LONGER THAN 64 IS NOT WRITTEN OUT: `count`, `first` and `last` pin it, because the expansion is contiguous by construction and 65535 lines of JSON are not readable in a diff. WHAT THIS FILE DOES NOT DEFINE: the probing itself; the /16 host CAP, whose message is in `constants` but whose trigger needs 65537 addresses; the SYN scan, which needs Linux and CAP_NET_RAW and falls back to a connect scan with an out-of-band note when it cannot run (`syn_fallback_note_prefix`); reverse DNS, which is disabled by default because it is visible to every network monitor; and the randomised source port and jitter TIMING, which are effects rather than replies. Regenerate with: go test ./pkg/command/ -run TestScanVectorsFileIsCurrent -update-scan",
+  "constants": {
+    "default_concurrency": 128,
+    "default_ports": [
+      22,
+      80,
+      135,
+      443,
+      445,
+      3389,
+      5985,
+      8080
+    ],
+    "default_timeout_ms": 1500,
+    "empty_result_json": "null",
+    "max_hosts": 65536,
+    "reverse_dns": false,
+    "stealth_concurrency": 8,
+    "stealth_jitter_max_ms": 1200,
+    "stealth_jitter_min_ms": 250,
+    "stealth_timeout_floor_ms": 2000,
+    "syn_fallback_note_prefix": "scan: ",
+    "syn_fallback_note_suffix": " — falling back to TCP connect scan",
+    "syn_unsupported_error": "SYN scan unavailable (needs Linux + CAP_NET_RAW/root)",
+    "too_large_template": "CIDR range too large (%d hosts, max 65536)"
+  },
+  "ports": [
+    {
+      "spec": "22",
+      "ports": [
+        22
+      ],
+      "count": 1,
+      "first": 22,
+      "last": 22,
+      "error": "",
+      "why": "a single port"
+    },
+    {
+      "spec": "22,80,443",
+      "ports": [
+        22,
+        80,
+        443
+      ],
+      "count": 3,
+      "first": 22,
+      "last": 443,
+      "error": "",
+      "why": "a list, in the order given — NOT sorted, so a port that tidied it would probe in a different order and leave a different pattern"
+    },
+    {
+      "spec": "80-85",
+      "ports": [
+        80,
+        81,
+        82,
+        83,
+        84,
+        85
+      ],
+      "count": 6,
+      "first": 80,
+      "last": 85,
+      "error": "",
+      "why": "a range, inclusive at both ends"
+    },
+    {
+      "spec": "22,100-103,443",
+      "ports": [
+        22,
+        100,
+        101,
+        102,
+        103,
+        443
+      ],
+      "count": 6,
+      "first": 22,
+      "last": 443,
+      "error": "",
+      "why": "a list and a range mixed; the range expands in place"
+    },
+    {
+      "spec": " 22 , 80 ",
+      "ports": [
+        22,
+        80
+      ],
+      "count": 2,
+      "first": 22,
+      "last": 80,
+      "error": "",
+      "why": "each element is trimmed, so a spec typed with spaces works"
+    },
+    {
+      "spec": "1-65535",
+      "count": 65535,
+      "first": 1,
+      "last": 65535,
+      "error": "",
+      "why": "the whole space is legal; the CAP is on hosts, not ports"
+    },
+    {
+      "spec": "0",
+      "count": 0,
+      "error": "bad port 0",
+      "why": "port 0 is refused"
+    },
+    {
+      "spec": "65536",
+      "count": 0,
+      "error": "bad port 65536",
+      "why": "and so is one past the top"
+    },
+    {
+      "spec": "80-22",
+      "count": 0,
+      "error": "bad range 80-22",
+      "why": "a descending range"
+    },
+    {
+      "spec": "0-80",
+      "count": 0,
+      "error": "bad range 0-80",
+      "why": "a range starting below 1"
+    },
+    {
+      "spec": "1-65536",
+      "count": 0,
+      "error": "bad range 1-65536",
+      "why": "a range ending above 65535"
+    },
+    {
+      "spec": "http",
+      "count": 0,
+      "error": "bad port \"http\"",
+      "why": "a service NAME is not a port here"
+    },
+    {
+      "spec": "",
+      "count": 0,
+      "error": "bad port \"\"",
+      "why": "and an empty spec is not a default"
+    },
+    {
+      "spec": "80abc",
+      "ports": [
+        80
+      ],
+      "count": 1,
+      "first": 80,
+      "last": 80,
+      "error": "",
+      "why": "MEASURED: Sscanf stops at the first non-digit and reports success, so this IS port 80. A stricter port refuses a spec the reference accepts"
+    },
+    {
+      "spec": "22-80x",
+      "ports": [
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80
+      ],
+      "count": 59,
+      "first": 22,
+      "last": 80,
+      "error": "",
+      "why": "the same leniency at the end of a range"
+    },
+    {
+      "spec": "22,,80",
+      "count": 0,
+      "error": "bad port \"\"",
+      "why": "an empty element between commas is not skipped"
+    }
+  ],
+  "jitter": [
+    {
+      "spec": "900",
+      "min_ms": 0,
+      "max_ms": 900,
+      "error": "",
+      "why": "a single value is the MAXIMUM and the minimum stays 0"
+    },
+    {
+      "spec": "200-900",
+      "min_ms": 200,
+      "max_ms": 900,
+      "error": "",
+      "why": "min-max"
+    },
+    {
+      "spec": "0-0",
+      "min_ms": 0,
+      "max_ms": 0,
+      "error": "",
+      "why": "both zero is legal and means no jitter"
+    },
+    {
+      "spec": "500-500",
+      "min_ms": 500,
+      "max_ms": 500,
+      "error": "",
+      "why": "a fixed delay"
+    },
+    {
+      "spec": "900-200",
+      "min_ms": 0,
+      "max_ms": 0,
+      "error": "invalid --jitter range \"900-200\"",
+      "why": "descending"
+    },
+    {
+      "spec": "-5",
+      "min_ms": 0,
+      "max_ms": 0,
+      "error": "invalid --jitter \"-5\" (want min-max in ms)",
+      "why": "MEASURED: this takes the min-max branch because it contains a dash, and Sscanf cannot fill two numbers from it"
+    },
+    {
+      "spec": "abc",
+      "min_ms": 0,
+      "max_ms": 0,
+      "error": "invalid --jitter \"abc\" (want ms or min-max)",
+      "why": "not a number"
+    },
+    {
+      "spec": "",
+      "min_ms": 0,
+      "max_ms": 0,
+      "error": "invalid --jitter \"\" (want ms or min-max)",
+      "why": "empty"
+    }
+  ],
+  "args": [
+    {
+      "name": "cidr-only",
+      "args": "192.168.1.0/24",
+      "cidr": "192.168.1.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 1500,
+      "concurrency": 128,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "the defaults: eight ports, 1500 ms, 128 concurrent, no jitter, no shuffle"
+    },
+    {
+      "name": "bare-port-spec",
+      "args": "10.0.0.0/24 22,80",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80
+      ],
+      "timeout_ms": 1500,
+      "concurrency": 128,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "the first bare argument after the CIDR is a port spec"
+    },
+    {
+      "name": "second-bare-argument",
+      "args": "10.0.0.0/24 22,80 443",
+      "cidr": "",
+      "ports": null,
+      "timeout_ms": 0,
+      "concurrency": 0,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "unexpected argument \"443\"",
+      "why": "and a SECOND one is an error, not a silent choice between them"
+    },
+    {
+      "name": "stealth",
+      "args": "10.0.0.0/24 --stealth",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 2000,
+      "concurrency": 8,
+      "jitter_min_ms": 250,
+      "jitter_max_ms": 1200,
+      "shuffle": true,
+      "rand_src_port": true,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "the preset: 8 concurrent, 250-1200 ms jitter, shuffle, randomised source port, and a timeout raised to at least 2 s"
+    },
+    {
+      "name": "stealth-then-explicit",
+      "args": "10.0.0.0/24 --stealth --concurrency 64",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 2000,
+      "concurrency": 64,
+      "jitter_min_ms": 250,
+      "jitter_max_ms": 1200,
+      "shuffle": true,
+      "rand_src_port": true,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "an explicit flag wins over the preset"
+    },
+    {
+      "name": "explicit-then-stealth",
+      "args": "10.0.0.0/24 --concurrency 64 --stealth",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 2000,
+      "concurrency": 64,
+      "jitter_min_ms": 250,
+      "jitter_max_ms": 1200,
+      "shuffle": true,
+      "rand_src_port": true,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "THE COMPOSITION VECTOR. The same result as above even though --stealth comes LAST: defaults, preset, then explicit flags. A port that applied them in reading order would quietly turn a careful scan into a loud one"
+    },
+    {
+      "name": "stealth-then-no-shuffle",
+      "args": "10.0.0.0/24 --stealth --no-shuffle",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 2000,
+      "concurrency": 8,
+      "jitter_min_ms": 250,
+      "jitter_max_ms": 1200,
+      "shuffle": false,
+      "rand_src_port": true,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "--no-shuffle exists precisely so the preset can be partly undone"
+    },
+    {
+      "name": "no-shuffle-then-stealth",
+      "args": "10.0.0.0/24 --no-shuffle --stealth",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 2000,
+      "concurrency": 8,
+      "jitter_min_ms": 250,
+      "jitter_max_ms": 1200,
+      "shuffle": false,
+      "rand_src_port": true,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "and position does not matter for it either"
+    },
+    {
+      "name": "stealth-timeout-not-lowered",
+      "args": "10.0.0.0/24 --stealth --timeout 500",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 500,
+      "concurrency": 8,
+      "jitter_min_ms": 250,
+      "jitter_max_ms": 1200,
+      "shuffle": true,
+      "rand_src_port": true,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "an explicit timeout DOES win, even below the preset's floor: the floor applies to the preset's own value, not to the operator's"
+    },
+    {
+      "name": "syn-drop-rst-implies-syn",
+      "args": "10.0.0.0/24 --syn-drop-rst",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 1500,
+      "concurrency": 128,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": true,
+      "syn_drop_rst": true,
+      "error": "",
+      "why": "suppressing kernel RSTs is meaningless without a SYN scan, so it turns one on"
+    },
+    {
+      "name": "ports-flag",
+      "args": "10.0.0.0/24 --ports 445",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        445
+      ],
+      "timeout_ms": 1500,
+      "concurrency": 128,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "--ports is the explicit form of the bare spec"
+    },
+    {
+      "name": "rate-is-concurrency",
+      "args": "10.0.0.0/24 --rate 4",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 1500,
+      "concurrency": 4,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "--rate is an alias; a port that implemented only one name refuses a command line the reference takes"
+    },
+    {
+      "name": "jitter-single",
+      "args": "10.0.0.0/24 --jitter 900",
+      "cidr": "10.0.0.0/24",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 1500,
+      "concurrency": 128,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 900,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "a lone value sets only the maximum"
+    },
+    {
+      "name": "single-ip",
+      "args": "10.0.0.5",
+      "cidr": "10.0.0.5",
+      "ports": [
+        22,
+        80,
+        135,
+        443,
+        445,
+        3389,
+        5985,
+        8080
+      ],
+      "timeout_ms": 1500,
+      "concurrency": 128,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "",
+      "why": "a bare IP is a one-host scan; the CIDR field carries it verbatim"
+    },
+    {
+      "name": "no-arguments",
+      "args": "",
+      "cidr": "",
+      "ports": null,
+      "timeout_ms": 0,
+      "concurrency": 0,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "usage: scan \u003ccidr\u003e [ports] [--stealth] [--jitter min-max] [--shuffle] [--rand-src-port] [--syn] [--syn-drop-rst] [--timeout ms] [--concurrency n]",
+      "why": "the usage line, which is the one place this command describes itself"
+    },
+    {
+      "name": "unknown-flag",
+      "args": "10.0.0.0/24 --nope",
+      "cidr": "",
+      "ports": null,
+      "timeout_ms": 0,
+      "concurrency": 0,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "unknown flag \"--nope\"",
+      "why": "unknown flags are refused rather than ignored — unlike the beacon commands, which return a usage line. Recorded because the two differ"
+    },
+    {
+      "name": "timeout-missing-value",
+      "args": "10.0.0.0/24 --timeout",
+      "cidr": "",
+      "ports": null,
+      "timeout_ms": 0,
+      "concurrency": 0,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "--timeout requires a value",
+      "why": "a flag that needs a value says so, naming the flag"
+    },
+    {
+      "name": "timeout-zero",
+      "args": "10.0.0.0/24 --timeout 0",
+      "cidr": "",
+      "ports": null,
+      "timeout_ms": 0,
+      "concurrency": 0,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "invalid --timeout \"0\" (want milliseconds)",
+      "why": "a zero timeout is refused: every probe would fail and the scan would report an empty network"
+    },
+    {
+      "name": "concurrency-zero",
+      "args": "10.0.0.0/24 --concurrency 0",
+      "cidr": "",
+      "ports": null,
+      "timeout_ms": 0,
+      "concurrency": 0,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "invalid --concurrency \"0\"",
+      "why": "and zero workers would hang forever"
+    },
+    {
+      "name": "bad-ports",
+      "args": "10.0.0.0/24 99999",
+      "cidr": "",
+      "ports": null,
+      "timeout_ms": 0,
+      "concurrency": 0,
+      "jitter_min_ms": 0,
+      "jitter_max_ms": 0,
+      "shuffle": false,
+      "rand_src_port": false,
+      "syn": false,
+      "syn_drop_rst": false,
+      "error": "invalid ports: bad port 99999",
+      "why": "the port error is wrapped with its own prefix"
+    }
+  ],
+  "cidr": [
+    {
+      "spec": "10.0.0.0/30",
+      "ips": [
+        "10.0.0.1",
+        "10.0.0.2"
+      ],
+      "count": 2,
+      "error": false,
+      "why": "four addresses, first and last dropped: two hosts"
+    },
+    {
+      "spec": "10.0.0.0/31",
+      "ips": [
+        "10.0.0.0",
+        "10.0.0.1"
+      ],
+      "count": 2,
+      "error": false,
+      "why": "TWO addresses, so NOTHING is dropped — the trim applies only when more than two came out, and a port that always trimmed would scan nothing here"
+    },
+    {
+      "spec": "10.0.0.0/32",
+      "ips": [
+        "10.0.0.0"
+      ],
+      "count": 1,
+      "error": false,
+      "why": "one address, kept"
+    },
+    {
+      "spec": "10.0.0.7/29",
+      "ips": [
+        "10.0.0.1",
+        "10.0.0.2",
+        "10.0.0.3",
+        "10.0.0.4",
+        "10.0.0.5",
+        "10.0.0.6"
+      ],
+      "count": 6,
+      "error": false,
+      "why": "the host bits are MASKED OFF first, so this is the same range as 10.0.0.0/29"
+    },
+    {
+      "spec": "10.0.0.5",
+      "ips": [
+        "10.0.0.5"
+      ],
+      "count": 1,
+      "error": false,
+      "why": "a bare IP is one host and is not trimmed"
+    },
+    {
+      "spec": "nonsense",
+      "ips": null,
+      "count": 0,
+      "error": true,
+      "why": "neither a CIDR nor an IP"
+    },
+    {
+      "spec": "10.0.0.0/33",
+      "ips": null,
+      "count": 0,
+      "error": true,
+      "why": "an impossible prefix length"
+    }
+  ],
+  "result_shape": [
+    {
+      "name": "empty",
+      "json": "null",
+      "why": "A SCAN THAT FOUND NOTHING IS `null`, not `[]` — Go marshals a nil slice that way, and an operator's parser sees a different value. Pinned because it is the most common outcome of a careful scan"
+    },
+    {
+      "name": "one-host-one-port",
+      "json": "[{\"ip\":\"10.0.0.5\",\"alive\":true,\"open_ports\":[445],\"latency_ms\":3}]",
+      "why": "the ordinary row; `alive` is always present and the rest are omitted when empty"
+    },
+    {
+      "name": "no-latency-and-no-hostname",
+      "json": "[{\"ip\":\"10.0.0.6\",\"alive\":true,\"open_ports\":[22]}]",
+      "why": "omitempty means a zero latency DISAPPEARS, so a port that always emitted it would produce JSON an operator's parser reads differently. Reverse DNS is disabled by default, so `hostname` is normally absent"
+    },
+    {
+      "name": "several-ports-in-probe-order",
+      "json": "[{\"ip\":\"10.0.0.7\",\"alive\":true,\"open_ports\":[443,22,80],\"latency_ms\":12}]",
+      "why": "open ports are listed in the order they were PROBED, which is the order of the port spec — not sorted"
+    }
+  ]
+}

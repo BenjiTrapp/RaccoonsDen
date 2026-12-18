@@ -1,0 +1,49 @@
+title: httpdrop / exfil — Raw File PUT to an HTTP(S) Drop (Linux)
+id: b5e8f3a1-9c47-4d2e-8a06-1f7b2d9c4e50
+status: experimental
+description: |
+  Detects the httpdrop BOF / `exfil` command exfil primitive on Linux: an
+  on-target file uploaded with a single HTTP PUT to a "drop" URL. MITRE T1041
+  (Exfiltration Over C2) / T1567.002 (Exfil to Cloud Storage).
+  The httpdrop ELF BOF has no linked TLS, so at runtime it dlopen()'s libssl
+  (libssl.so.3 / libssl.so.1.1) from a process that is neither a browser nor a
+  known TLS client — the library-load of libssl by an unexpected image, followed
+  by a short-lived outbound TLS session and a large single upload, is the tell.
+  Because the payload rides ordinary TLS to a legitimate cloud/bucket endpoint,
+  the destination is not anomalous — key on the process behaviour, not the peer.
+references:
+  - bof-src/httpdrop/httpdrop_posix.c
+  - pkg/command/exfil.go
+  - controller/exfil.go
+  - https://attack.mitre.org/techniques/T1041/
+  - https://attack.mitre.org/techniques/T1567/002/
+author: raccoons-den (paired detection)
+date: 2026/09/24
+# SCHEMA CAVEAT: models an auditd/eBPF file-open (openat of a libssl object) or a
+# proxy log exposing the marker headers. Tune the loader/updater allowlist to
+# your estate; the high-fidelity subset is an unexpected image that (a) opens
+# libssl AND (b) originates a single large outbound PUT with the marker headers.
+logsource:
+  product: linux
+  category: proxy
+detection:
+  marker_headers:
+    cs-method: 'PUT'
+    cs-header|contains:
+      - 'X-Egress-Auth:'
+      - 'X-Drop-Name:'
+  octet_body:
+    cs-header|contains: 'Content-Type: application/octet-stream'
+  condition: marker_headers and octet_body
+fields:
+  - src_ip
+  - dst_host
+  - uri
+  - bytes_out
+falsepositives:
+  - CI/CD or backup agents that PUT octet-streams to object storage (allowlist by image).
+level: high
+tags:
+  - attack.exfiltration
+  - attack.t1041
+  - attack.t1567.002

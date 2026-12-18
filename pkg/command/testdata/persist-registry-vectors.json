@@ -1,0 +1,319 @@
+{
+  "note": "Conformance vectors for the executor REGISTRY (pkg/command/persist_apply_*.go): which families each platform carries, what each declares it writes, and what a family answers on a platform whose mechanism it is not. NORMATIVE: an implementation is correct when each GOOS in `platforms` registers exactly those keys with those kinds, and a stand-in answers every verb the way `stub_answers` says. THE MATRIX IS EXTRACTED FROM THE SOURCE with go/ast and each file's build constraint, not transcribed — the registrations live behind build tags so only some are ever compiled, which is exactly the shape that makes a hand-written table drift. It is also what lets this file describe the WINDOWS registry from a Mac. WHAT HAPPENS WHEN A LOOKUP MISSES IS NOT A DETAIL: `no such executor \"dylib-proxy\"` tells an operator this binary has never heard of the word, while `dylib-proxy requires darwin, running on linux` tells them the mechanism exists and this host is the wrong one. Those lead to different next steps and only one of them is true. THE OFF-PLATFORM ANSWER IS NOT AN ERROR ON EVERY VERB: apply and revert fail, `verify` answers UNKNOWN, and `locate` answers with feasible=false and the reason as prose. A port that failed all five would turn \"I cannot look\" into \"it is gone\", which is the one reading persistwire's three-state verdict exists to prevent. `scan` returns NOTHING AND NO ERROR, which the verb renders as `no \u003cfamily\u003e locators found` — the mechanism cannot exist here, so finding none is correct and complete. EACH REGISTERED KEY DECLARES ITS OWN KIND even in a stand-in that cannot run apply at all, because the console reads the kind BEFORE an install to decide whether reconfiguring may install before removing. `shell-profile` HAS NO OFF-PLATFORM STAND-IN, and that is correct rather than an omission: its two catalogue techniques are both Linux-only, so there is no platform on which an operator can be sent to it. It is the one family where `no such executor` IS the honest answer. WHAT THIS FILE DOES NOT DEFINE: any real family's behaviour on its own platform, which is platform code; and the five verbs' own parsing, which is persist-apply-vectors.json's. Regenerate with: go test ./pkg/command/ -run TestRegistryVectorsFileIsCurrent -update-registry",
+  "constants": {
+    "families": [
+      "dll-proxy",
+      "dll-proxy-slot",
+      "dylib-proxy",
+      "dylib-proxy-slot",
+      "shell-profile",
+      "systemd-unit",
+      "vscode-extension"
+    ],
+    "shell_profile_has_stub": false,
+    "stub_locate_is_an_answer": true,
+    "stub_reply_shape": "\u003cfamily\u003e requires \u003cos\u003e, running on \u003cgoos\u003e",
+    "stub_rows_are_derived_off_host": true,
+    "stub_rows_measured_on": [
+      "darwin",
+      "linux"
+    ],
+    "stub_scan_finds_nothing": true,
+    "stub_verify_verdict": "unknown",
+    "unregistered_reply": "no such executor \"\u003ckey\u003e\""
+  },
+  "registrars": [
+    {
+      "file": "persist_apply_dllproxy_other.go",
+      "build_constraint": "!windows",
+      "key": "dll-proxy",
+      "type": "dllProxyFamily",
+      "kind": "discrete",
+      "why": "the off-platform stand-in"
+    },
+    {
+      "file": "persist_apply_dllproxy_windows.go",
+      "build_constraint": "windows",
+      "key": "dll-proxy",
+      "type": "dllProxyFamily",
+      "kind": "discrete",
+      "why": "the real implementation"
+    },
+    {
+      "file": "persist_apply_dllproxy_other.go",
+      "build_constraint": "!windows",
+      "key": "dll-proxy-slot",
+      "type": "dllProxyFamily",
+      "kind": "slot",
+      "why": "the off-platform stand-in"
+    },
+    {
+      "file": "persist_apply_dllproxy_windows.go",
+      "build_constraint": "windows",
+      "key": "dll-proxy-slot",
+      "type": "dllProxyFamily",
+      "kind": "slot",
+      "why": "the real implementation"
+    },
+    {
+      "file": "persist_apply_dylibproxy_darwin.go",
+      "build_constraint": "darwin",
+      "key": "dylib-proxy",
+      "type": "dylibProxyFamily",
+      "kind": "discrete",
+      "why": "the real implementation"
+    },
+    {
+      "file": "persist_apply_dylibproxy_other.go",
+      "build_constraint": "!darwin",
+      "key": "dylib-proxy",
+      "type": "dylibProxyFamily",
+      "kind": "discrete",
+      "why": "the off-platform stand-in"
+    },
+    {
+      "file": "persist_apply_dylibproxy_darwin.go",
+      "build_constraint": "darwin",
+      "key": "dylib-proxy-slot",
+      "type": "dylibProxyFamily",
+      "kind": "slot",
+      "why": "the real implementation"
+    },
+    {
+      "file": "persist_apply_dylibproxy_other.go",
+      "build_constraint": "!darwin",
+      "key": "dylib-proxy-slot",
+      "type": "dylibProxyFamily",
+      "kind": "slot",
+      "why": "the off-platform stand-in"
+    },
+    {
+      "file": "persist_apply_linux.go",
+      "build_constraint": "linux",
+      "key": "shell-profile",
+      "type": "shellProfileFamily",
+      "kind": "",
+      "why": "the real implementation"
+    },
+    {
+      "file": "persist_apply_linux.go",
+      "build_constraint": "linux",
+      "key": "systemd-unit",
+      "type": "systemdUnitFamily",
+      "kind": "",
+      "why": "the real implementation"
+    },
+    {
+      "file": "persist_apply_other.go",
+      "build_constraint": "!linux",
+      "key": "systemd-unit",
+      "type": "systemdUnitFamily",
+      "kind": "",
+      "why": "the off-platform stand-in"
+    },
+    {
+      "file": "persist_apply_vscodeext.go",
+      "build_constraint": "",
+      "key": "vscode-extension",
+      "type": "vscodeExtFamily",
+      "kind": "",
+      "why": ""
+    }
+  ],
+  "platforms": {
+    "darwin": [
+      {
+        "key": "dll-proxy",
+        "kind": "discrete",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "dll-proxy-slot",
+        "kind": "slot",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "dylib-proxy",
+        "kind": "discrete",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      },
+      {
+        "key": "dylib-proxy-slot",
+        "kind": "slot",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      },
+      {
+        "key": "systemd-unit",
+        "kind": "discrete",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "vscode-extension",
+        "kind": "slot",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      }
+    ],
+    "linux": [
+      {
+        "key": "dll-proxy",
+        "kind": "discrete",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "dll-proxy-slot",
+        "kind": "slot",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "dylib-proxy",
+        "kind": "discrete",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "dylib-proxy-slot",
+        "kind": "slot",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "shell-profile",
+        "kind": "slot",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      },
+      {
+        "key": "systemd-unit",
+        "kind": "discrete",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      },
+      {
+        "key": "vscode-extension",
+        "kind": "slot",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      }
+    ],
+    "windows": [
+      {
+        "key": "dll-proxy",
+        "kind": "discrete",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      },
+      {
+        "key": "dll-proxy-slot",
+        "kind": "slot",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      },
+      {
+        "key": "dylib-proxy",
+        "kind": "discrete",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "dylib-proxy-slot",
+        "kind": "slot",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "systemd-unit",
+        "kind": "discrete",
+        "native": false,
+        "why": "a stand-in that answers \"not applicable here\" rather than guessing"
+      },
+      {
+        "key": "vscode-extension",
+        "kind": "slot",
+        "native": true,
+        "why": "the real mechanism on this platform"
+      }
+    ]
+  },
+  "stub_answers": [
+    {
+      "family": "dll-proxy",
+      "requires_os": "windows",
+      "on_goos": "darwin",
+      "apply_error": "dll-proxy requires windows, running on darwin",
+      "revert_error": "dll-proxy requires windows, running on darwin",
+      "verify_verdict": "unknown",
+      "locate_wire": "feasible=false occupied=false reason=dll-proxy requires windows, running on darwin",
+      "scan_reply": "no dll-proxy locators found",
+      "derived": false,
+      "why": "APPLY AND REVERT FAIL, verify answers UNKNOWN and locate answers with feasible=false and the reason as prose — a port that failed all five would turn \"I cannot look\" into \"it is gone\""
+    },
+    {
+      "family": "systemd-unit",
+      "requires_os": "linux",
+      "on_goos": "darwin",
+      "apply_error": "systemd-unit requires linux, running on darwin",
+      "revert_error": "systemd-unit requires linux, running on darwin",
+      "verify_verdict": "unknown",
+      "locate_wire": "feasible=false occupied=false reason=systemd-unit requires linux, running on darwin",
+      "scan_reply": "no systemd-unit locators found",
+      "derived": false,
+      "why": "APPLY AND REVERT FAIL, verify answers UNKNOWN and locate answers with feasible=false and the reason as prose — a port that failed all five would turn \"I cannot look\" into \"it is gone\""
+    },
+    {
+      "family": "dll-proxy",
+      "requires_os": "windows",
+      "on_goos": "linux",
+      "apply_error": "dll-proxy requires windows, running on linux",
+      "revert_error": "dll-proxy requires windows, running on linux",
+      "verify_verdict": "unknown",
+      "locate_wire": "feasible=false occupied=false reason=dll-proxy requires windows, running on linux",
+      "scan_reply": "no dll-proxy locators found",
+      "derived": false,
+      "why": "APPLY AND REVERT FAIL, verify answers UNKNOWN and locate answers with feasible=false and the reason as prose — a port that failed all five would turn \"I cannot look\" into \"it is gone\""
+    },
+    {
+      "family": "dylib-proxy",
+      "requires_os": "darwin",
+      "on_goos": "linux",
+      "apply_error": "dylib-proxy requires darwin, running on linux",
+      "revert_error": "dylib-proxy requires darwin, running on linux",
+      "verify_verdict": "unknown",
+      "locate_wire": "feasible=false occupied=false reason=dylib-proxy requires darwin, running on linux",
+      "scan_reply": "no dylib-proxy locators found",
+      "derived": false,
+      "why": "APPLY AND REVERT FAIL, verify answers UNKNOWN and locate answers with feasible=false and the reason as prose — a port that failed all five would turn \"I cannot look\" into \"it is gone\""
+    },
+    {
+      "family": "dylib-proxy",
+      "requires_os": "darwin",
+      "on_goos": "windows",
+      "apply_error": "dylib-proxy requires darwin, running on windows",
+      "revert_error": "dylib-proxy requires darwin, running on windows",
+      "verify_verdict": "unknown",
+      "locate_wire": "feasible=false occupied=false reason=dylib-proxy requires darwin, running on windows",
+      "scan_reply": "no dylib-proxy locators found",
+      "derived": true,
+      "why": "APPLY AND REVERT FAIL, verify answers UNKNOWN and locate answers with feasible=false and the reason as prose — a port that failed all five would turn \"I cannot look\" into \"it is gone\""
+    },
+    {
+      "family": "systemd-unit",
+      "requires_os": "linux",
+      "on_goos": "windows",
+      "apply_error": "systemd-unit requires linux, running on windows",
+      "revert_error": "systemd-unit requires linux, running on windows",
+      "verify_verdict": "unknown",
+      "locate_wire": "feasible=false occupied=false reason=systemd-unit requires linux, running on windows",
+      "scan_reply": "no systemd-unit locators found",
+      "derived": true,
+      "why": "APPLY AND REVERT FAIL, verify answers UNKNOWN and locate answers with feasible=false and the reason as prose — a port that failed all five would turn \"I cannot look\" into \"it is gone\""
+    }
+  ]
+}

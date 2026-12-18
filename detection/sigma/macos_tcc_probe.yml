@@ -1,0 +1,63 @@
+title: TCC Database Access by Non-Apple Process (Full Disk Access probe / TCC enumeration)
+id: 6f2b9d14-3a7c-4e51-8c0d-2b6a4f9e17c3
+status: experimental
+description: |
+  Detects a process opening the macOS TCC (Transparency, Consent & Control)
+  database, TCC.db. The user database at
+  ~/Library/Application Support/com.apple.TCC/TCC.db and the system database at
+  /Library/Application Support/com.apple.TCC/TCC.db are both readable ONLY by a
+  process that already holds Full Disk Access. Because a denied open returns a
+  silent EPERM (no user consent prompt), reading — or merely attempting to read —
+  TCC.db is a cheap, covert way for an implant to (a) fingerprint its own FDA
+  posture before attempting a TCC-gated capability, and (b) enumerate which
+  applications have been granted which permissions.
+
+  This is the load-bearing IOC of the Raccoon's Den `tcc` command (mac-5,
+  pkg/recon/tcc_darwin.go), which opens the user TCC.db and reads one byte to
+  determine Full Disk Access. It is equally the reconnaissance step behind
+  credential/collection tooling that dumps granted permissions from TCC.db.
+
+  HONEST SCOPE / what this does NOT catch:
+    * Legitimate FDA-holding tools (backup, MDM, EDR, Spotlight, Migration
+      Assistant, tccutil) touch these paths — baseline and scope them out by the
+      signing identity / responsible process, not just the path.
+    * A DENIED probe (no FDA) still opens/attempts the path; whether your sensor
+      emits an event for the failed open is sensor-dependent (ESF ES_EVENT_TYPE
+      _NOTIFY_OPEN fires on the attempt; some EDRs only log successful reads).
+    * The `tcc` command's Screen Recording / Accessibility / Camera / Microphone
+      status is STATICALLY mapped, not probed, so it produces no additional IOC —
+      there is nothing here to detect for those.
+    * A process legitimately signed by Apple (e.g. tccd itself) is filtered out;
+      an implant injected into such a process would defeat the image/identity
+      filter — corroborate with code-signing/notarization anomalies.
+references:
+  - pkg/recon/tcc_darwin.go
+  - pkg/command/tcc.go
+  - https://attack.mitre.org/techniques/T1518/001/   # Security Software Discovery
+  - https://attack.mitre.org/techniques/T1082/        # System Information Discovery
+  - https://www.rainforestqa.com/blog/macos-tcc-db-deep-dive
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+  category: file_event
+detection:
+  tcc_db_path:
+    TargetFilename|contains:
+      - '/Application Support/com.apple.TCC/TCC.db'
+  # Apple's own TCC daemon and the tccutil admin tool are the expected accessors.
+  apple_tcc:
+    Image|endswith:
+      - '/tccd'
+      - '/tccutil'
+  condition: tcc_db_path and not apple_tcc
+falsepositives:
+  - Backup, MDM, AV/EDR, or search/indexing agents that hold Full Disk Access and
+    enumerate the profile (baseline by signing identity and scope them out).
+  - Security/compliance tooling that audits granted TCC permissions.
+  - macOS migration/setup utilities during onboarding.
+level: medium
+tags:
+  - attack.discovery
+  - attack.t1518.001
+  - attack.t1082

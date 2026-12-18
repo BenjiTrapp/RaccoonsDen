@@ -1,0 +1,75 @@
+title: macOS launchd Persistence — LaunchAgent/Daemon Plist Drop + launchctl Load
+id: 9a3c6f80-2b17-4e5d-bf94-0c8a1d7e63b2
+status: experimental
+description: |
+  Detects launchd persistence as installed by Raccoon's Den (mac-6,
+  pkg/command/persist.go `persist install`): a plist is written into a launchd
+  search directory and then activated with launchctl.
+
+  The implant installs a per-user LaunchAgent — plist in ~/Library/LaunchAgents,
+  target binary copied under ~/Library/Application Support/<vendor>/ — and
+  bootstraps it with `launchctl bootstrap gui/<uid> <plist>` (falling back to the
+  legacy `launchctl load -w`). No root required.
+
+  Load-bearing IOCs, paired:
+
+  1) FILE: creation/modification of a *.plist in a launchd search path by a
+     non-installer process:
+       * ~/Library/LaunchAgents        (per-user agent — the RD default; T1543.001)
+       * /Library/LaunchAgents         (all-users agent, root)
+       * /Library/LaunchDaemons        (boot-time daemon, root; T1543.004)
+     Legitimate installs come from Installer/pkg/MDM with a package receipt —
+     a plist appearing from a shell, an unsigned binary, or a downloaded process
+     is the anomaly.
+
+  2) PROCESS: launchctl activating a job — `bootstrap gui/<uid> <path>` (modern)
+     or `load -w <path>` (legacy). Benign in isolation; strongly corroborating
+     when it immediately follows arm 1 with the same plist path.
+
+  3) MASQUERADE RESIDUAL (catches the pre-mac-6 technique and lookalikes): a
+     LaunchAgent whose Label is under "com.apple.*" but which lives in a USER
+     LaunchAgents directory. Apple's own agents ship in /System/Library/… and are
+     Apple-signed; a com.apple.* label in ~/Library/LaunchAgents pointing at a
+     non-Apple-signed binary is a code-signing-authority mismatch. (RD no longer
+     does this — but detecting it is cheap and catches other tooling.)
+
+  HONEST SCOPE / what this does NOT catch:
+    * The RD default target binary keeps its original (likely unsigned/ad-hoc)
+      signature — the strongest confirmation is a codesign/TeamID check of the
+      ProgramArguments target, which is out of band for a pure file/process rule.
+    * An operator who signs the binary and picks a per-engagement label/path (the
+      documented recommendation) weakens arms 1–3; correlate the plist-drop →
+      launchctl-load → first-execution sequence and baseline by installer receipt.
+    * A LaunchDaemon install requires root and is out of scope for the RD default
+      (user agent) — arm 1 still covers /Library/LaunchDaemons for other tooling.
+references:
+  - pkg/command/persist.go
+  - https://attack.mitre.org/techniques/T1543/001/   # Launch Agent
+  - https://attack.mitre.org/techniques/T1543/004/   # Launch Daemon
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+detection:
+  # Arm 1 — plist written into a launchd search directory (category: file_event).
+  launchd_plist:
+    TargetFilename|contains:
+      - '/Library/LaunchAgents/'
+      - '/Library/LaunchDaemons/'
+    TargetFilename|endswith: '.plist'
+  # Arm 2 — launchctl activating a job (category: process_creation).
+  launchctl_load:
+    Image|endswith: '/launchctl'
+    CommandLine|contains:
+      - 'bootstrap gui/'
+      - 'load -w'
+  condition: launchd_plist or launchctl_load
+falsepositives:
+  - Legitimate app installers, pkg postinstall scripts, and MDM that drop
+    LaunchAgents/Daemons (baseline by installer receipt / signing identity).
+  - Developer tooling (Homebrew services, etc.) that installs user LaunchAgents.
+level: medium
+tags:
+  - attack.persistence
+  - attack.t1543.001
+  - attack.t1543.004

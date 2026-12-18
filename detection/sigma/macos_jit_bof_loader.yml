@@ -1,0 +1,106 @@
+title: macOS In-Memory Mach-O BOF Execution via MAP_JIT (Reflective Code Loading)
+id: 2b8e4f16-7a90-4c31-9d62-5e0af3c71b48
+status: experimental
+description: |
+  Detects the observable footprint of the Raccoon's Den macOS in-memory BOF
+  loader (mac-9, pkg/bof/loader_darwin.go): a process maps a relocatable Mach-O
+  object (.o / COFF-equivalent "BOF") into anonymous MAP_JIT memory, applies
+  relocations, flips the pages executable with pthread_jit_write_protect_np, and
+  calls the entry point in-process — never writing the payload to disk. This is
+  Reflective Code Loading (T1620); the Beacon-Object-File pattern is the macOS
+  analogue of the Cobalt-Strike/COFF in-memory tradecraft.
+
+  Why this loads at all — and where the honest detection surface actually is:
+  MAP_JIT executable memory is permitted for ANY process WITHOUT hardened
+  runtime (unsigned / ad-hoc-signed — the common dev + rascal case), so no
+  entitlement is needed there. Under hardened runtime it additionally requires
+  the com.apple.security.cs.allow-jit entitlement. Both facts drive the arms
+  below.
+
+  Load-bearing telemetry, paired (field names vary by EDR/ES product):
+
+  1) ENTITLEMENT / SIGNING (hunt, highest confidence when present): a running
+     or newly-executed binary that carries com.apple.security.cs.allow-jit but
+     is NOT one of the known legitimate JIT runtimes (browsers, JavaScriptCore,
+     the JVM, .NET/CoreCLR, Electron, Python/PyPy, ffmpeg, etc.). A small,
+     unfamiliar, non-runtime binary requesting allow-jit is a strong signal.
+     Equivalently: an ad-hoc-signed / unsigned binary observed creating
+     anonymous executable memory (arm 2) with no hardened runtime.
+
+  2) MEMORY (EndpointSecurity ES_EVENT_TYPE_NOTIFY_MMAP consumers): an
+     mmap with PROT_EXEC on an anonymous (MAP_ANON, non-file-backed) region,
+     optionally MAP_JIT, issued by a process that is not a known JIT runtime.
+     Followed by execution from that region.
+
+  3) BEHAVIORAL correlation: the mapping process subsequently performs the
+     BOF's actual work (network beacon, spawned recon utilities, dlopen of
+     libc symbols by name) with no corresponding on-disk executable for the
+     code that issued it.
+
+  HONEST SCOPE / what this does NOT catch (do not overclaim):
+    * Standard macOS unified-log telemetry does NOT emit an event for
+      mmap(MAP_JIT). Arm 2 REQUIRES an EndpointSecurity client subscribed to
+      ES_EVENT_TYPE_NOTIFY_MMAP (or an EDR that surfaces it). Without such a
+      sensor there is effectively no real-time signal — the practical control
+      is arm 1 as a periodic entitlement/signing hunt.
+    * Legitimate JIT is pervasive on macOS (every browser tab, many Electron
+      apps). Arm 2 alone is high-volume; it is only useful filtered to
+      NON-runtime, unfamiliar, or unsigned/ad-hoc images (join with arm 1).
+    * On a hardened-runtime rascal LACKING the entitlement the loader does not
+      execute at all — jitAvailable() reports it and the tool degrades to
+      DirectExec (which spawns a child process: detect that via ordinary
+      process-creation rules, not this one).
+    * The relocation/parse steps are pure in-memory and emit nothing; only the
+      mmap + execution + downstream behavior are observable.
+references:
+  - pkg/bof/loader_darwin.go
+  - pkg/bof/jit_darwin.go
+  - https://attack.mitre.org/techniques/T1620/   # Reflective Code Loading
+  - https://developer.apple.com/documentation/security/hardened_runtime   # allow-jit entitlement
+author: raccoons-den (paired detection)
+date: 2026/09/07
+logsource:
+  product: macos
+detection:
+  # Arm 1 — a non-runtime binary carrying the allow-jit entitlement, or an
+  # unsigned/ad-hoc binary that creates executable anon memory. (Hunt over
+  # process-start / codesign inventory; field names are product-dependent.)
+  jit_entitlement:
+    Entitlements|contains: 'com.apple.security.cs.allow-jit'
+  known_jit_runtime:
+    Image|contains:
+      - '/Contents/MacOS/Google Chrome'
+      - '/Contents/MacOS/Firefox'
+      - '/Contents/MacOS/Safari'
+      - 'JavaScriptCore'
+      - '/java'
+      - '/dotnet'
+      - '/mono'
+      - '/node'
+      - '/Electron'
+      - '/python'
+      - '/ffmpeg'
+  # Arm 2 — anonymous executable mmap from an EndpointSecurity mmap consumer.
+  jit_mmap:
+    EventType: 'mmap'
+    Protection|contains: 'EXEC'
+    Flags|contains:
+      - 'MAP_JIT'
+      - 'MAP_ANON'
+  unsigned_or_adhoc:
+    SignatureStatus:
+      - 'unsigned'
+      - 'adhoc'
+  condition: (jit_entitlement and not known_jit_runtime) or (jit_mmap and unsigned_or_adhoc)
+falsepositives:
+  - Browsers, Electron apps, JVM/.NET/CoreCLR, script runtimes, media
+    transcoders and other legitimate JIT engines — baseline and exclude via the
+    known_jit_runtime list (extend it for your environment).
+  - Developer tooling and debuggers that map executable memory.
+  - In-house apps legitimately signed with allow-jit — allowlist by Team ID /
+    bundle identifier.
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.execution
+  - attack.t1620
