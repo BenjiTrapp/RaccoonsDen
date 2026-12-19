@@ -281,6 +281,7 @@ explains why a decentralized design cannot guarantee anonymity or uninterrupted 
 | Understand the design | [Compare topologies](#why-decentralized-c2) · [Process boundaries](#how-it-works) · [Trust model](#trust-model) |
 | Review exercise data | [Engagement records](#engagement-data) · [Collaborative editing](#collaborative-editing) · [Report generation](#report-generation) |
 | Check a claim | [Threat model](docs/THREAT-MODEL.md) · [Verification status](docs/wiki/Verification-Status.md) · [Detection rules](detection/README.md) |
+| Read online | Open the [GitHub Pages wiki](https://benjitrapp.github.io/RaccoonsDen/). |
 | Read offline | Download the [single-file HTML wiki](docs/wiki/raccoons-den-wiki.html) and open it in a browser. |
 
 ## Demo
@@ -712,7 +713,9 @@ above link to those definitions and make no claim about the latest run.
 
 The [wiki index](docs/wiki/Home.md) links to the Markdown sources in
 [docs/wiki](docs/wiki/). The [offline edition](docs/wiki/raccoons-den-wiki.html)
-bundles the rendered pages and Mermaid library in one HTML file.
+bundles the rendered pages and Mermaid library in one HTML file. The same
+content is published to GitHub Pages by `.github/workflows/pages.yml` at
+<https://benjitrapp.github.io/RaccoonsDen/>.
 
 With Python 3 and Pandoc available, run these commands from the repository root.
 The first renders the pages without writing the output. The second updates
