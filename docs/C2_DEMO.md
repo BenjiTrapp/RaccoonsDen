@@ -1,8 +1,43 @@
 # Demo
 
-**Raccoon’s Den** · 15 screenshots · 1 GIF · 2 MP4s
+**Raccoon’s Den** · 15 screenshots · 1 GIF · 3 MP4s
 
-[Morph, profiles and peers](#morph-profiles-and-peers) · [Lab tour](#lab-tour) · [Console modules](#console-modules) · [Detection review](#detection-review) · [Project overview](../README.md)
+[Trailer](#purple-team-c2-framework) · [Morph, profiles and peers](#morph-profiles-and-peers) · [Lab tour](#lab-tour) · [Console modules](#console-modules) · [Detection review](#detection-review) · [Project overview](../README.md)
+
+## Purple Team C2 Framework
+
+**[▶ Watch the English trailer](img/purple-team-c2.mp4)** · 1:36 · MP4 · 1080p · 30 fps
+
+What did Red test? What did Blue see? Follow one exercise from a map of the
+peer network to the question both teams need to answer in their report.
+
+[![Raccoon’s Den — Purple Team C2 Framework. Open the 96-second trailer.](img/purple-team-c2-poster.jpg)](img/purple-team-c2.mp4)
+
+The film combines motion graphics with archived details from the [peer map](img/topology-overlay.png),
+[Operator Log](img/audit-log.png) and [ATT&CK Matrix](img/attack-matrix.png).
+The joint finding is fictional. The soundtrack is instrumental, with English
+text on screen and optional English captions. The MP4 includes 13 chapters.
+
+| Start | Chapter | What to look for |
+| --- | --- | --- |
+| `0:00` | Two questions | The difference between activity and a defender’s observations. |
+| `0:04` | Purple Team C2 Framework | Red and Blue work within one authorized exercise. |
+| `0:10` | [Peer mesh](../README.md#mesh-and-discovery) | Rascal peers, the Controller and the Ratatoskr overlay on the map. |
+| `0:18` | [One scope, two teams](../README.md#multi-operator-collaboration) | Planner, Threat Profile, Attack Flow, notes, chat and presence. |
+| `0:26` | Discovery and intelligence | Network, directory and cloud views, including AD Breaker and K8s Attack Paths. |
+| `0:34` | Exercise scenarios | The console groups for identity, social engineering, browsers and hosts. |
+| `0:42` | [Operator Console](FEATURES.md#console-header) | Remote sessions, files, RaccoonRoute, traffic analysis and logs. |
+| `0:50` | Agent builds and profiles | Kitgen, Evasion Profile Builder, Morph, BOF Designer, Crackcoon and BlueCheck. |
+| `0:58` | [Armory](FEATURES.md#armory) | Embedded tools, team collections and the external reference catalog. |
+| `1:06` | [Operator Log and ATT&CK Matrix](#evidence) | How the console distinguishes planned and recorded techniques. |
+| `1:14` | [Detection review](#detection-review) | The example has a host event. An alert still needs confirmation. |
+| `1:22` | [Report Writer](#reporting) | A joint finding, the PDF preview and separate audit exports. |
+| `1:30` | One exercise, both sides of the story | The closing takeaway and an invitation to explore the demo. |
+
+For the names and roles of all 28 entries in **Engagement** and **Tools**,
+see the [console guide](FEATURES.md#navigating-the-console). The trailer
+shows the feature groups. Availability depends on the selected build,
+platform and optional integrations.
 
 ## Morph, profiles and peers
 
@@ -127,8 +162,9 @@ findings and hardened settings.
 ### BOF Designer
 
 The **Beacon Object File (BOF)** workspace combines a template library, a C
-source editor, compilation and code checks. The [platform overview](../README.md#platform-and-build-coverage)
-distinguishes the project's own loaders from the external armory catalog.
+source editor, compilation and code checks. [Armory](FEATURES.md#armory)
+tracks where components come from. The [platform overview](../README.md#platform-and-build-coverage)
+explains differences between builds.
 
 [![BOF Designer side panel with template selection and editor](img/bof-designer.png)](img/bof-designer.png)
 

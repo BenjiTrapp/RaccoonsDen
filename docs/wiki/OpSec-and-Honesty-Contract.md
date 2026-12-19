@@ -393,7 +393,7 @@ therefore what a rule must not key on: `argv[0]` (`--as`, default `a.out`) and
 the memfd label. On Linux there is a third anchor the operator does **not**
 choose — `comm` is the fd **number** `"3"`, because the kernel derives `comm`
 from the basename of `/proc/self/fd/3`, and a task whose `comm` is a bare
-integer is itself anomalous. Measured, not assumed — see
+integer is itself anomalous.
 
 Two halves of the shape a stateless rule **cannot** express are written into the
 rule as a host hunt rather than pretended into a condition: that *no*

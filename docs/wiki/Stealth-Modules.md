@@ -148,4 +148,4 @@ sequenceDiagram
     R-->>Op: Tunnel deployed successfully
 ```
 
-_Source: `docs/archive/STEALTH_BLUEPRINT_V2.md`, `pkg/stealth/{knock,gatekeeper,obfs,coversite,ttl}.go`._
+_Source: `pkg/stealth/{knock,gatekeeper,obfs,coversite,ttl}.go`._

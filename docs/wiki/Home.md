@@ -2,7 +2,9 @@
 
 ![Operator Console feature tour — mesh topology, command palette, engagement planning & threat intel, offensive tooling, and multi-operator chat](../img/tour.gif)
 
-**Raccoon's Den** is an authorized red-team **decentralized, peer-to-peer Command & Control framework** written in Go. Unlike classic client–server C2 (Cobalt Strike, Sliver, Havoc), there is **no team server and no C2 domain** to seize or block. The operator is whoever holds the Ed25519 operator key; every implant verifies signed commands against a public key baked in at build time, and the libp2p/GossipSub mesh self-heals across node failures.
+**Raccoon's Den** is a **Purple Team C2 Framework** built with Go and Rust for authorized security exercises. Rascal agents form a peer network without a central team server. The Controller brings the exercise plan, operator activity, ATT&CK matrix and report editor together. Red and Blue can compare the activity record with independent host events and alerts, then document their findings.
+
+**Armory** tracks component sources. Embedded tools and team-managed collections are distinct from the 14 external references in the catalog. A catalog entry describes a project. Establishing what ran and what defenders observed requires evidence from the exercise.
 
 > ⚠️ **For authorized security testing only.** Use exclusively against systems you have written permission to test, within an engagement's rules-of-engagement scope.
 

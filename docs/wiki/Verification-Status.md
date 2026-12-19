@@ -281,7 +281,7 @@ such appliance was present), that it works from two distinct egress IPs (both
 peers shared one), that it works outside region `emea`, what its throughput
 curve looks like (one connection, one run), or that a `persistent` allocation
 survives to its stated seven-day ceiling (**the longest ever measured is 90
-seconds**). Full numbers with their limits: .
+seconds**).
 
 ## Standing rest-gaps
 

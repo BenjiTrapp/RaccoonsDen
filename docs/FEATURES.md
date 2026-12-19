@@ -1,11 +1,18 @@
 # Feature Overview
 
-A visual tour of **Raccoon's Den** — a decentralized P2P Command & Control framework
-with no team server and no single point of failure. The screenshots below are **real
-captures** of the web-based Operator Console running against a live multi-operator mesh
-(two operators, three rascals) from the bundled `demos/multi-operator/` demo, with the
-seeded `demo-nordbruecke` engagement loaded (`cmd/seeddemo`) so the planning, threat-intel
-and reporting surfaces show realistic content.
+**Raccoon's Den** is a **Purple Team C2 Framework** for authorized security
+exercises. Rascal agents form a peer network without a central team server.
+The console brings the plan, operator activity, ATT&CK coverage and report
+into the same exercise. Defenders can compare those records with their own
+telemetry and flag questions that still need evidence.
+
+**[Watch the English trailer](img/purple-team-c2.mp4)** · 1:36 ·
+[Chapter guide](C2_DEMO.md#purple-team-c2-framework) · [Armory](#armory) ·
+[Detection review](C2_DEMO.md#detection-review)
+
+The gallery includes archived captures of the multi-operator lab with two
+operators, three Rascals and a fictional engagement. Some images show older
+menus. The descriptions below follow the [current console](../static/graph.gohtml).
 
 ![Feature tour — a loop through the Operator Console: topology, command palette, engagement planning & threat intel, offensive tooling, and multi-operator chat](img/tour.gif)
 
@@ -14,19 +21,17 @@ engagement workflow (Planner · Threat Profile · Attack Flow · ATT&CK Matrix �
 offensive tooling (Initial Access · BOF Designer · Evasion Builder · Traffic Bender), and
 multi-operator chat. Each surface is captured in detail below.*
 
-> This page is a high-level tour. The authoritative, exhaustive reference is the
-> [project wiki](wiki/raccoons-den-wiki.html) — start with
-> [Getting Started](wiki/Getting-Started.md) and the
-> [Command Reference](wiki/Command-Reference.md). Every capability here carries an
-> honest rest-gap in its own `RestGaps()` / wiki page; see the
-> [OpSec & Honesty Contract](wiki/OpSec-and-Honesty-Contract.md).
+> Read the [offline wiki](wiki/raccoons-den-wiki.html) for the full project
+> documentation. The [verification record](wiki/Verification-Status.md)
+> distinguishes platform checks, observed behavior and open questions.
 
 ## Contents
 
 - [The Operator Console](#the-operator-console) — reading the topology map
-- [Navigating the console](#navigating-the-console) — Tools ▾ · Engagement ▾ · Command palette
+- [Navigating the console](#navigating-the-console) — [Header](#console-header) · Tools · Engagement · Command palette
 - [Engagement planning, threat intel & reporting](#engagement-planning-threat-intel--reporting)
-  — Planner · Threat Profile · Attack Flow · ATT&CK Matrix · Audit log · Report Writer · Recon
+  — Planner · Threat Profile · Attack Flow · Pretext Designer · ATT&CK Matrix · Audit log · Report Writer · Recon · Notepad
+- [Armory](#armory) — component sources, catalog categories and evidence
 - [Offensive tooling & tradecraft](#offensive-tooling--tradecraft)
   — Initial Access · BOF Designer · Evasion Builder · Traffic Bender · VersionChecker · Log Explorer · File browser
   · Remote desktop (RDP & VNC)
@@ -100,21 +105,30 @@ NAT changes, and partitions.
 
 ## Navigating the console
 
-Two header dropdowns organize everything beyond the terminal: **Tools ▾** (operator-side
-tooling that runs in the controller) and **Engagement ▾** (planning, threat intel &
-reporting). A `Ctrl+K` command palette rounds it out.
+The console has **20 Tools entries** and **8 Engagement entries**. Other
+controls sit directly in the header. Some appear only when their integration
+is available.
+
+### Console header
+
+| Controls | What they show |
+| --- | --- |
+| **Engagement** and **Tools** | The exercise workspace and the three groups of specialist tools below. |
+| **Commands**, **Queue** and **Log** | The searchable command reference, pending work and the Operator Log. An audit entry records activity. Confirmation of an outcome requires separate evidence. |
+| **Chat** and **Settings** | Operator presence, team conversation, preferences and the current engagement. Only a summary travels during [engagement sync](../README.md#multi-operator-collaboration). |
+| **Loot** | A sensitive inventory of records associated with the exercise. Treat screenshots and exports as confidential. |
+| **Morph** and **BlueCheck** | Agent variants, their hashes and the verdict associated with each artifact. The [illustrated comparison](C2_DEMO.md#morph-profiles-and-peers) uses sample data. |
+| **Crackcoon** | An optional integration with a separate Transportable Detonation Chamber test lab. Its observations describe that lab environment. |
+
+The Controller also has a **Model Context Protocol (MCP)** interface. It is
+separate from the web menus.
 
 ### Tools ▾ — the capability menu, grouped by the Unified Kill Chain
 
 ![Tools menu, open — three sections with their phase headings and the entries under each](img/tools-menu.png)
 
-Eighteen entries in one flat list is a list you read top to bottom every time,
-so the menu is grouped by the **Unified Kill Chain**: **In** (getting a
-foothold), **Through** (network propagation), **Out** (acting on the objective).
-Each heading carries the phases it covers in its tooltip, and the entries are
-alphabetical inside each group — so a known name is found by position and an
-unknown one by phase. The headings keep the chain's order rather than
-alphabetical order, because it is a sequence.
+The **Unified Kill Chain** groups the menu into **In** (9 entries),
+**Through** (7) and **Out** (4). Each group lists its tools alphabetically.
 
 #### In — getting a foothold
 
@@ -163,11 +177,20 @@ credential access, lateral movement.*
 
 ![Engagement menu — Planner, Threat Profile, Attack Flow, ATT&CK Matrix, Recon, Notepad](img/engagement-menu.png)
 
-The **Engagement ▾** dropdown gathers the pre- and post-exploitation workflow: an
-engagement **Planner**, a **Threat Profile** (group-CTI dossier), an **Attack Flow**
-designer, the **ATT&CK Matrix** coverage view, a **Recon**/OSINT surface, and a
-**Notepad**. Engagements isolate keys, armory, audit log, notes, and scope/ROE per
-operation.
+The screenshot predates **Pretext Designer** and **Report Writer**. The
+current menu has eight entries. Each exercise keeps its scope, rules of
+engagement, journal and audit history together.
+
+| Entry | Question it helps answer |
+| --- | --- |
+| **Planner** | Which phases, assets and constraints did the team agree on? |
+| **Threat Profile** | Which intelligence informed the scenario? |
+| **Attack Flow** | Which actions did the team plan and how do they relate? |
+| **Pretext Designer** | Which narrative and assumptions underpin the authorized simulation? |
+| **ATT&CK Matrix** | Which techniques came from the plan, intelligence or recorded activity? |
+| **Recon** | Which observations describe the environment, and which claims came from a provider? |
+| **Notepad** | What did reviewers observe, and which screenshots support their notes? |
+| **Report Writer** | Which findings belong in the report, and does the PDF match the latest draft? |
 
 ### Command reference & palette
 
@@ -531,6 +554,38 @@ Arch selectors, and **Compile → Deploy to Armory → optional Sign** buttons p
 **Test on peer** path. It is honest that it **compiles on this host** (zig cc / gcc-mingw),
 is **not sandboxed**, and that the automatic lint checks attribution-string hygiene and
 lists externals but **does not prove runtime behaviour**.
+
+### Armory
+
+**BOF Designer** is the authoring workspace. **Armory** is the component
+inventory. It records where an entry came from, its format, operating system
+and CPU architecture. Entries can also carry an author, tags, dependencies
+and a SHA-256 digest. The [trailer at 0:58](C2_DEMO.md#purple-team-c2-framework)
+illustrates the distinction between an artifact and a reference.
+
+| Source | What the inventory represents |
+| --- | --- |
+| Embedded | BusyBOF tools included in a build. Availability varies by platform. |
+| Local and private | Files present locally and components in the team's controller-managed Private Armory. A recorded digest identifies a particular file. |
+| Remote, Sliver and TrustedSec | Provider-backed listings. A listing alone cannot establish that an artifact is present locally. |
+| Catalog | Reference metadata about third-party projects. This provider ships no compiled objects. |
+
+The catalog has **14 references across eight categories**. The tooling
+entry is a development template. The counts below exclude embedded tools,
+private files and other providers.
+
+| Category | References | Category | References |
+| --- | ---: | --- | ---: |
+| Browser attacks | 2 | Kerberos | 1 |
+| Process injection | 2 | Database | 1 |
+| Surveillance | 2 | BOF tooling | 1 |
+| Situational awareness | 2 | Privilege escalation | 3 |
+
+**What can a reviewer conclude?** A catalog record identifies a project.
+A file digest identifies an artifact. Runtime observations establish what
+happened on a particular platform. A defensive alert needs its own record
+from the monitoring system. The [platform notes](../README.md#platform-and-build-coverage)
+and [detection review](C2_DEMO.md#detection-review) explain those limits.
 
 ### Evasion Builder
 

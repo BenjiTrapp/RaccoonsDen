@@ -55,9 +55,8 @@ log. Secrets come from the environment only. See [`CONTRIBUTING.md`](../CONTRIBU
 ## What the framework defends (design goals)
 
 - **Command integrity/authenticity** — Ed25519 verification is **fail-closed**: a
-  keyless build rejects every signature (see the [signing-key rotation note] and
-  `ROADMAP.md` Phase 1). A burned default key cannot be used to command a mesh built
-  without an operator key.
+  keyless build rejects every signature. A compromised default key cannot
+  authorize commands on a mesh built without an operator key.
 - **Mesh membership control** — `pnet` PSK isolation + a PSK-authenticated gatekeeper
   knock (HMAC-SHA256, replay-cached) + a ConnectionGater. Unauthenticated probes get
   a decoy cover site, not the C2 stack.
@@ -110,5 +109,3 @@ These are **disclosed limitations**, not vulnerabilities. A report that a rest-g
 Security issues in the framework itself: see [`SECURITY.md`](../SECURITY.md) — private
 advisory, never a public issue. Reports of someone *misusing* the tool are explicitly
 out of scope; there is no abuse channel.
-
-[signing-key rotation note]: ../ROADMAP.md

@@ -123,8 +123,6 @@ self-delete that can fail. `kitgen capmod gaps` prints the full list; the
 contract is
 [`docs/CAPABILITY_MODULE_CONTRACT.md`](../CAPABILITY_MODULE_CONTRACT.md).
 
-Details and the measured numbers:
-
 ## Global commands
 
 | Command | Args | Description |

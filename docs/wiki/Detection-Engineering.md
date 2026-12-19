@@ -6,7 +6,7 @@ The Sigma and YARA rules cover selected behaviors and artifacts. A quiet rule do
 
 ## YARA (static)
 
-**`detection/yara/` ships 17 rule files** (54 rules — most files carry 2–6). **The table below names 4 of those 17.** All three numbers are **measured, not typed** — reproduce with `ls detection/yara/*.yar | wc -l`, `grep -c '^rule \|^private rule ' detection/yara/*.yar | awk -F: '{s+=$2} END {print s}'`, and `grep -o '^| `yara/[a-z0-9_]*\.yar`' docs/wiki/Detection-Engineering.md | sort -u | wc -l`. The `callback_enum` pairing added a **rule to an existing file**, so the file count did not move and the rule count went from 53 to 54 — which is the distinction to keep in mind before reading either number as coverage.
+The [YARA directory](../../detection/yara/) contains **54 rules in 17 files**. The table describes four files. A match identifies a pattern in an artifact. It takes separate evidence to show that the artifact ran.
 
 | File | Rules | Detects | Confidence |
 |---|---|---|---|
@@ -17,9 +17,9 @@ The Sigma and YARA rules cover selected behaviors and artifacts. A quiet rule do
 
 ## Sigma (behavioural)
 
-**`detection/sigma/` ships 128 rule files** (201 Sigma documents — some files carry 2–4 rules), grouped by domain below. `Level` lists severity levels for the selected rules. Validate the set with `kitgen detect validate`.
+The [Sigma directory](../../detection/sigma/) contains **201 rule documents in 128 files**. A file can contain several documents. The tables group examples by domain. `Level` gives the severity assigned to a rule.
 
-> **The tables below cover 56 of those 128 files.** All three numbers are **measured, not typed** — reproduce with `ls detection/sigma/*.yml | wc -l`, `grep -c '^title:' detection/sigma/*.yml | awk -F: '{s+=$2} END {print s}'`, and `grep -o '^| `[a-z0-9_]*\.yml`' docs/wiki/Detection-Engineering.md | sort -u | wc -l` (measured at commit `e389f092` + this change). The line said 120 files and 193 documents two commits ago, stale by 7 in both, and an earlier version said 99 and 48 — so re-measure with the commands above rather than trusting the figures. Every offensive surface *listed* here has its paired rule named, and the honesty contract requires a paired rule for every new technique — but the other 72 files (BitB, BloodHound/LDAP, the canary tokens, the infostealer set, the httpdrop exfil pair, the fileless-exec pair, ESP bootloader, Impacket, the VNC BOF pair, the web-crawl rule, And more) are documented in `CLAUDE.md` next to the feature that created them, not here. Treat this page as a domain-grouped index that has fallen behind, and `ls detection/sigma/` as the authority. Saying so is cheaper than implying coverage the page does not have.
+**The tables cover 56 of the 128 files.** Use the directory for the complete inventory. In a purple team review, record the data source, event time and rule version alongside any alert. A missing event and a collected event without an alert call for different follow-up questions.
 
 ### Windows in-memory execution & BOF evasion (`bof-src/`, `pkg/bof`)
 

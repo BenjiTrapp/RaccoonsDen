@@ -429,8 +429,8 @@ func render(results []result, taglines map[string]string, peer string) string {
 		"have. Usage text is honest evidence that the command exists and is wired; it is not " +
 		"evidence that it works.\n")
 	b.WriteString("- **Not a substitute for the honesty contract.** Each feature's own rest-gaps " +
-		"live with the feature, in [OpSec and Honesty Contract](#OpSec-and-Honesty-Contract) " +
-		"and in the per-command notes of the [Command Reference](#Command-Reference).\n")
+		"live with the feature, in [OpSec and Honesty Contract](#opsec-and-honesty-contract) " +
+		"and in the per-command notes of the [Command Reference](#command-reference).\n")
 	return b.String()
 }
 

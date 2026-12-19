@@ -82,7 +82,7 @@ sequenceDiagram
 
 ## HTTP RoundTripper (`pkg/transport/uroundtrip.go`)
 
-`UTLSRoundTripper` is the reusable Chrome-fingerprint HTTP client used by the [polling channel](#polling-channel) and by the HTTP/Gist/LoTS/Chain [dead-drops](Discovery-and-Bootstrap.md).
+`UTLSRoundTripper` is the reusable Chrome-fingerprint HTTP client used by the [polling channel](#polling-channel-pkgpolling) and by the HTTP/Gist/LoTS/Chain [dead-drops](Discovery-and-Bootstrap.md).
 
 - **Version coupling — one source of truth:** `ChromeMajorVersion = 133`, `ChromeHelloID = utls.HelloChrome_133` (pinned, *not* `HelloChrome_Auto`, to avoid JA3/JA4 drift), and a matching `ChromeUserAgent`.
 - **ALPN dispatch:** after handshake, `h2` → `roundTripH2` (via `http2.Transport.NewClientConn` on the raw uTLS conn); otherwise `roundTripH1`.
@@ -953,7 +953,7 @@ for when not to.
   **none of the three has a measured false-positive rate.**
 - **Measurement scope: one host, one network, one day.** Region `emea` /
   partition `emea01` only; both peers shared **one egress IP**; throughput is
-  one point, not a curve. See
+  one point, not a curve.
 
 ### Dependency guard
 

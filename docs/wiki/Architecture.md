@@ -49,7 +49,7 @@ Any rascal reaches any other through a **GossipSub 1.1 overlay** (libp2p). Comma
 - There is **no `route` message type** and no manual re-routing — GossipSub handles propagation.
 - `Visited`/`TTL` fields survive only as legacy loop-guards. The primary dedup is a **signed-message-ID replay guard with a 5-minute freshness window**.
 
-The one place a classic client–server pattern appears is the [HTTPS polling channel](Transport-and-Networking.md#polling-channel), used as a fallback when P2P egress is blocked.
+The one place a classic client–server pattern appears is the [HTTPS polling channel](Transport-and-Networking.md#polling-channel-pkgpolling), used as a fallback when P2P egress is blocked.
 
 *Figure — Takedown surface of a teamserver chain vs. a key-holder joining a serverless mesh.*
 

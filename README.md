@@ -3,7 +3,8 @@
 </p>
 <h1 align="center">Raccoon's Den</h1>
 <p align="center">
-  <a href="docs/C2_DEMO.md"><img alt="C2 Demo — 15 stills, 1 GIF and 2 MP4s" src="https://img.shields.io/badge/C2%20Demo-15%20stills%20%2B%201%20GIF%20%2B%202%20MP4s-blueviolet"></a>
+  <a href="docs/img/purple-team-c2.mp4"><img alt="Watch the Purple Team C2 trailer, 1 minute 36 seconds" src="https://img.shields.io/badge/%E2%96%B6%20Watch%20trailer-1%3A36-7941cc"></a>
+  <a href="docs/C2_DEMO.md"><img alt="C2 Demo — 15 stills, 1 GIF and 3 MP4s" src="https://img.shields.io/badge/C2%20Demo-15%20stills%20%2B%201%20GIF%20%2B%203%20MP4s-blueviolet"></a>
   <a href=".github/workflows/release.yml"><img src="https://img.shields.io/badge/Release-workflow-24292f?logo=githubactions&amp;logoColor=white" alt="Release workflow"></a>
   <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/Tests-CI-2056a8?logo=githubactions&amp;logoColor=white" alt="Test workflow"></a>
   <a href="go.mod"><img alt="Go 1.27.4" src="https://img.shields.io/badge/Go-1.27.4-007d9c?logo=go&amp;logoColor=white"></a>
@@ -15,6 +16,7 @@
   <a href="#why-decentralized-c2">C2 diagrams</a> ·
   <a href="#core-features">Core Features</a> ·
   <a href="#offensive-capabilities">Offensive capabilities</a> ·
+  <a href="#armory">Armory</a> ·
   <a href="#demo">Demo</a> ·
   <a href="#operator-console">Operator Console</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -22,17 +24,19 @@
   <a href="#project-status">Project status</a>
 </p>
 
-**Raccoon's Den** is a decentralized command and control (C2) framework for
-authorized red-team exercises. It combines remote execution, initial access,
-credential access, lateral movement, persistence and defense evasion with
-Active Directory, cloud and Kubernetes assessment tools.
+**What did Red test? What did Blue see?**
 
-The **Rascal** agent handles peer communication and execution. The **Controller**
-brings the mesh, interactive sessions and specialist tools into one console.
-The framework uses Go and Rust and operates without a central team server.
+**Raccoon's Den** is a **Purple Team C2 Framework** for authorized security
+exercises. Red records the activity. Blue compares it with host events and
+alerts. Together they can trace a finding from the exercise plan through
+the MITRE ATT&CK matrix to a shared report.
 
-> 🖼️ **New here?** Open the [illustrated demo](docs/C2_DEMO.md) for a guided
-> tour or browse the [feature overview](docs/FEATURES.md) by screen.
+The framework uses Go and Rust. **Rascal** agents form a peer-to-peer command
+and control network without a central team server. The **Controller** brings
+the map, remote sessions, exercise journal and report editor into one console.
+
+> **[Watch the English trailer](docs/img/purple-team-c2.mp4)** · 1:36 · Full HD<br>
+> [Chapter guide](docs/C2_DEMO.md#purple-team-c2-framework) · [Illustrated demo](docs/C2_DEMO.md) · [Feature overview](docs/FEATURES.md)
 
 <p align="center">
   <a href="docs/C2_DEMO.md"><img src="docs/img/tour.gif" alt="Animated preview of the network map, exercise planner and team chat" width="820"></a>
@@ -121,7 +125,7 @@ still split into separate groups when it loses a critical link or bridge.
 
 | Feature group | Scope |
 | --- | --- |
-| **Transport options** | TCP, WebSocket or both. Optional builds also support Ratatoskr (Yggdrasil overlay) and Gjallarhorn (relay transport). |
+| **Transport options** | TCP, WebSocket or both. Optional builds also support Ratatoskr (Yggdrasil overlay) and Gjallarhorn (relay transport). The console includes a **Guided relay posture** view. |
 | **Name resolution** | Conventional DNS and DNS over HTTPS (DoH). |
 | **Bootstrap and fallback** | Alternative peer discovery sources, dead drops and HTTPS polling. |
 | **Alternative channels** | CDN fronting, Living off Trusted Sites (LoTS) and a Teams log channel. |
@@ -169,7 +173,7 @@ still split into separate groups when it loses a critical link or bridge.
 | **Remote sessions** | Interactive terminals, host profiles, file transfers and a graphical SMB browser. |
 | **Persistence and pivoting** | Cross-platform persistence management, proxying, forwarding and the RaccoonRoute network planner. |
 | **Active Directory** | [AD Breaker](docs/C2_DEMO.md#ad-breaker) visualizes objects, permissions, trusts and policy findings. BOFHound exports directory relationships for BloodHound CE. |
-| **Remote desktop** | A Go RDP client and an in-browser VNC viewer with an in-memory VNC component. The RDP bitmap renderer can omit desktop compositor effects. |
+| **Remote desktop** | The **RDP Viewer** uses a Go client. The in-browser VNC viewer has an in-memory VNC component. The RDP bitmap renderer can omit desktop compositor effects. |
 
 The [offensive capability inventory](#offensive-capabilities) also covers initial
 access, credential access, browser sessions, cloud assessments and evasion.
@@ -226,7 +230,7 @@ source code, optional components and third-party catalog entries.
 | Module | What it covers |
 | --- | --- |
 | **[Initial Access](docs/C2_DEMO.md#initial-access)** | Document-based initial access scenarios, including the ExcelCoon workbook generator, and payload delivery artifacts. |
-| **Social engineering** | A pretext library, replica sign-in pages in **Login Clone**, email phishing and **Teams Phishing** scenarios. |
+| **Social engineering** | **Pretext Designer** provides a scenario library. The framework also covers replica sign-in pages in **Login Clone**, email phishing and **Teams Phishing** scenarios. |
 | **Browser Hooks and Session Rider** | Browser instrumentation, session hijacking and session replay scenarios. |
 | **Browser tunneling** | Browser-based network tunneling and browser profile research. |
 | **Traffic Bender** | Traffic interception, request history, message modification and replay in a web traffic workbench. |
@@ -236,12 +240,24 @@ source code, optional components and third-party catalog entries.
 | Area | What the framework includes |
 | --- | --- |
 | **Kitgen and loaders** | Agent packaging, selectable capability profiles, staged payloads and native loader variants. |
-| **[BOF Designer](docs/C2_DEMO.md#bof-designer)** | A workspace for Beacon Object Files (BOFs) with C templates, an editor, compilation and code checks. The framework also includes object loaders and an armory. |
+| **[BOF Designer](docs/C2_DEMO.md#bof-designer)** | A workspace for Beacon Object Files (BOFs) with C templates, an editor, compilation and code checks. [Armory](#armory) tracks the components. |
 | **[Evasion Profile Builder](docs/C2_DEMO.md#evasion-profile-builder)** | Payload and network profiles, build customization and a review of profile limitations. |
 | **Endpoint evasion** | Process injection, in-memory execution, binary obfuscation, runtime morphing and anti-analysis research. |
 | **Network evasion** | Traffic shaping, protocol mimicry and covert communication channels. |
 | **Persistence** | A cross-platform catalog of persistence mechanisms with status, verification and removal tracking. |
 | **BlueCheck** | Monitoring of flagged agent variants and support for artifact replacement policies. |
+| **Crackcoon** | Optional integration with a separate Transportable Detonation Chamber lab for artifact testing. |
+
+### Armory
+
+Which components ship with the project? **Armory** records the source, format
+and target platform of each entry. A team can distinguish embedded tools from
+local or private collections and external references. The reference catalog
+lists 14 entries in eight categories, including a development template.
+It distributes metadata only.
+
+The [Armory guide](docs/FEATURES.md#armory) breaks down the catalog and explains
+how to tell an inventory entry, a build artifact and an observed event apart.
 
 ### Platform and build coverage
 
@@ -249,7 +265,7 @@ source code, optional components and third-party catalog entries.
 | --- | --- |
 | **Agents** | The project contains Windows, Linux and macOS code. Feature coverage varies by operating system, CPU architecture, build profile and agent implementation. |
 | **BOF support** | The repository includes its own BOF sources and loaders. The Windows loader handles COFF objects. The Linux and macOS loaders depend on cgo and use platform-specific object formats. |
-| **Third-party BOF catalog** | The catalog contains 14 references across eight categories, including one development template. It ships no third-party binaries. |
+| **Third-party BOF catalog** | [Catalog entries](docs/FEATURES.md#armory) describe external projects. Availability and compatibility depend on the actual artifact. |
 | **External services** | Some OSINT, version and reputation features query third-party providers. Data sent to those providers leaves the local engagement environment. |
 
 The [verification record](docs/wiki/Verification-Status.md) distinguishes generated
@@ -261,7 +277,7 @@ explains why a decentralized design cannot guarantee anonymity or uninterrupted 
 | I want to… | Start here |
 | --- | --- |
 | Compare capabilities | [Offensive modules](#offensive-capabilities) · [Platform coverage](#platform-and-build-coverage) · [Team features](#collaboration-and-reporting) |
-| Watch a video | [Lab tour](docs/img/lab-tour.mp4) · [Morph, profiles and peers](docs/img/morph-profiles-and-peers.mp4) · [Chapter index](docs/C2_DEMO.md) |
+| Watch a video | [Purple Team trailer](docs/img/purple-team-c2.mp4) · [Lab tour](docs/img/lab-tour.mp4) · [Morph, profiles and peers](docs/img/morph-profiles-and-peers.mp4) · [Chapter index](docs/C2_DEMO.md) |
 | Understand the design | [Compare topologies](#why-decentralized-c2) · [Process boundaries](#how-it-works) · [Trust model](#trust-model) |
 | Review exercise data | [Engagement records](#engagement-data) · [Collaborative editing](#collaborative-editing) · [Report generation](#report-generation) |
 | Check a claim | [Threat model](docs/THREAT-MODEL.md) · [Verification status](docs/wiki/Verification-Status.md) · [Detection rules](detection/README.md) |
@@ -273,6 +289,7 @@ explains why a decentralized design cannot guarantee anonymity or uninterrupted 
 
 | English video | Length | What you’ll see |
 | --- | --- | --- |
+| [Purple Team C2 Framework](docs/img/purple-team-c2.mp4) | 1:36 | The peer mesh, team workflow, console modules and Armory, followed by a joint review of an example finding. [13 chapters](docs/C2_DEMO.md#purple-team-c2-framework) |
 | [Morph, profiles and peers](docs/img/morph-profiles-and-peers.mp4) | 1:30 | Animated explanations of Morph and the Evasion Profile Builder, followed by a close look at an archived Ratatoskr and Yggdrasil network map. |
 | [Lab tour](docs/img/lab-tour.mp4) | 1:06 | Eleven captioned screenshots from the exercise planner to the final report. |
 
@@ -299,7 +316,8 @@ at that moment, while the audit log preserves a timeline for later review.
 | View | What the screen shows | How to interpret it |
 | --- | --- | --- |
 | [Topology](docs/img/topology-overlay.png) | Peers, connections and network groupings | A missing peer may be disconnected or outside the current view. |
-| [Command palette](docs/img/command-palette.png) | Searchable entries and descriptions | An entry can exist even if the current platform lacks support. |
+| [Commands](docs/img/command-palette.png) and Queue | The command palette and pending work | A queued request alone gives no evidence of completion. |
+| [Loot and Settings](docs/FEATURES.md#console-header) | Sensitive exercise records and console preferences | Review access and redact screenshots before sharing them. |
 | [File browser](docs/img/file-browser.png) | Directory entries and metadata | File names and paths can disclose client information in screenshots. |
 | [Team chat](docs/img/operator-chat.png) | Conversation and current presence | A display name alone cannot establish identity. |
 | [Planner](docs/img/planner.png) | Approved scope, phases and rules | Planned activity belongs in a separate category from recorded events. |
@@ -308,7 +326,8 @@ at that moment, while the audit log preserves a timeline for later review.
 | [ATT&CK matrix](docs/img/attack-matrix.png) | Performed, planned and intelligence-derived techniques | A technique label cannot confirm that a detector fired. |
 | [Audit log](docs/img/audit-log.png) | Actor, peer, time and technique context | Correlate with independent endpoint records. |
 | [Log Explorer](docs/img/log-explorer.png) | Host records and highlighted indicators | Check source, time zone and collection gaps. |
-| [Report editor](docs/img/report-writer.png) | Source, rendered pages and build output | Confirm that the PDF reflects the current draft. |
+| Notepad | The exercise journal and its screenshots | Keep observations and follow-up questions together. |
+| [Report Writer](docs/img/report-writer.png) | Source, rendered pages and build output | Confirm that the PDF reflects the current draft. |
 
 ### Module gallery
 

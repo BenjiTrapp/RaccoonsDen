@@ -31,7 +31,7 @@
 
 ## Polling fallback
 
-`-poll-url <url>`, `-poll-min <dur>` (5s), `-poll-max <dur>` (30s), `-poll-endpoints <csv>`, `-poll-long <dur>` (0 = off). See [Transport and Networking](Transport-and-Networking.md#polling-channel).
+`-poll-url <url>`, `-poll-min <dur>` (5s), `-poll-max <dur>` (30s), `-poll-endpoints <csv>`, `-poll-long <dur>` (0 = off). See [Transport and Networking](Transport-and-Networking.md#polling-channel-pkgpolling).
 
 ## Relay transport (`rly` / `rly+tcp`) — five flags
 
