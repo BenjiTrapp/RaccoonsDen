@@ -140,7 +140,7 @@ exploitation, persistence, defence evasion, command & control.*
 | **BOF Designer** | Author, compile (zig cc, or Entropia `entc` if present) and OPSEC-lint a Beacon Object File in the browser, then deploy it into the Private Armory. Compilation runs on the operator host. |
 | **Evasion** | The Evasion Builder — malleable profiles, environmental keying, transports, live payload builds. |
 | **Guided relay posture** | The four decisions a relay-transport posture is made of — peer, signaling channel, lifetime, preset — each explained *where it is made*, with `pkg/evasion`'s own OPSEC lint beside the two controls that buy it. Renders the launch flags and `kitgen` recipe your answers amount to; it **applies nothing and builds nothing**. The relay path is a **published, signatured** technique, which is why it is never enabled by default. `rly step` in the console walks the same four decisions from the same table in Go, and additionally asks the peer — with one read-only `info` — what transport it came up on. |
-| **Initial Access** | Forced-auth `.xlsx` (ExcelCoon, T1187) plus the RaccShells / RaccDrop offline one-liner generators. Local only; nothing egresses. |
+| **Initial Access** | Thirteen local-only, no-egress delivery builders (`static/graph.gohtml:9410-9423`): ExcelCoon forced-auth `.xlsx` (T1187), LNK, ISO, VHD, ClickOnce/AppDomainManager, VS Code extension, ClickFix designer, BITB designer, Calendar, HTA, Stego, plus the offline RaccShells / RaccDrop one-liner generators. Nothing egresses. |
 | **Intel Feeds** | Threat-intel feed reader with its own encrypted corpus: public advisory/research sources in, *your* keyword matches out. Matching is local; every refresh egresses. |
 | **Login Clone** | Scrape and clone enterprise login pages (Entra / Azure AD) from a company name, domain, URL or tenant GUID. Active probing, egress. |
 | **Persistence** | Catalogue-driven host-persistence lifecycle — install, verify, verify-callback, reconfigure, remove, discover, adopt — run against the selected peer, backed by a real teardown ledger and a per-technique evidence tier (self-reported, paired-with-a-rule, or measured by detonation). Not local: every technique mutates a third-party host. The catalogue holds eleven techniques today — five Linux, three Windows and three macOS (the proxy-library pair on each: a phantom/weak position and a replace-the-genuine-library slot, plus a `vscode-extension-*` row per platform), so all three OS tabs read a populated catalogue. |
@@ -537,10 +537,12 @@ model and rest-gaps up front.
 
 ![Initial Access — the ExcelCoon forced-auth workbook builder with local-only banner](img/initial-access.png)
 
-The **Initial Access** builder assembles delivery artifacts across tabs — **ExcelCoon**
-(a forced-auth `.xlsx` that plants an external linked image so the victim's Excel
-authenticates to your host, `T1187`), **LNK**, **ISO**, **ClickFix**, HTML **Smuggle**,
-and the offline **RaccShells** / **RaccDrop** pages. A banner states plainly that these run
+The **Initial Access** builder assembles delivery artifacts across thirteen tabs
+(`static/graph.gohtml:9410-9423`) — **ExcelCoon** (a forced-auth `.xlsx` that plants
+an external linked image so the victim's Excel authenticates to your host, `T1187`),
+**LNK**, **ISO**, **VHD**, **ClickOnce/AppDomainManager**, **VS Code extension**,
+**ClickFix** designer, **BITB** designer, **Calendar**, **HTA**, **Stego**, and the
+offline **RaccShells** / **RaccDrop** pages. A banner states plainly that these run
 **local only — nothing egresses**, no peer is contacted; capturing the leaked NTLM is a
 separate step with your own listener.
 

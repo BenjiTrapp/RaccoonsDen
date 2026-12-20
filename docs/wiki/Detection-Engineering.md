@@ -6,7 +6,7 @@ The Sigma and YARA rules cover selected behaviors and artifacts. A quiet rule do
 
 ## YARA (static)
 
-The [YARA directory](../../detection/yara/) contains **54 rules in 17 files**. The table describes four files. A match identifies a pattern in an artifact. It takes separate evidence to show that the artifact ran.
+The [YARA directory](../../detection/yara/) contains **54 rules in 17 files**. The table covers all 17 files. A match identifies a pattern in an artifact. It takes separate evidence to show that the artifact ran.
 
 | File | Rules | Detects | Confidence |
 |---|---|---|---|
@@ -14,12 +14,25 @@ The [YARA directory](../../detection/yara/) contains **54 rules in 17 files**. T
 | `yara/mode3_pic_stub.yar` | `rd_mode3_config_marker`, `rd_mode3_pic_stub_heuristic` | Mode-3 PIC stub: LE config marker `53 46 47 43 44 52` + `mov %gs:0x60,%rax` PEB fetch | **LOW** — validated vs a dev-compiled *unpatched* `stub.bin`; 8-byte marker, compiler-dependent; stub runtime itself unverified |
 | `yara/rly_artefact.yar` | `rly_relay_front_end_host`, `rly_credential_api_paths`, `rly_framework_relay_build`, `rly_sibling_kit_narrow_capset` | Gjallarhorn relay transport artefacts: a `-tags relayalt` rascal and the narrow sibling kit. Anchored on the four strings the tag withholds, quoted here as the rules key on them (`relay.teams.microsoft.com`, `/api/authsvc/v1.0/authz/visitor`, `/trap-exp/tokens`, `X-Skypetoken`), measured 1 in a tagged build and **0** untagged. The hostname the transport actually dials is the longer `worldaz.relay.teams.microsoft.com` (`pkg/rlymesh/alloc.go:23`); the rules key on the shorter form it ends with, and both forms measure 0/1 — the long one in the rule file's own header (darwin/arm64), the short one in `scripts/check-profiles.sh` §7b (windows/amd64). The bare `teams.microsoft.com` is **not** an anchor in either place and must not become one: it is present untagged, because `pkg/lots`/`pkg/teamsc2` are the long-shipped Teams channel. The sibling rule keys on the relay strings beside two measured **ABSENCES** (`pkg/rlysibling`, `BeaconDataParse` — both present in *every* ordinary build and dropped by `--capset sleeper`) | **MEDIUM** on the framework rules; the two vendor-string rules are **hunts, not verdicts** — four of six anchors are **Microsoft's own strings**, so a genuine Teams binary, SDK, Electron bundle or browser cache can legitimately carry them. They identify **this implementation**, not the technique. **False-positive rate against real conferencing code is UNMEASURED** |
 | `yara/office_addin_loader.yar` | `office_xll_addin_loader`, `office_cpl_applet_loader`, `regsvr32_shellcode_loader`, `loader_sc_callback_enum_technique` | `loader/sc` shellcode-loader artefacts. Three rules key on the **container**: a small (<512 KB) unsigned DLL-characteristic PE exporting `xlAutoOpen` / `CPlApplet` / `DllRegisterServer` — format-generic, so they fire on any framework's add-in/applet/regsvr32 loader of that shape, and on an `exe` build they fire on nothing. The fourth keys on a **technique**: `callback_enum`'s static `kernel32!EnumUILanguagesW` import — the enumeration callback the OS calls the payload through — and it is also the only rule in this file that matches the `exe` format. Measured on 28 artefacts built from this checkout (seven techniques × four formats, `yara 4.5.8`, darwin/arm64): it fires on all four `callback_enum` formats and on **none** of the other six techniques in any format | **MEDIUM**, and the technique rule is **attribution, not detection** — on a dll/xll/cpl a container rule has already fired, so what it adds is *which* technique. One line of Nim (`GetProcAddress` in place of the static import) deletes its only selector; `--camouflage` does not, because it only appends imports. **False-positive rate against legitimate localisation-aware PEs is UNMEASURED** — no Office on the lab host, a darwin/arm64 build host, no PE corpus in this tree. The behavioural half is `callback_enum_kernel32_callback_windows.yml`, which has never fired; `detection/README.md` carries the tier for both |
+| `yara/bandit_pic_implant.yar` | `bandit_chacha_sha256_flat_blob`, `bandit_pic_peb_and_chacha` | Bandit mini-implant (`bandit-src/`): ChaCha20 constants + SHA-256 round table in a headerless blob; Windows adds a `gs:[0x60]` PEB fetch beside the constants. Measured hit on real blobs (windows-x64 13188 B, linux-x64 12848 B); no stable marker exists by design (offset-based config) | **LOW** — code shape and compiler constants; false negatives expected across toolchains/optimisation levels |
+| `yara/bitb_fake_browser_window.yar` | `bitb_upstream_dom_ids`, `bitb_mrd0x_iframe_window`, `bitb_obfuscated_strings`, `bitb_frameless_apache_injection`, `bitb_structural_fake_address_bar`, `bitb_inlined_cloned_login` | Browser-in-the-Browser lures (`pkg/webweapon/bitb*.go` and the frameless-bitb / mrd0x upstreams): upstream DOM ids, iframe fake address bar, `OBFS<base64>END` string obfuscation, injection of the overlay into a cloned login page | **LOW–HIGH** per rule (id-set rules high, structural/iframe rules medium) — hunt anchors, not alerting rules; renamed ids defeat the id-based rules; static file/body scan only |
+| `yara/browser_hook_overlay.yar` | `RD_BrowserHook_Overlay_Module`, `InPage_Credential_Harvester_ShadowRoot_JS`, `InPage_Credential_Overlay_In_DOM`, `RD_Lure_Live_Credential_Form` | In-page credential overlays (this project's `overlay` hook module, BeEF "pretty theft", WRAITH): module bundle, closed shadow-root credential harvester, overlay prompt in DOM, live credential lure page. Matches HTML/JS bodies and DOM dumps, never the server-side trace | **MEDIUM/LOW** — by design a file/body signature; per-rule honest limits in the file header |
+| `yara/capmod_module_envelope.yar` | `capmod_module_envelope_unsealed`, `capmod_envelope_shape_no_magic`, `capmod_module_executable` | Capability-module plane at-rest artefacts: the operator-signed module envelope (build host / memory image) and the Windows runner's staged `%TEMP%\capmod-<rand>\module.exe` executable; Linux never writes the module to disk | **MEDIUM** — rule 1 is mostly about the operator's machine; rule 2 has the realistic target-side chance; measured in-file |
+| `yara/keyed_shellcode_blob.yar` | `rd_keyed_shellcode_header`, `rd_environmental_keying_recipe_generic` | Environmentally-keyed shellcode (`pkg/shellcode`, T1480.001): this project's recipe header (magic/version/fact names/salt) + ChaCha20-Poly1305 ciphertext, plus a generic hunt for fact names beside high-entropy data. Finds the container, never recovers the payload | **MEDIUM** (own header) / **LOW** (generic hunt) |
+| `yara/nim_loader_hardening.yar` | `nim_loader_indirect_syscall_stub`, `nim_loader_iat_camouflage_spread` | Native Nim loader built with `--loader-indirect-syscalls` / `--loader-iat-camouflage` / `--loader-strobf`: PE with the Hell's/Halo's Gate trampoline shape (`mov r10,rcx` + RIP-relative SSN load/jmp) and the benign-import IAT spread. Paired with `iat_camouflage_ml_evasion.yml` | **MEDIUM/LOW** — compiler-independent trampoline tail may collide with other SysWhispers-style stubs; IAT spread is behavioural-pivot metadata only |
+| `yara/raccdrop_html_smuggling.yar` | `RaccDrop_HTML_Smuggling_Blob_Download`, `RaccDrop_PNG_Pixel_Carrier_Extractor`, `RaccDrop_Remote_PNG_Carrier`, `RaccDrop_Self_Identifying_Manifest`, `RaccDrop_Suspicious_High_Entropy_PNG_Carrier` | RaccDrop landing page and HTML-smuggling chain: decode-and-download JavaScript, PNG pixel-carrier extractor, remote carrier reference, manifest, high-entropy PNG structure. Matches the generated HTML, **not** the payload inside the PNG (compressed in IDAT); identifiers are randomised per build | **MEDIUM/LOW** — structural rules defeated by hand rewrite; behavioural backstop `raccdrop_html_smuggling.yml` |
+| `yara/scgen_darwin_arm64_exec.yar` | `rd_scgen_darwin_arm64_exec_stub`, `rd_scgen_darwin_arm64_execve_shape_hunt` | `pkg/scgen` darwin/arm64 exec stub: 13-instruction AArch64 `execve("/bin/sh", "-c", CMD)` with stack-built argv. Verified against an executed real payload; strict rule keys on the stack-built argv before `mov x16,#59; svc #0x80` | **MEDIUM** (strict) / **LOW** (hunt; FP against real libc unmeasured — dyld shared cache not scanned) |
+| `yara/scgen_darwin_arm64_revtcp.yar` | `RD_SCGen_Darwin_ARM64_ReverseTCP`, `RD_SCGen_Darwin_ARM64_ReverseTCP_Hunt` | `pkg/scgen` darwin/arm64 reverse-TCP shellcode: the 132-byte code block is bit-identical for every listener (only the 16-byte `sockaddr_in` varies). Paired with `macos_reverse_tcp_shell_on_socket.yml` | **HIGH** for this generator's output; any instruction-stream change defeats it |
+| `yara/scgen_linux_revtcp.yar` | `RD_SCGen_Linux_AMD64_ReverseTCP`, `RD_SCGen_Linux_ARM64_ReverseTCP`, `RD_Linux_ReverseTCP_Shape_Hunt` | `pkg/scgen` Linux reverse-TCP shellcode, one rule per architecture (amd64 125-byte / arm64 144-byte code block bit-identical for every listener; a shared hunt rule). Paired with `linux_reverse_tcp_shell_on_socket.yml` | **MEDIUM/HIGH** for this generator's output; instruction-stream changes defeat it |
+| `yara/scwrap_native_containers.yar` | `rd_scwrap_macos_jit_shellcode_container`, `rd_scwrap_macos_dylib_constructor_container`, `rd_scwrap_linux_so_constructor_hunt`, `rd_scwrap_linux_elf_exec_hunt` | `pkg/scwrap` native containers (macOS dylib/Mach-O exec, Linux shared object/ELF exec) carrying raw shellcode: macOS keys on `pthread_jit_write_protect_np`/`mmap`/`mprotect` import sequence; Linux relies on size bounds and `.init_array` and is hunt-only. Verified against executed artefacts; measured 0 FP on 973 system Mach-O and 677 Debian files | **MEDIUM** (macOS container) / **LOW** (Linux hunts) — imports are legitimate APIs; Linux is hunt-only |
+| `yara/uefi_bootkit_esp.yar` | `is_efi_application` (private), `uefi_bootkit_runtime_hook_heuristic`, `esp_bootloader_staging_artifacts` | `bootstage` pre-OS persistence: a foreign UEFI bootloader staged on the EFI System Partition (`\EFI\<vendor>\grubx64.efi` / `BOOTX64.EFI` swap): PE EFI subsystem, runtime-hook heuristic, `.efi.original`/`.rdstage` staging tells | **LOW** — payload-agnostic by design (`bootstage` moves any signed EFI image); tune against baseline shim/grub images |
+| `yara/vscode_extension_builder.yar` | `vscode_extension_builder_activation_body`, `vscode_extension_detached_shell_on_activate` | VS Code extension artefacts from `pkg/vscodeext` (Initial Access ▸ VS Code Ext): the builder's fixed `extension.js` activation body and detached-shell-on-activate. Scans the **installed** extension script on disk; **does not match the `.vsix`** (deflated zip) | **HIGH** against this builder's unmodified output; strings are the builder's own fixed template (cross-deployment IOC) |
 
 ## Sigma (behavioural)
 
-The [Sigma directory](../../detection/sigma/) contains **201 rule documents in 128 files**. A file can contain several documents. The tables group examples by domain. `Level` gives the severity assigned to a rule.
+The [Sigma directory](../../detection/sigma/) contains **201 rule documents in 128 files**. A file can contain several documents. The domain tables below describe 56 of the 128 files; the YARA table above names three more behavioural counterparts, and the appendix lists the remaining 69 so every file in the corpus is accounted for. `Level` gives the severity assigned to a rule.
 
-**The tables cover 56 of the 128 files.** Use the directory for the complete inventory. In a purple team review, record the data source, event time and rule version alongside any alert. A missing event and a collected event without an alert call for different follow-up questions.
+In a purple team review, record the data source, event time and rule version alongside any alert. A missing event and a collected event without an alert call for different follow-up questions.
 
 ### Windows in-memory execution & BOF evasion (`bof-src/`, `pkg/bof`)
 
@@ -101,6 +114,82 @@ The [Sigma directory](../../detection/sigma/) contains **201 rule documents in 1
 | `egress_rotator_provisioning.yml` | `pkg/egress` + `egress` (operator-side rotator) | operator's OWN cloud audit trail: Cloud Run `CreateService` + `SetIamPolicy`→`allUsers` (Azure Container Apps equivalent inline, AWS cross-referenced); multi-region fan-out is correlation-only | medium |
 | `egress_rotator_provisioning_aws.yml` | `pkg/egress` AWS provider + `egress` | AWS CloudTrail: API Gateway `PutIntegration` type=`HTTP_PROXY` (proxy-per-region) / Lambda `CreateFunctionUrlConfig` authType=`NONE` + `AddPermission` InvokeFunctionUrl to `*` (jump-host); multi-region fan-out is correlation-only | medium |
 | `egress_rotator_inbound_cloud_ips.yml` | `pkg/egress` local rotating proxy (victim side) | web/proxy hits on sensitive endpoints from PUBLISHED AWS/GCP/Azure serverless egress ranges; count-distinct-over-window is correlation-only | low |
+
+### Appendix — remaining rule files
+
+These 69 files complete the 128-file Sigma inventory (the other three files outside the domain tables — `macos_reverse_tcp_shell_on_socket.yml`, `linux_reverse_tcp_shell_on_socket.yml` and `raccdrop_html_smuggling.yml` — are named in the YARA table above). `Docs` is the number of YAML documents in the file; `Level` follows the rules in file order. Each entry is a one-line title; see the file and `detection/README.md` for telemetry requirements and honesty caveats.
+
+| File | Docs | Level | Rule / detects |
+|---|---|---|---|
+| `bandit_implant_beacon.yml` | 3 | medium/low/medium | Shell spawned from unbacked memory (Bandit-class PIC implant exec) |
+| `bitb_browser_in_the_browser.yml` | 3 | high/medium/medium | Identity-Provider Login Page Loaded Into a Cross-Origin Frame (Browser-in-the-Browser) |
+| `bloodhound_ldap_collection.yml` | 1 | high | BloodHound / SharpHound Security-Descriptor Collection over LDAP (SD_FLAGS) |
+| `bluecheck_auto_morph.yml` | 1 | medium | BlueCheck Auto-Morph — Implant Self-Replacement and Re-exec In Place |
+| `browser_hook_session_hijack.yml` | 5 | high/medium/medium/low/informational | Page Assembles AES-GCM Sealed Beacons Through WebCrypto (Browser Hook) |
+| `canary_dns_token_resolution.yml` | 1 | medium | Burn-Tripwire (Canary) DNS Token Resolution |
+| `canary_honeytoken_file_access.yml` | 1 | high | Burn-Tripwire (Canary) Honeytoken Decoy File Access |
+| `capmod_memfd_exec_linux.yml` | 1 | high | Repeated Fileless Sidecar Execs From One Parent (Linux) |
+| `capmod_sidecar_execution.yml` | 1 | high | Capability Module Sidecar Staged And Executed From Temp (Windows) |
+| `clickfix_clipboard_run.yml` | 2 | high/high | ClickFix — Command Pasted from Clipboard into the Run Dialog |
+| `clickonce_appdomainmanager.yml` | 3 | medium/medium/high | ClickOnce Deployment Launched Through dfsvc.exe |
+| `clipboard_capture.yml` | 1 | medium | Clipboard Read via CLI Tool by a Non-Interactive Parent (clipboard harvest) |
+| `container_motw_bypass_and_padding.yml` | 3 | medium/medium/low | Mountable Disk Container Attached Shortly After a Browser Download (VHD/ISO Mark-of-the-Web Bypass) |
+| `deaddrop_image_resolver.yml` | 2 | medium/low | Non-Browser Process Repeatedly Fetching the Same Image From a Public Host |
+| `defender_policy_disable_windows.yml` | 2 | high/high | Defender Disabled via Group-Policy Registry Rollout (Windows) |
+| `dll_hijack_probe_and_plant.yml` | 3 | medium/high/high | DLL Hijack Probe — Inert Library Written into a Hijack Position and Resolved |
+| `dpapi_artifact_access_windows.yml` | 1 | high | DPAPI Artifact Access by a Non-System Process (Offline-Decrypt Staging) |
+| `egress_rotator_codespaces_github.yml` | 1 | low | Ephemeral GitHub Codespace Provisioned as Egress Hop (GitHub Audit) |
+| `environmental_keying_and_pic_loaders.yml` | 2 | low/medium | Machine Identity Collected Immediately Before Executable Memory Is Allocated |
+| `esp_bootloader_replacement_linux.yml` | 1 | high | EFI System Partition Bootloader Replacement (Linux, pre-OS-boot persistence) |
+| `etw_trace_session_created_windows.yml` | 2 | low/low | ETW Real-Time Trace Session Created by a Non-System Consumer (host telemetry harvest) |
+| `etwti_proxied_dll_load_windows.yml` | 1 | high | Proxied DLL Load via Thread-Pool jmp-Trampoline (ETW-TI Stack Hiding) |
+| `fileless_keyring_exec_linux.yml` | 1 | medium | Fileless Payload Staging via Kernel Keyring (Linux, add_key/keyctl) |
+| `fileless_otmpfile_exec_linux.yml` | 1 | high | Fileless ELF Execution via O_TMPFILE Anonymous Inode (Linux, memfd-signature bypass) |
+| `forward_mitm_proxy_local.yml` | 1 | medium | Local Forward MITM Proxy with Freshly-Minted Inspection CA |
+| `httpdrop_exfil_linux.yml` | 1 | high | httpdrop / exfil — Raw File PUT to an HTTP(S) Drop (Linux) |
+| `httpdrop_exfil_windows.yml` | 1 | high | httpdrop / exfil — Raw File PUT to an HTTP(S) Drop (Windows) |
+| `impacket_go_toolkit.yml` | 7 | high/critical/high/critical/medium/low/medium | impacket-go Toolkit Execution on an Operator Host |
+| `infostealer_chat_token_access.yml` | 1 | high | Chat/App Session-Token Store Access by a Foreign Process (Infostealer Collection) |
+| `infostealer_crypto_wallet_access.yml` | 1 | high | Crypto-Wallet Store Access by a Non-Wallet Process (Infostealer Collection) |
+| `infostealer_filesweep_burst_archive.yml` | 1 | medium | Sensitive-Document Sweep + In-Memory Burst Archive (Infostealer Collection/Staging) |
+| `internal_spearphish_smtp.yml` | 2 | medium/high | Internal Spear-Phish — SMTP Send from a Non-Mail-Client Process |
+| `io_uring_evasion_linux.yml` | 1 | medium | Syscall-Hook Evasion via io_uring Data Plane (Linux) |
+| `journald_json_stream_read_linux.yml` | 1 | medium | journald JSON Follow-Stream by a Non-Interactive Parent (journalctl telemetry harvest) |
+| `kerberos_relay_capture_windows.yml` | 2 | high/high | Kerberos Relay — On-Target AP-REQ Capture (KrbRelay Coercion + Loopback Intercept) |
+| `latex_engine_shell_escape.yml` | 3 | high/medium/low | LaTeX Engine Spawning a Shell — \write18 Shell Escape |
+| `linux_shell_profile_persistence.yml` | 1 | medium | Linux Shell Profile Persistence — .bashrc/.zshrc Line Append |
+| `linux_shellcode_container_exec.yml` | 1 | medium | Linux Shell Exec from an Anonymous Executable Mapping (Shellcode Container) |
+| `linux_systemd_unit_persistence.yml` | 1 | medium | Linux systemd Persistence — User/System Unit Drop + systemctl enable --now |
+| `lsa_secrets_access.yml` | 1 | high | LSA Secrets & Domain Cached Credential Access (SECURITY\Policy\Secrets + SECURITY\Cache / DCC2) |
+| `macos_dylib_proxy_persistence.yml` | 1 | medium | macOS Dylib Proxying Persistence — Proxy Dylib Written to a Hijack Position (+ Genuine Dylib Renamed Aside) |
+| `macos_shellcode_shell_exec.yml` | 1 | medium | macOS Shell Spawned by Generated Shellcode from Anonymous Executable Memory |
+| `malicious_calendar_invite.yml` | 1 | high | Weaponized Calendar Invite — Spoofed Auto-Processed Meeting Request |
+| `ntlm_capture_only_listener.yml` | 2 | high/medium | NTLM Capture-Only Listener — Authentication Accepted Then Dropped (Hash Harvest) |
+| `outlook_com_automation.yml` | 3 | high/medium/high | Outlook COM Automation by a Non-Outlook Process (Internal Spear-Phish) |
+| `phantom_dll_hollowing.yml` | 3 | high/high/medium | Phantom DLL Hollowing — Image Mapping Whose .text No Longer Matches Disk |
+| `process_parameter_poisoning_windows.yml` | 1 | high | Process Parameter Poisoning (P³) Execution |
+| `process_signature_policy_blockdll.yml` | 2 | medium/high | Process Signature Policy Set on Self (BlockDLL / Non-Microsoft Image Load Refused) |
+| `reflective_memfd_exec.yml` | 1 | high | Fileless ELF Execution via memfd + /proc/self/fd exec (Linux) |
+| `reflective_pe_loader_windows.yml` | 2 | high/low | Reflective PE Load — Execution from Unbacked Private Memory (Windows) |
+| `rpc_enum_named_pipes.yml` | 1 | medium | SMB Named-Pipe RPC Enumeration (SRVSVC / LSARPC / SAMR host reconnaissance) |
+| `sam_nt_api_access.yml` | 1 | high | SAM Hive Credential Access (SYSKEY bootkey read + SAM registry access for NT-hash extraction) |
+| `sleep_mask_page_flip.yml` | 1 | high | Sleep-Mask Memory Encryption (RW↔RX Page-Protection Flip) |
+| `smb_client_access_and_read_windows.yml` | 1 | low | Interactive SMB Client — Share Enumeration + File Read (Stateful smbclient-style) |
+| `smb_client_access_and_write_windows.yml` | 2 | medium/high | Interactive SMB Client — Remote File Write / Delete / Rename (Lateral Tool Transfer) |
+| `teams_external_phishing.yml` | 1 | medium | External Teams Phishing — Group Chat with External User Created then Member Removed |
+| `tls_preload_intercept_linux.yml` | 1 | high | In-Process TLS Interception via LD_PRELOAD Capture Library (Linux) |
+| `unified_log_stream_exec_macos.yml` | 1 | medium | macOS Unified Logging Tail by a Non-Interactive Parent (log stream/show telemetry harvest) |
+| `virtual_disk_share_access.yml` | 1 | medium | Virtual-Disk Image Read Over SMB (Offline Credential Looting) |
+| `vishing_callback_remote_access.yml` | 2 | high/medium | Vishing Callback — Victim-Installed Remote Access Tool |
+| `vnc_bof_reverse_rfb.yml` | 1 | high | Reverse VNC — RFB handshake leaving an internal host |
+| `vnc_bof_x11_capture_linux.yml` | 1 | medium | In-Memory VNC Server BOF — X11 screen capture and XTest injection (Linux) |
+| `vscode_extension_persistence.yml` | 1 | medium | VS Code Extension Persistence — Index-File Slot + Extension Manifest Write (+ Index Deletion Residual) |
+| `watering_hole_browser_hook.yml` | 3 | low/low/informational | Third-Party Script Served Selectively From a Trusted Site (Watering Hole) |
+| `web_crawl_enumeration.yml` | 1 | low | Web Crawl / Spider Enumeration Against an Application |
+| `windows_dll_proxy_persistence.yml` | 1 | medium | Windows DLL Proxying Persistence — Proxy DLL Written to a Hijack Position (+ Genuine DLL Renamed Aside) |
+| `windows_mshta_hta_launcher.yml` | 1 | high | mshta.exe Executing an HTA that Spawns a Command Shell |
+| `windows_potato_impersonation.yml` | 2 | high/low | Potato Token Impersonation — SYSTEM Process Spawned From a Non-SYSTEM Parent (raccoons-den `getsystem`) |
+| `wsl_com_execution_windows.yml` | 2 | medium/medium | WSL Command Execution via LxssUserSession COM (no wsl.exe) |
 
 ## Honesty caveats baked into the rules
 

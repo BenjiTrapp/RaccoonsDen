@@ -8,10 +8,13 @@ runtime evasion to operational burn detection. It complements the prose pages
 [Transport and Networking](Transport-and-Networking.md) with the overall view.
 
 > **Honesty contract.** The diagrams show the *implemented* design. Where a
-> building block has a documented rest-gap (e.g. Sleep-Masking only masks the
-> BOF region, not the Go heap), the labeling of the respective
+> building block has a documented rest-gap, the labeling of the respective
 > feature page and the [OpSec and Honesty Contract](OpSec-and-Honesty-Contract.md)
-> applies — a documented gap is not a shipped capability.
+> applies — a documented gap is not a shipped capability. In particular,
+> sleep-masking (the Ekko-style BOF and the Nim-loader `sleepMask`/`sleepMaskEx`
+> primitive) **only masks a region it is handed** — never the separate Go
+> rascal's runtime image, stacks or heap — and the Nim-loader primitive is
+> compile-verified only, with no resident-payload variant calling it yet.
 
 ---
 
@@ -29,10 +32,10 @@ graph TB
     end
 
     subgraph "Layer 2: Nim-Loader Hardening"
-        IAT[IAT-Camouflage — 19 Decoy-Imports, 5 DLLs, Polymorphic Bitmask]
+        IAT[IAT-Camouflage — 19-entry pool across 5 DLLs, per-build Bitmask]
         SOB[String Obfuscation — XOR-Rolling, no plaintext in .rdata]
         ISC[Indirect Syscalls — Hells+Halos Gate, ntdll-Gadget]
-        SM[Sleep-Masking — RC4 Region-Encryption, PAGE_NOACCESS]
+        SM[Sleep-Masking — RC4 Region-Encryption, PAGE_NOACCESS<br/>region only; compile-verified, no resident caller]
     end
 
     subgraph "Layer 3: Network Evasion"
@@ -41,7 +44,7 @@ graph TB
         GK[Gatekeeper — Knock-Auth + Cover-Site]
         MIM[Polling-Mimicry — Verb-Mix, Browser-Headers]
         TS[Traffic-Shaper — Padding, Jitter, Cover-Traffic]
-        MP[Malleable Profiles — YAML, 4 profiles, Burp-Import]
+        MP[Malleable Profiles — YAML, 13 built-ins, Burp-Import]
     end
 
     subgraph "Layer 4: Runtime-Evasion BOFs"
@@ -85,8 +88,8 @@ graph TB
 flowchart LR
     OP[Operator] -->|kitgen generate| KG[kitgen]
     KG -->|Step 1| SRC[Source Extraction]
-    SRC -->|Step 2| JUNK[Junk-Injection<br/>junk.go + junkcode.go<br/>Platform-Flavored]
-    JUNK -->|Step 3| GARBLE[garble build<br/>-literals -tiny<br/>-seed=random]
+    SRC -->|Step 2| JUNK[Junk-Injection<br/>junk.go + junkcode.go<br/>default on; --no-junk-code opts out]
+    JUNK -->|Step 3| GARBLE[garble build (opt-in --garble)<br/>-tiny -seed=random; -literals only with --garble-literals]
     GARBLE -->|Step 4| MUTATE[Binary-Mutation<br/>PE/ELF Metadata-Cleaner]
     MUTATE -->|Step 5| SIGN[Ed25519-Key<br/>bake in via ldflags]
     SIGN -->|stageless| RASCAL[Go-Rascal Binary]
@@ -118,25 +121,25 @@ flowchart TD
 
 ## 4. Nim-Loader Sleep-Masking Cycle
 
-*Figure — between two active phases the entire Go region is RC4-encrypted and set to PAGE_NOACCESS.*
+*Figure — Nim-loader `sleepMask`/`sleepMaskEx` primitive (compile-verified only): masks only the region it is handed, not the separate Go rascal process.*
 
 ```mermaid
 sequenceDiagram
     participant L as Nim-Loader
-    participant M as Memory Go-Region
+    participant M as Supplied region
     participant K as Kernel
 
-    Note over L,M: Go-Rascal ACTIVE (Mesh, BOFs, Harvest)
-    L->>M: VirtualProtect(RW)
-    L->>M: RC4-Encrypt(entire Go region)
-    L->>M: VirtualProtect(NOACCESS)
-    Note over M: No scannable code/heap/pclntab
-    L->>K: Sleep(interval)
-    Note over L: Timer-Callback / Sleep-Return
-    L->>M: VirtualProtect(RW)
-    L->>M: RC4-Decrypt(entire Go region)
-    L->>M: VirtualProtect(EXECUTE_READ)
-    Note over L,M: Go-Rascal ACTIVE again
+    Note over L,M: L calls sleepMask(region, size, key, ms)<br/>or sleepMaskEx(region, size, key, ms, chunks, wasExecutable)
+    L->>M: maskProtect(region, RW)<br/>(ntdll syscall gadget when -d:indirectSyscalls)
+    L->>M: RC4-Encrypt(supplied region)
+    L->>M: maskProtect(region, PAGE_NOACCESS)
+    Note over M: Region is ciphertext behind no-access<br/>(not the Go runtime image/stacks/heap)
+    L->>K: Sleep(ms) (sleepMaskEx: jittered chunks)
+    Note over L: Wakes
+    L->>M: maskProtect(region, RW)
+    L->>M: RC4-Decrypt(supplied region)
+    L->>M: if wasExecutable: maskProtect(region, PAGE_EXECUTE_READ)
+    Note over L,M: COMPILE-VERIFIED ONLY — no resident-payload variant calls it yet
 ```
 
 ---
@@ -259,7 +262,7 @@ flowchart TD
 
 ## 9. IAT-Camouflage Polymorphism
 
-*Figure — each build gets a different IAT fingerprint via a polymorphic bitmask (524288 combinations).*
+*Figure — each hardened Nim-loader build gets a different IAT fingerprint from a 19-entry pool across 5 DLLs via a per-build bitmask (524288 combinations); kitgen forces at least one symbol per non-kernel DLL group.*
 
 ```mermaid
 flowchart LR
@@ -267,12 +270,16 @@ flowchart LR
         B1K[kernel32<br/>VirtualAlloc CreateProcess<br/>GetTickCount GetACP]
         B1U[user32<br/>GetSystemMetrics GetSysColor<br/>GetCaretBlinkTime]
         B1A[advapi32<br/>GetUserNameA]
+        B1G[gdi32<br/>GetStockObject]
         B1S[shell32<br/>SHGetFileInfoA]
+        B1V[version.dll<br/>GetFileVersionInfoSizeA]
     end
     subgraph "Build 2 Mask 0x5C8E2"
         B2K[kernel32<br/>VirtualAlloc CreateProcess<br/>GetCurrentProcessId GetSystemDefaultLangID]
         B2U[user32<br/>GetDoubleClickTime GetDesktopWindow<br/>GetActiveWindow]
+        B2A[advapi32<br/>RegCloseKey]
         B2G[gdi32<br/>GetStockObject GetDeviceCaps]
+        B2S[shell32<br/>SHGetFolderPathA]
         B2V[version.dll<br/>GetFileVersionInfoSizeA]
     end
     B1K -.->|Each build has<br/>a different IAT fingerprint<br/>524288 combinations| B2K
@@ -293,12 +300,12 @@ flowchart LR
         D4[Syscalls: RIP in ntdll<br/>Indirect via Gadget]
         D5[TLS: Chrome JA3<br/>uTLS-Fingerprint]
         D6[Timing: Log-Normal<br/>human pattern]
-        D7[Sleep: PAGE_NOACCESS<br/>no scannable code]
+        D7[Sleep: BOF sleep-mask masks only<br/>its supplied region; Go runtime untouched;<br/>Nim loader sleepMask compile-verified only]
         D8[Binary-Hash: unique<br/>Junk + Permutation]
     end
     subgraph "Purple-Team detects"
-        P1[56 Sigma-Rules]
-        P2[4 YARA-Rules]
+        P1[201 Sigma documents<br/>in 128 files]
+        P2[54 YARA rules<br/>in 17 files]
         P3["ATT&CK Auto-Tagging"]
         P4[Honesty-Contract<br/>RestGaps per feature]
     end

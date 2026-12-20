@@ -164,33 +164,51 @@ Source of truth: [`bandit-src/README.md`](../../bandit-src/README.md).
 
 ## Ratatoskr overlay transport — provisioning order
 
-Ratatoskr (`-transport ovl`) requires a reachable peering hub before agent kits
-are built. The hub identity must exist before kits are generated because the
-agents bake the hub's peering URI from a dead-drop, and the dead-drop carries
-the hub's public key — which cannot be known until the hub exists.
+Ratatoskr (`-transport ovl` / `ovl+tcp`) requires a reachable peering hub before
+agent kits are deployed. The hub identity must exist first, because any peering a
+kit is pointed at pins the hub's ed25519 public key with `?key=` — and that key
+cannot be known until the hub identity exists.
 
-**Three steps, in this order:**
+**Steps, in this order:**
 
 ```
-# 1. Generate the hub identity and peering URI
-kitgen ovl-identity --out hub-id.key
-#    prints: tls://HUB_IP:443?key=<64-hex>&password=<derived>
-#    keep hub-id.key secret; the peering URI is the only artefact that needs
-#    to be shared, and only with the dead-drop
+# 1. Generate the hub identity and peering URI (-o, --host, --listen; no --out)
+kitgen ovl-identity -o hub-identity.key --host hub.example.com
+#    prints exactly three lines: identity path, hex public key, and the last
+#    line is the pinned peering URI, e.g.
+#      tls://hub.example.com:443?key=<64-hex>
+#    No password is taken or printed: the link password is derived from the PSK
+#    inside the agent, and ?password=/userinfo in --listen are rejected.
+#    --listen defaults to tls://0.0.0.0:443; a wildcard listen needs --host, and
+#    a --host NAME must be publicly resolvable (the agent resolves over DoH only,
+#    with no local-resolver fallback).
+#    Keep hub-identity.key secret; the peering URI is the only artefact to share.
 
-# 2. Start the hub (ratatoskr-hub posture, tls listener on 443)
-rascal -profile ratatoskr-hub -identity hub-id.key -psk "$MESH_PSK" \
-       -ovl-listen tls://0.0.0.0:443
+# 2. Start the hub (ratatoskr-hub = transport ovl+tcp, listener tls://0.0.0.0:443;
+#    needs a kit built with -tags meshalt / --transport ovl or rly)
+rascal -profile ratatoskr-hub -identity hub-identity.key -psk "$MESH_PSK"
 
-# 3. Publish the peering URI as the dead-drop payload; then build kits against it
-#    The kits bootstrap from the drop — they never bake the URI directly
-kitgen generate --profile ratatoskr --deaddrop-http https://… …
+# 3. Seal the hub/peer bootstrap address(es) into a dead drop via the controller
+#    REPL (with MESH_PSK exported), then publish the blob:
+#      deaddrop-encode 24h <multiaddr> [multiaddr…]
+#    It prints the base64 blob plus a LoTS placement snippet. The sealed payload
+#    is encrypted with keyderiv.Key32(psk, "deaddrop"), so publishing it openly
+#    reveals nothing without the PSK. On an overlay-only agent the addresses must
+#    be overlay multiaddrs (psk-derived mesh component); a target kit never bakes
+#    one — -ovl-peer / --ovl-peer is for lab and hub-to-hub links only.
+
+# 4. Build the agent kit. No peering and no dead-drop URL are baked:
+kitgen generate --profile ratatoskr …
+#    (--ratatoskr is shorthand for --transport ovl --profile ratatoskr.)
+#    At launch the rascal takes its dead-drop channel as a RUNTIME flag —
+#    -deaddrop-http <url>, -deaddrop-doh-txt, -deaddrop-gist, -deaddrop-lots,
+#    -deaddrop-chain, -deaddrop-image or -deaddrop-static <blob>.
+#    There is no kitgen --deaddrop-http flag.
 ```
 
-The dead-drop payload is sealed with `keyderiv.Key32(psk, "deaddrop")`, so
-publishing it in the open reveals nothing without the PSK. Kits find the hub at
-first run; if the hub moves, update the drop and any running agent re-fetches it
-on the next `StartResilient` cycle.
+Kits find the hub at first run through the dead-drop cascade; if the hub moves,
+publish a fresh drop and any running agent re-fetches it on the next
+`StartResilient` cycle.
 
 ### When this is the wrong answer
 

@@ -12,7 +12,13 @@ kitgen generate --os <linux|windows|darwin> --arch <amd64|arm64|386|arm> [flags]
 |---|---|---|
 | `--key <b64>` | auto | Ed25519 operator public key(s); comma-separated for multi-operator. Ignored for `--mode staged` |
 | `--mode <stageless\|staged\|nim-loader\|shellcode>` | stageless | Deployment artifact (see [Deployment Modes](Deployment-Modes.md)) |
+| `--capset <full\|standard\|minimal\|sleeper>` | full | Capability profile: scopes what the implant can **do** (see `kitgen profiles`). Distinct from `--profile`, which shapes evasion |
+| `--caps <a,b,c>` | — | Explicit capability allowlist instead of `--capset` (profile becomes `custom`) |
 | `--payload-url` / `--key-url` / `--argv0` | "" | staged-mode object URLs + launched process name |
+| `--profile <name\|file.yaml>` | `teams-stealth` | Bake a malleable-C2 profile (HTTP identity, beacon cadence, disguise, keying) into `main.profileDefaultB64`. Accepts a built-in **name** or a YAML path; `--profile none` bakes nothing. Validated + linted at build; rest-gaps for the target are printed. Stageless only; an on-target `-profile` overrides it. `--mode staged` ignores it |
+| `--kdf-salt <salt>` | public default | Deployment-unique key-derivation salt (defeats argon2id tables precomputed for the public default). Not secret, but **every artifact of one engagement phase must use the same salt** |
+| `--teams-poll <dur>` | "" | Bake the covert Teams-log poll interval (e.g. `2s`), so the rascal reads PSK-sealed commands from Teams' local log with no on-target flag. Windows-only at runtime; stageless only. Pair with `controller teams-inject` |
+| `--canary` + `--canary-*` | off | Burn tripwires: the running rascal self-detects analysis and raises a sealed alarm on the mesh. Bare `--canary` arms the sandbox + debugger checks; refine with `--canary-react <notify\|morph\|scrub\|all>`, `--canary-interval <sec>` (default 300), `--canary-sandbox`, `--canary-debugger`, `--canary-doh`, `--canary-out-of-scope` (needs a keyed `--profile`), `--canary-honeyfile <path>`, `--canary-dns <fqdn>`, `--canary-http <url>`. Stageless/nim-loader only |
 | `--loader-disguise <name>` | teams | nim-loader: on-disk disguise (teams/onedrive/chrome/edge/slack/zoom/**adobe/java/sevenzip/firewall/vpn**/ipv4/json — the last five mirror common installer/updater binaries for wrapper mode) |
 | `--loader-key <s>` / `--loader-sidecar` | project key / embed | nim-loader: RC4 key (obfuscation, not confidentiality — ships in the loader; also exposed in the web Builder); ship the disguised blob as a sidecar instead of embedding it |
 | `--loader-proc-name <name>` | profile's | nim-loader: override the dropped rascal-image name (default: the disguise profile's, e.g. `Update.exe`) |
@@ -32,9 +38,11 @@ kitgen generate --os <linux|windows|darwin> --arch <amd64|arm64|386|arm> [flags]
 | `--loader-indirect-syscalls` | false | nim-loader: route the loader's **own** sleep-mask `Virtual*` via an ntdll syscall gadget (Hell's/Halo's Gate) — **compile-verified only** |
 | `--out <path>` | `rascal`/`stub-<os>-<arch>` | Output path |
 | `--variants <n>` | 1 | Build N distinct-hash variants (`-v1…-vN`) for morphing |
-| `--mutate` | false | Post-build metadata strip |
-| `--garble` | false | Compile through **garble** (`-literals -tiny -seed=random`): obfuscate symbol names + string literals, drop line tables. Needs `garble` on the build host — **honest error if absent** (no silent plain build). Applies to stageless/staged/nim-loader |
-| `--junk-code` | false | Generate + compile a fresh `pkg/buildtag/junkcode.go`: 3–6 random control-flow junk functions retained past linker dead-code elimination, guarded by an ldflags-keyed opaque predicate so **each build's `.text`/basic-blocks differ** while the junk never runs. Identifiers/constants are **styled for the selected target OS** (`flavorFor`: snake_case+octal on linux, CamelCase+mach/kqueue on darwin, Hungarian+mask/handle on windows; all `int32`-safe). Complements `--garble` (which rewrites *real* symbols/literals) by adding distinct *dead* code. Applies to any Go target (stageless/staged/nim-loader rascal) |
+| `--mutate[=<goal>]` | off | Post-build metadata pass. `--mutate` and `--mutate=fingerprint` strip toolchain/build metadata to defeat hash and signature **matching** (Go build ID, timestamps, section names, debug paths, PE Rich header, ELF section table); `--mutate=conform` (also `=conformity`) aims at header-anomaly hunting and static ML instead (correct PE checksum, plausible build date, kept section names/ELF section table). The two goals disagree — measured, `=fingerprint` leaves a Go binary unique on 4 properties vs 0 for `=conform` against 171 System32 PEs, and `=fingerprint` raised one static-AI score. No-op on darwin |
+| `--garble` | false | Compile through **garble** (`-tiny -seed=random`): rename packages/funcs/vars and drop line tables. **String literals stay plaintext** unless you also pass `--garble-literals`. Needs `garble` on the build host — **honest error if absent** (no silent plain build). Applies to stageless/staged/nim-loader. Measured expensive against a static classifier (EMBER2024 0.088→0.848 on a rascal build) — pick it for symbol/attribution defeat, not for an ML score |
+| `--garble-literals` | false | Additionally obfuscate string literals (`-literals`). Removes residual Win32 API-name strings but measured ~2.6× image size; not encryption and not every literal (garble skips <8 B and >2 KiB, and cannot touch `const` declarations) |
+| `--junk-code` / `--no-junk-code` | **on** | Control-flow junk **plus** Windows IAT camouflage, ON BY DEFAULT: without it two builds differ by ~59 bytes (Go's build ID) because the data-global half is eliminated by the linker. Generates + compiles a fresh `pkg/buildtag/junkcode.go` with 3–6 random junk functions retained past linker DCE, guarded by an ldflags-keyed opaque predicate, so **each build's `.text`/basic-blocks differ** while the junk never runs. Identifiers/constants are **styled for the target OS** (`flavorFor`: snake_case+octal on linux, CamelCase+mach/kqueue on darwin, Hungarian+mask/handle on windows; all `int32`-safe). `--junk-code` is still accepted and still means on; `--no-junk-code` is the off switch |
+| `--iat-camouflage <n\|off>` | random 96–133 | Sizes the benign imports `--junk-code` adds on Windows (a count, or `off`). Above the plateau both ML models get worse again, so more is not better; random per build because a constant import set is itself a signature. **Cost:** the image then load-time-depends on user32/gdi32/ole32/oleaut32/shlwapi/shell32/version/winmm/comdlg32/advapi32 — in-box on desktop/Server Core, but a trimmed install (Nano Server) may not start at all, and an analyst sees GUI imports a headless implant never calls |
 | `--app-bundle` | false | **darwin only**: also wrap the rascal in a macOS `.app` bundle (mac-10). Rejected off darwin |
 | `--app-name <name>` | output stem | `.app` display/bundle name |
 | `--bundle-id <id>` | `com.example.<name>` | `CFBundleIdentifier` (override to blend in — a default-id warning is printed) |
@@ -69,21 +77,21 @@ Supported platforms: linux amd64/arm64/386/arm, darwin amd64/arm64, windows amd6
 | Capability | What it does | Status |
 |---|---|---|
 | **Permutation** (always on) | Per-build `-ldflags -X …Stamp=<hex>` + generated `pkg/buildtag/junk.go` (4–8 random globals, **OS-idiomatically styled via `flavorFor(goos)`**) → shifts `.data`/`.bss`, distinct hash per build | **Verified** (`buildtag/tag_test.go`) |
-| **Control-flow junk code (`--junk-code`)** | On top of Permutation's *data-layout* shift, generates `pkg/buildtag/junkcode.go` with 3–6 random junk functions (a loop + `if/else` + multi-arm `switch`, random **OS-idiomatic** locals/constants via `flavorFor(goos)`) whose addresses are taken by a package-level `_junkSink` (survives linker DCE) and called from an `init()` behind an **opaque-false predicate keyed on the ldflags `Stamp`** — so real basic blocks / call-graph nodes land in `.text` **without ever executing**. Defeats naive whole-`.text` hashing and simple CFG/basic-block signatures | **Verified** (`buildtag/tag_test.go`: parse-validity + per-build uniqueness; in-tree rascal build). **Honest scope:** source-level insertion into buildtag's own unit, **not** instruction-level flattening interleaved inside the rascal's real functions (Go's `gc` exposes no CFG-flattening pass); a data-flow-aware analyzer can still isolate the junk as a never-taken, side-effect-free component |
-| **Symbol/literal obfuscation (`--garble`)** | Compiles the target through [garble](https://github.com/burrowers/garble) (`-literals -tiny -seed=random`): renames packages/funcs/vars, encrypts string literals, drops line tables; `-seed=random` re-obfuscates each build. Drives kitgen's **own embedded toolchain** (PATH-shimmed), so the target Go version stays fixed. Requires `garble` on the build host — kitgen errors honestly (no silent plain-`go build` fallback). Applies to stageless/staged/nim-loader (the embedded rascal) | **Verified structurally** (host build → far fewer clear symbols; `-tiny` drops runtime file/line info — a documented tradeoff). Not runtime-detonated by kitgen |
+| **Control-flow junk code (`--junk-code`, ON by default)** | On top of Permutation's *data-layout* shift, generates `pkg/buildtag/junkcode.go` with 3–6 random junk functions (a loop + `if/else` + multi-arm `switch`, random **OS-idiomatic** locals/constants via `flavorFor(goos)`) whose addresses are taken by a package-level `_junkSink` (survives linker DCE) and called from an `init()` behind an **opaque-false predicate keyed on the ldflags `Stamp`** — so real basic blocks / call-graph nodes land in `.text` **without ever executing**. On Windows it also adds benign import-table entries (`--iat-camouflage <n\|off>`, default random 96–133, `off` to decline) so a static-PE ML classifier does not see a kernel32-only import table. Defeats naive whole-`.text` hashing and simple CFG/basic-block signatures. Disable with `--no-junk-code` | **Verified** (`buildtag/tag_test.go`: parse-validity + per-build uniqueness; in-tree rascal build). **Honest scope:** source-level insertion into buildtag's own unit, **not** instruction-level flattening interleaved inside the rascal's real functions (Go's `gc` exposes no CFG-flattening pass); a data-flow-aware analyzer can still isolate the junk as a never-taken, side-effect-free component |
+| **Symbol/literal obfuscation (`--garble` / `--garble-literals`)** | Compiles the target through [garble](https://github.com/burrowers/garble) (`-tiny -seed=random`): renames packages/funcs/vars, drops line tables; `-seed=random` re-obfuscates each build. **String literals stay plaintext** unless `--garble-literals` (`-literals`) is passed separately — that removes residual Win32 API-name strings but costs ~2.6× image size and garble skips <8 B / >2 KiB literals and all `const`s. Drives kitgen's **own embedded toolchain** (PATH-shimmed), so the target Go version stays fixed. Requires `garble` on the build host — kitgen errors honestly (no silent plain-`go build` fallback). Applies to stageless/staged/nim-loader (the embedded rascal). Measured expensive against a static classifier (EMBER2024 0.088→0.848 on a rascal build) | **Verified structurally** (host build → far fewer clear symbols; `-tiny` drops runtime file/line info — a documented tradeoff). Not runtime-detonated by kitgen |
 | **Variants** | `--variants N` builds N distinct-hash binaries, each re-permuted | Verified |
-| **Metadata cleaner (`--mutate`)** | Strips Go build ID, PE TimeDateStamp/CheckSum/Rich-header/section-names/Debug+PDB; ELF build-id notes, `.symtab`/`.strtab`/`.comment`/`.debug*` (when not in PT_LOAD); zeroes the section-header table | **Verified structurally** (re-parse assertions); **rest-gap:** not execution-tested on the dev host; Mach-O = no-op |
+| **Metadata cleaner (`--mutate[=fingerprint\|conform]`)** | Two disagreeing goals. `=fingerprint` (bare `--mutate`, default): strips Go build ID, PE TimeDateStamp/CheckSum/Rich-header/section-names/Debug+PDB; ELF build-id notes, `.symtab`/`.strtab`/`.comment`/`.debug*` (when not in PT_LOAD); zeroes the section-header table. `=conform` (`=conformity`): correct PE checksum, plausible build date, kept section names/ELF section table — targets header-anomaly hunting and static ML instead of signature matching | **Verified structurally** (re-parse assertions); measured `=fingerprint` leaves a Go binary unique on 4 properties vs 0 for `=conform` against 171 System32 PEs, and `=fingerprint` raised one static-AI score. **rest-gap:** not execution-tested on the dev host; Mach-O = no-op |
 | **Runtime morphing** | `morph` / `morph-sign`: Ed25519-verify a variant against the baked pubkey, then in-place `syscall.Exec` | **Done (unix)**; **Windows in-place swap = rest-gap** |
 | **Signing / keygen** | `kitgen keygen` → Ed25519 keypair (public embeds in rascal; private is the operator secret) | Verified |
 | **Loader hardening (`--loader-harden` / `--loader-strobf` / `--loader-iat-camouflage` / `--loader-indirect-syscalls`)** | Build-time ML-metadata + syscall hardening for the **nim-loader PE only** (not the rascal): XOR string-obfuscation (no plaintext `.rdata`), IAT camouflage with per-build random benign-import spread across 5 DLLs (defeats static-PE ML classifiers by design), and indirect syscalls (Hell's/Halo's Gate) on the loader's own sleep-mask. Adapted from [NimSyscallPacker](https://github.com/S3cur3Th1sSh1t/NimSyscallPacker) (BSD-3) + [msecops ML-evasion](https://msecops.de/blog/posts/ml-evasion/). Also carried in a profile's `loader:` block and the web Builder's *Loader Hardening* section | **strobf + IAT camouflage: verified** (0 plaintext leaks; 5-DLL spread + mask polymorphism via objdump; paired YARA `nim_loader_hardening.yar` fires on the hardened build, not the plain one). **Indirect syscalls: compile-verified only** — never detonated against a live EDR |
 
 ### Per-build polymorphism: two independent layers
 
-kitgen fingerprint-shifts every build across **two orthogonal axes**, so two kits from the same source never share a hash and — with `--junk-code` — never share a `.text`:
+kitgen fingerprint-shifts every build across **two orthogonal axes**, so two kits from the same source never share a hash and — with junk code (the default) — never share a `.text`:
 
-1. **Data-layout entropy (always on, `buildtag.Permute`).** A random `Stamp` is injected via `-ldflags -X internal/sync-mesh/pkg/buildtag.Stamp=<hex>`, and a generated `pkg/buildtag/junk.go` adds 4–8 random package-level globals. This reshuffles `.data`/`.bss` and changes the whole-file hash, but the **code section is byte-identical** across builds — a `.text` hash or a basic-block/CFG signature still matches.
+1. **Data-layout entropy (always on, `buildtag.Permute`).** A random `Stamp` is injected via `-ldflags -X internal/sync-mesh/pkg/buildtag.Stamp=<hex>`, and a generated `pkg/buildtag/junk.go` adds 4–8 random package-level globals. This reshuffles `.data`/`.bss` and changes the whole-file hash, but on its own the **code section is byte-identical** across builds — measured, two builds differing only here differ by ~59 bytes (Go's build ID), because the unused globals are eliminated by the linker. That is why the second axis is **on by default**.
 
-2. **Control-flow entropy (opt-in, `--junk-code` → `buildtag.InjectJunkCode`).** A fresh `pkg/buildtag/junkcode.go` is emitted with 3–6 junk functions, each a randomized-but-always-valid body (a `for` loop doing overflow-safe arithmetic, an `if/else`, and a multi-arm `switch` where every path returns). Random iteration counts, moduli, and constants mean **every build compiles to different basic blocks and a different call graph** in `.text`.
+2. **Control-flow entropy (on by default, `--no-junk-code` opts out; `buildtag.InjectJunkCode`).** A fresh `pkg/buildtag/junkcode.go` is emitted with 3–6 junk functions, each a randomized-but-always-valid body (a `for` loop doing overflow-safe arithmetic, an `if/else`, and a multi-arm `switch` where every path returns). Random iteration counts, moduli, and constants mean **every build compiles to different basic blocks and a different call graph** in `.text`. On Windows the same default path also adds benign import-table entries via `--iat-camouflage <n|off>` (random 96–133 per build; `off` declines). `--junk-code` is still accepted and still means on.
 
 **OS-idiomatic styling (`flavorFor(goos)`).** Both layers are styled for the **selected target `GOOS`**, so the dead code reads like idiomatic platform Go rather than one template shared by every build — a `junkFlavor` picks the identifier casing, the arithmetic operators, and the *shape* of the integer constants per OS:
 
@@ -124,11 +132,11 @@ graph TD
     style S fill:#33415c,color:#fff
 ```
 
-**Honest scope (rest-gap).** This is *source-level* junk-code insertion into buildtag's own compilation unit — it does **not** interleave junk instructions inside the rascal's real functions or flatten their control flow (Go's `gc` compiler exposes no control-flow-flattening pass, unlike an LLVM-obfuscator toolchain). It defeats naive whole-`.text` hashing and simplistic CFG/basic-block matching, but a data-flow-aware analyzer can still isolate `junkcode.go`'s output as a self-contained, never-taken, side-effect-free island and factor it out. Pair with `--garble` (which rewrites the *real* symbols/literals) for both axes at once. Verified by `pkg/buildtag/tag_test.go` (the generated file always parses; two injections differ; each `GOOS` carries its own idiomatic op/locals with no other OS's tokens leaking and no constant over `int32`) plus an in-tree `CGO_ENABLED=0 go build ./rascal/` and a cross-arch `GOOS=… GOARCH=386/arm` compile of each flavor's output.
+**Honest scope (rest-gap).** This is *source-level* junk-code insertion into buildtag's own compilation unit — it does **not** interleave junk instructions inside the rascal's real functions or flatten their control flow (Go's `gc` compiler exposes no control-flow-flattening pass, unlike an LLVM-obfuscator toolchain). It defeats naive whole-`.text` hashing and simplistic CFG/basic-block matching, but a data-flow-aware analyzer can still isolate `junkcode.go`'s output as a self-contained, never-taken, side-effect-free island and factor it out. Pair with `--garble` (which rewrites the *real* symbols; add `--garble-literals` for the literals) for both axes at once. Verified by `pkg/buildtag/tag_test.go` (the generated file always parses; two injections differ; each `GOOS` carries its own idiomatic op/locals with no other OS's tokens leaking and no constant over `int32`) plus an in-tree `CGO_ENABLED=0 go build ./rascal/` and a cross-arch `GOOS=… GOARCH=386/arm` compile of each flavor's output.
 
 ## `pkg/evasion` — the profile framework
 
-A `Profile` = Launch / Disguise / Telemetry / Runtime / Keying / Network / Loader configs, serializable to **JSON** (`Encode`/`DecodeProfile`) **and YAML** (`EncodeYAML`/`DecodeProfileYAML` — the malleable-C2 DSL, ADV-6; every field carries matching `json:`/`yaml:` tags so a profile round-trips identically through either codec). Built-in ladder: `minimal` → `standard` → `stealth` → `stealth-max`.
+A `Profile` = Launch / Disguise / Telemetry / Runtime / Keying / Network / Loader configs, serializable to **JSON** (`Encode`/`DecodeProfile`) **and YAML** (`EncodeYAML`/`DecodeProfileYAML` — the malleable-C2 DSL, ADV-6; every field carries matching `json:`/`yaml:` tags so a profile round-trips identically through either codec). **Thirteen built-ins** (`pkg/evasion/profiles.go`): the posture ladder `minimal` → `standard` → `stealth` → `stealth-max`; five cover profiles `teams-stealth` (the `kitgen generate` default), `onedrive-stealth`, `edge-stealth`, `slack-stealth`, `zoom-stealth`; and four transport profiles `ratatoskr` / `ratatoskr-hub` (QUIC overlay) and `gjallarhorn-burst` / `gjallarhorn-hub` (relay). The relay profiles are deliberately **not** on the ladder and are not reachable from any shorthand — see [`--transport`](#kitgen-generate).
 
 ### Malleable-C2 profile (`rascal -profile <file.yaml>`, ADV-6)
 
@@ -138,13 +146,13 @@ The three HTTP-identity knobs — `network.user_agent`, `network.tls_hello`, `ne
 
 This exists for a detection reason, not convenience: **a fixed unique-looking header value is a worse IOC than the header being absent.** Several real products send a header that is different on every call (Microsoft Graph's optional `client-request-id`; plenty of SDKs send a per-call trace id). Filling such a header with a constant means every beacon in the estate sends the *same* unique-looking value forever — a perfect correlator across hosts and across time. A missing optional header is unremarkable. `NetworkConfig.Lint()` therefore **warns** on a hard-coded GUID, bearer/basic/token value, or long opaque key, while `application/json`, `en-US,en;q=0.9`, `true`, `SDK-Version=Graph-go-2.0` and any `{{…}}` value stay clean.
 
-**What the nine built-in cover profiles actually send, and why seven send nothing.** Only documented headers ship, because an invented header is a signature rather than a disguise:
+**What the built-in profiles actually send, and why eleven of thirteen send nothing.** Only documented headers ship, because an invented header is a signature rather than a disguise:
 
 | profile | `headers` | why |
 |---|---|---|
 | `onedrive-stealth` | `Accept: application/json`, `client-request-id: {{uuid}}`, `return-client-request-id: true` | Microsoft Graph **documents** both optional request headers; the id is a placeholder so it is fresh per request |
 | `slack-stealth` | `Accept: application/json` | Slack's Web API returns JSON — a client asking for anything else is the anomaly |
-| the other seven | **none, and the source says why** | Zoom's client protocol and Edge's Omaha updater headers are not publicly documented, and a GA4 `collect` beacon sends none of its own. The mimicry defaults still produce a coherent request |
+| the other eleven | **none, and the source says why** | Zoom's client protocol and Edge's Omaha updater headers are not publicly documented, and a GA4 `collect` beacon sends none of its own. The mimicry defaults still produce a coherent request |
 
 Both header-carrying profiles also **name what they deliberately omit**, because the omissions are the interesting part: `Authorization: Bearer …` (required by both real APIs — a baked fake is a static signature *and* a guaranteed 401 pattern no genuine client produces), and **`X-Slack-Req-Id`**, which is a **response** header Slack sends *back* — putting it on a request would be backwards and a tell of its own. Paired detection: `detection/sigma/cover_profile_product_headers.yml`. Examples ([`examples/profiles/`](../../examples/profiles/)): [`firefox-cdn.yaml`](../../examples/profiles/firefox-cdn.yaml) (Firefox-behind-CDN), [`onedrive-sync.yaml`](../../examples/profiles/onedrive-sync.yaml) (Edge/OneDrive sync cover), [`slack-desktop.yaml`](../../examples/profiles/slack-desktop.yaml) (Slack/Electron chatty short-poll), [`zoom-lowslow.yaml`](../../examples/profiles/zoom-lowslow.yaml) (Zoom cover, low-and-slow long-poll). All decode + lint clean and are ready to `--profile` (or edit as starting points).
 
@@ -517,11 +525,11 @@ is called BYO for that reason. `pkg/scgen` is the missing half.
 
 | target | payloads | verification |
 |---|---|---|
-| `darwin/arm64` | `exec` | **executed** — the stub exec'd `/bin/sh -c`, the command's exit code came back through a harness and the file it was told to write appeared on disk |
+| `darwin/arm64` | `exec`, `reverse-tcp` | **executed** — `exec`: the stub exec'd `/bin/sh -c`, the exit code came back through a harness and the marker file appeared on disk. `reverse-tcp`: a real listener accepted the connection, a command went down the socket and its output came back — and with no listener the payload exits 1 without spawning a shell |
+| `linux/amd64` | `exec`, `reverse-tcp` | **executed** — `exec`: on a Debian 12 x86_64 VM, the stub exec'd `/bin/sh -c` from an ELF and from an `LD_PRELOAD` `.so`; the generated wrapper was also built natively there with gcc 12.2 and re-run. `reverse-tcp`: all 125 bytes match clang's assembler and returned a shell over a real socket — but under **QEMU user emulation** in an amd64 container on an arm64 host, not a native kernel |
+| `linux/arm64` | `exec`, `reverse-tcp` | **executed** — in a native `debian:bookworm-slim` `--platform linux/arm64` container: `exec` returned exit 21 and wrote the marker; `reverse-tcp` delivered a shell answering `id` with `uid=0` |
 
-That table is deliberately one row long. A catalogue listing targets whose stubs
-are "planned" is what makes a generator untrustworthy, because every entry then
-has to be checked before use.
+Every `Target` carries its verification tier verbatim in `Targets()`, and every `Spec` missing `Payload` defaults to `exec`. That table is deliberately three rows: a catalogue listing targets whose stubs are "planned" is what makes a generator untrustworthy, because every entry then has to be checked before use.
 
 ### Why Windows is not in that table
 
@@ -548,12 +556,12 @@ comparisons are known-answer tests. The complete 66-byte payload for the command
 Checking an encoder against the same field tables it was written from proves
 nothing, which is why the reference comes from a different tool.
 
-### The exec payload
+### The exec payload (darwin/arm64)
 
 Thirteen instructions that build an argv on the stack and call
 `execve("/bin/sh", {"/bin/sh", "-c", CMD, NULL}, NULL)`. Every pointer is formed
 with `ADR`, so there is no absolute address and no relocation: the bytes run
-wherever they are mapped.
+wherever they are mapped. (Linux poses the same job in the amd64/arm64 encodings with their own syscall numbers and trap instructions; the payloads are separate stubs, not flags on one.)
 
 ```
 adr  x0, +52            ; x0 = "/bin/sh"
@@ -576,43 +584,76 @@ means parsing it into argv, and a stub doing its own word-splitting would
 disagree with the operator's shell about quoting in ways nobody discovers until
 it matters.
 
+### The reverse-tcp payload
+
+A separate stub per target: `socket` → `connect` → `dup`/`dup3` all three standard
+descriptors onto the socket → `execve("/bin/sh", {"/bin/sh", NULL}, NULL)`.
+`LHost` must be a literal IPv4 address (the stub embeds four bytes of `sockaddr_in`
+and has no resolver; a hostname is refused rather than resolved at generate time),
+and `connect`'s return value is checked: with nothing listening the payload
+exits 1 **without** spawning a shell. The code block is bit-identical for every
+listener — only the trailing 16-byte `sockaddr_in` changes — which is what makes
+the paired YARA rules robust across infrastructure. arm64 Linux uses `dup3`
+(no `dup2` in the generic table) with flags `0`; a stray `O_CLOEXEC` would close the
+shell's stdio at exec.
+
 ### Rest-gaps, which travel with every generated payload
 
-- **It spawns a shell.** `/bin/sh -c` puts the whole command line in front of
-  anything watching process creation. This is a payload for getting code
-  running, not for staying unnoticed.
-- **No NULL-free form.** The embedded strings are NUL-terminated and the `MOVZ`
-  immediates contain zero bytes. Bad bytes are REPORTED with their offsets;
-  nothing is rewritten, because avoiding a byte needs an encoder with a decoder
-  stub and there is none here.
-- **No fork.** `execve` replaces the calling process, so a loader does not
-  survive to clean up or report back.
-- **arm64 only.** The same payload on `darwin/amd64` needs the `0x2000000`
-  syscall class bit and a different encoding. It is not generated, and it is not
-  quietly substituted either.
+Every `Result.RestGaps` names what that stub does *not* do; the shared core:
+
+- **It spawns a shell.** `/bin/sh -c` (exec) or a fresh `/bin/sh` with stdio on a
+  socket (reverse-tcp) puts the entire behaviour in front of process-creation and
+  egress telemetry. This is a payload for getting code running, not for staying
+  unnoticed.
+- **No NULL-free form.** Embedded strings are NUL-terminated, MOV immediates carry
+  zero bytes, and `sockaddr_in` contains zeros by construction. Bad bytes are
+  REPORTED with their offsets; nothing is rewritten, because avoiding a byte needs
+  an encoder with a decoder stub and there is none here.
+- **No fork.** `execve` replaces the calling process, so a loader does not survive
+  to clean up or report back.
+- **No cover for the other architectures.** Only the three targets above exist:
+  `darwin/amd64` needs the `0x2000000` syscall class bit and a different encoding;
+  Windows has no stable syscall numbers (see above); reverse-tcp is **IPv4 only**
+  (`AF_INET6` would need a 28-byte `sockaddr_in6` and a different socket family).
+  None is quietly substituted.
+- **reverse-tcp extras:** one `connect`, **no retry/sleep/jitter** — listener down
+  at connect time means exit 1; **cleartext**, no TLS or listener authentication;
+  the **listener address is in the bytes** (recovering the artifact recovers the
+  infrastructure).
 - **No anti-analysis.** `"/bin/sh"` sits in the bytes as plain ASCII — which is
-  exactly what the paired YARA rule anchors on.
+  exactly what the paired YARA rules anchor on.
 
 ### The paired detection, and what it is worth
 
-Two arms, because the first one is fragile by nature:
+Three YARA arms, because byte rules are fragile by nature:
 
-**`detection/yara/scgen_darwin_arm64_exec.yar`** anchors on the 40 fixed code
-bytes — the stack-built argv immediately followed by the execve trap. Measured:
-**0 hits across /bin and /usr/bin (964 files)**, and it **MISSES the payload
-after a single four-bit register change**. `pkg/fritter` exists to make that
-change. A signature on generated bytes is a tripwire for the lazy case.
+- **`detection/yara/scgen_darwin_arm64_exec.yar`** anchors on the 40 fixed code
+  bytes — the stack-built argv immediately followed by the execve trap. Measured:
+  **0 hits across /bin and /usr/bin (964 files)**, and it **MISSES the payload
+  after a single four-bit register change**. `pkg/fritter` exists to make that
+  change. A signature on generated bytes is a tripwire for the lazy case.
+- **`detection/yara/scgen_darwin_arm64_revtcp.yar`** keys on the bit-identical
+  132-byte code block (not the mutable `sockaddr_in`), so it catches the payload
+  whatever IP/port it dials.
+- **`detection/yara/scgen_linux_revtcp.yar`** carries **two** rules — one per
+  architecture — because Linux syscall numbers and instruction sets are unrelated
+  (`socket` 41 amd64 vs 198 arm64; `dup2` vs `dup3`; `syscall` vs `svc #0`). Each
+  anchors on a bit-identical code block (125 B amd64, 144 B arm64).
 
-One prediction in that rule is explicitly UNMEASURED: the broad hunt companion
-was expected to false-positive on libc's own execve stub and did not, because on
-current macOS libc lives in the dyld shared cache rather than in those files. Its
-false-positive rate against real libc code is unknown, not low.
+Both reverse-tcp rules still miss any change to the instruction stream — a
+different register, a reordered dup sequence, or an encoder in front defeats them.
+The behavioural Sigma arm (`detection/sigma/macos_shellcode_shell_exec.yml`, plus
+the Linux shell rules) is what survives mutation.
 
 **`detection/sigma/macos_shellcode_shell_exec.yml`** is the arm that survives
 mutation, because it keys on what `execve` does rather than on how the stub is
 encoded: a pid whose executable image is REPLACED without a fork, running
 `/bin/sh -c`, from code that lives in anonymous executable memory. It needs
 EndpointSecurity-class telemetry to be more than a hunt filter, and it says so.
+One prediction in that rule is explicitly UNMEASURED: the broad hunt companion
+was expected to false-positive on libc's own execve stub and did not, because on
+current macOS libc lives in the dyld shared cache rather than in those files. Its
+false-positive rate against real libc code is unknown, not low.
 
 ### Reproducing the "executed" claim
 
@@ -620,10 +661,13 @@ EndpointSecurity-class telemetry to be more than a hunt filter, and it says so.
 RD_SCGEN_EXEC=1 go test -run ActuallyRuns ./pkg/scgen/
 ```
 
-Gated, because it executes generated shellcode: it runs only when asked, only on
-`darwin/arm64`, and only if `clang` is present. Everywhere else it SKIPS and says
-why, rather than passing quietly and making the "executed" tier look verified on
-a machine that never ran it.
+Gated, because it executes generated shellcode: the in-tree harness runs only when
+asked (`RD_SCGEN_EXEC=1`), only on `darwin/arm64`, and only if `clang` is present.
+Everywhere else it SKIPS and says why, rather than passing quietly and making the
+"executed" tier look verified on a machine that never ran it. The `linux/amd64` and
+`linux/arm64` executed tiers in `Targets()` were taken on the VMs/containers named
+in each target's `Note` (Debian 12 x86_64; native arm64 `debian:bookworm-slim`;
+amd64 reverse-tcp additionally under QEMU user emulation, not a native kernel).
 
 Both falsifications were checked: a wrong syscall number makes the harness exit 1
 (the stub's own failure path), and a wrong argv offset makes the shell exit 127.

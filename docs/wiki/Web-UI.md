@@ -8,9 +8,9 @@ Running `controller -graph` (or `graph on` in the REPL) serves a browser-based o
 
 ## Window dock (minimise / restore)
 
-Every floating card and panel in the console carries a **`_`** control next to its `×`, and minimising parks the window as a **chip** in a dock: a real row of `#app`'s flex column directly **under the command bar**, not an overlay floating above the console. Clicking the chip brings the window back. **27 windows** are registered — the 21 floating cards plus the five slide-out/quick panels (Queue, Operator Log, BlueCheck, Crackcoon, Runtime Morph) and the **Settings** overlay.
+Every floating card and panel in the console carries a **`_`** control next to its `×`, and minimising parks the window as a **chip** in a dock: a real row of `#app`'s flex column directly **under the command bar**, not an overlay floating above the console. Clicking the chip brings the window back. **38 windows** are registered (`DOCK_WINDOWS`, `static/graph.gohtml:11982-12025`) — the 32 floating cards plus the five slide-out/quick panels (Queue, Operator Log, BlueCheck, Crackcoon, Runtime Morph) and the **Settings** overlay.
 
-The control sits **immediately left of the `×`**, OS order. Getting it there needed more than inserting it before the close element: the `.vc-head` family's close carries `margin-left: auto` itself (measured at **862 px** on the Hooks card), and the Settings header is `justify-content: space-between` with three children, which centres the middle one — so the button first appeared adrift in 12 of 27 windows. `.win-min-btn { margin-left: auto }` plus zeroing the following close's own auto margin fixes both and is a no-op in the content-sized `.*-actions` groups. The glyph is **drawn** (a 10 × 1.5 px bar) rather than typed, because an `_` character sits on the descender and reads as dropped beside a centred `×`; the `_` remains the button's text so a text-only reading of the page still shows a minimise control.
+The control sits **immediately left of the `×`**, OS order. Getting it there needed more than inserting it before the close element: the `.vc-head` family's close carries `margin-left: auto` itself (measured at **862 px** on the Hooks card), and the Settings header is `justify-content: space-between` with three children, which centres the middle one — so the button first appeared adrift in 12 of the 27 windows registered at the time. `.win-min-btn { margin-left: auto }` plus zeroing the following close's own auto margin fixes both and is a no-op in the content-sized `.*-actions` groups. The glyph is **drawn** (a 10 × 1.5 px bar) rather than typed, because an `_` character sits on the descender and reads as dropped beside a centred `×`; the `_` remains the button's text so a text-only reading of the page still shows a minimise control.
 
 **An empty dock costs nothing.** The strip collapses via `#dock-strip:empty`, so an operator who never minimises anything never loses a pixel to it (measured: 0 px empty, 33 px with chips).
 
@@ -22,13 +22,13 @@ The control sits **immediately left of the `×`**, OS order. Getting it there ne
 
 A minimised window is hidden with a single class (`.win-minimised`, `display:none !important`) **without touching whatever display mode its own open/close logic uses** (`.open` ⇒ flex, inline styles, nothing at all — the five window families differ), so restoring is a class removal rather than a guess. For the same reason every assertion about it asks the *layout* (`getComputedStyle(…).display`), never a class name.
 
-**Tested by being run.** `static/dock_browser_test.go` serves the embedded console HTML from an `httptest` server, launches headless Chrome through the repo's own `pkg/tunnel` helper and drives the dock over CDP — control injection across all 27 windows, the minimise/restore round trip, reload persistence, storage validation, chip order, and the refusing-opener path. It **skips with a reason** under `-short` and when no browser is present; `static/dock_structure_test.go` is the browser-free half CI runs, and it guards the two defect classes that produce no error at all: a class applied at runtime but defined in no `<style>` block, and a registry calling a function that does not exist.
+**Tested by being run.** `static/dock_browser_test.go` serves the embedded console HTML from an `httptest` server, launches headless Chrome through the repo's own `pkg/tunnel` helper and drives the dock over CDP — control injection across all 38 windows, the minimise/restore round trip, reload persistence, storage validation, chip order, and the refusing-opener path. It **skips with a reason** under `-short` and when no browser is present; `static/dock_structure_test.go` is the browser-free half CI runs, and it guards the two defect classes that produce no error at all: a class applied at runtime but defined in no `<style>` block, and a registry calling a function that does not exist.
 
 ## Pages
 
 ### Operator Console — `graph.gohtml` (`/`)
 
-The main console: a live terminal/REPL plus a **D3 force-directed topology graph** with a radar sweep, zoom/fit, and dynamic per-peer tabs. Header buttons: **⌘ Commands**, **📂 Files**, **🛡 Evasion**, **⚙ Settings**. A sign-in overlay accepts an Ed25519 key or key file; Settings has **Preferences** and **OpSec Posture** tabs.
+The main console: a live terminal/REPL plus a **D3 force-directed topology graph** with a radar sweep, zoom/fit, and dynamic per-peer tabs. Header buttons (`static/graph.gohtml:6889-6959`): **⚡ Queue**, **📋 Log**, **🛡 BlueCheck**, **🧬 Morph** (Runtime Morph), **💬 Chat**, **💰 Loot**, **⌘ Commands**, **🗂 Engagement ▾** (shown only while an engagement is active: Planner, Threat Profile, Attack Flow, Pretext Designer, ATT&CK Matrix, Recon, Notepad, Report Writer), **🧰 Tools ▾** (grouped by Unified Kill Chain: BOF Designer, Evasion, Guided relay posture, Initial Access, Intel Feeds, Login Clone, Persistence, Teams Phishing, VersionChecker, AD Breaker, K8s Attack Paths, RaccoonRoute, RDP Viewer, Session Rider, SMB Browser, Topology, Browser Hooks, Files, Log Explorer, Traffic Bender), **💥 Crackcoon** (hidden until the detonation chamber is configured), and **⚙ Settings**. Files and the Evasion Builder therefore sit under **Tools ▾**, not as top-level buttons. A sign-in overlay accepts an Ed25519 key or key file; Settings has **Preferences** and **OpSec Posture** tabs.
 
 - **Terminal output colouring — ONE dispatch for every path.** Command output used to be routed to a formatter in **three** separate places (the live REPL, the node context menu, and the async **queue** viewer), each with a different subset: the REPL knew ten commands, the context menu one, the queue four. A peer's `ls` that came back **asynchronously** therefore rendered as grey text even though a colourising formatter existed. All three now call a single `renderCommandOutput(cmdText, output, type)`; adding a formatter wires it everywhere at once, and a test fails if any formatter call bypasses it. The dispatch is **pure** — the side effects a few commands have (refreshing the peer list after `peers`, re-checking auth after `sign`) stay in the live REPL, because replaying a queued result must not re-trigger them.
     - **New formatters for `info` and `env`**, the two commands an operator runs first on a new peer and the two that were monochrome on every path. `info` renders as a key/value table with the value coloured by **what it is**, not by its key (booleans, digests dimmed because they are for copying, numbers, paths), so a new `info` line is coloured without touching the formatter. The one key-specific exception is **`Elevated: true`** — administrative rights on the peer, the most consequential line on the screen, so it is the only value that shouts (red, bold). `env` colours the variable **name** (the thing you scan for) and dims the separators inside `PATH`-style lists so the entries can be counted.
@@ -71,6 +71,44 @@ The card above lives under **Tools ▾**, alongside everything below it in this 
 **AD Breaker** is documented separately, with seventeen captures against a live
 GOAD lab and every number in them explained, in
 [`docs/img/ad-breaker/README.md`](../img/ad-breaker/README.md).
+
+### AD Breaker → Entra tab (PRT cookie forging and Conditional Access)
+
+The AD Breaker card has seven tabs (`Browse`, `Hunt`, `ACL`, `Posture`, `Segments`,
+`Entra`, `Target`). The **Entra** tab (`static/graph.gohtml:8094-8095`, pane
+`ad-pane-entra` at `:8242-8298`, JS at `:13906-14052`; backend
+`controller/entraapi.go`, crypto in `pkg/entra`) is the controller-side half of the
+Entra PRT chain:
+
+- **Forge PRT cookie** — takes a PRT, its 32-byte session key (64 hex, standard
+  base64, or base64url; the response reports which encoding was used rather than
+  guessing), an optional `request_nonce`, and an optional "file the result in Loot"
+  tick. **This is offline HMAC in the controller** — no network, no host, no peer
+  (`POST /api/entra/prtcookie` → `pkg/entra.ForgePRTCookie`, `controller/entraapi.go:96`).
+  It produces the `x-ms-RefreshTokenCredential` assertion; **the PRT itself is
+  not forged** (Entra issued it). Without a nonce it still forges and shows a
+  warning that endpoints which matter will refuse it. The **from Loot** button
+  offers tokens/cookies already in Loot (the reveal is audited). Filing the result
+  writes a Loot cookie whose note marks it **FORGED** rather than captured, and
+  audits `entra: forged a PRT cookie and filed it in loot`.
+- **Conditional Access assess** — optional access-token JWT (its `amr` claim decides
+  the MFA grant; a PRT is opaque and has none) plus device checkboxes
+  (**registered**, **Intune compliant**, **hybrid-joined**, **approved client
+  app**). `POST /api/entra/assess` → `pkg/entra.AssessConditionalAccess` returns a
+  verdict per requirement plus honesty notes and parsed claim summary (UPN,
+  tenant, device id, amr, audience, expiry). A malformed token is reported as a
+  note; the device-based verdicts still compute.
+- **The steps that talk to Microsoft** — `GET /api/entra/plan` lists the three
+  implemented steps and the four **not implemented** ones: device registration,
+  requesting a PRT with a device certificate, Intune enrolment (which does not
+  guarantee compliance), and enriching a PRT with an MFA claim. They are deliberately
+  refused from the controller because Conditional Access evaluates the **source
+  address**: registering from the operator's egress and then using the device from a
+  victim network makes the sign-in logs disagree. A PRT cookie can also be looted on
+  a peer with the `aadprt` BOF (`IProofOfPossessionCookieInfoManager`).
+- **Credit:** Dirk-jan Mollema's ROADtools / `roadtx`, building on ROADtoken and Lee
+  Christensen's RequestAADRefreshToken; only the derivation and claims analysis are
+  reimplemented here.
 
 
 ![Tools menu, open — three sections with their phase headings and the entries under each](../img/tools-menu.png)
@@ -165,12 +203,12 @@ entries, checked against the shipped menu by `docs/doccontract_test.go`.
 - **JSON is coloured everywhere it is shown**, by one tokenizer (`rdJsonHTML`) and one set of palette classes. It began life inside the Traffic Bender card with its colours scoped to `#tlsi-card`, which meant every other panel either dumped JSON as grey text or grew a second highlighter — and two highlighters drift. Keys take `--purple` (the same colour `env` output already uses for a key), string values the **Settings accent** because they are the data an operator is reading, numbers `--orange`, booleans `--blue`, `null` a dim italic. Every colour is a palette variable, so a JSON dump follows the operator's theme instead of carrying a private scheme. It **escapes before it colours**: the JSON on screen is loot from a victim's page — a title, a URL, a cookie value — and a highlighter that forgets that turns a victim's string into markup in the operator's console. The web REPL colours any output `rdLooksLikeJSON()` recognises, so a command with a `--json` flag needs no formatter of its own.
 - **The walking raccoon marks waits that have a known bound.** The hook card shows it over the loot pane while tasks are queued, and the Page Mirror over the frame while a fetch is in flight — both label it with the actual beacon schedule (*"The hook polls every 60.0s ± 10%, so a task cannot answer sooner than that"*), because an unlabelled bar implies *any moment now* and this wait is the operator's own interval. It is cleared on **every** exit path, including a refusal, since a bar that outlives its request tells the operator to keep waiting for something that already failed — and it does not keep walking for a browser that has stopped beaconing: that row says so instead.
 - **Node context menu:** System Info, Processes, Environment, List Files, RDP Connect, VNC Connect, in-browser VNC Viewer, Attacks. RDP/VNC ride WebSockets (`/ws/rdp`, `/ws/vnc`).
-- **`commandRegistry`** — the draggable command palette (~67 primary entries + the 56 `bf-*` BusyBOF leaf tools). This is now the **only** `commandRegistry` in the web UI. Entry shape `{name, type, desc, args, alt?}`, type ∈ builtin/module/bof/framework/helper.
+- **`commandRegistry`** — the searchable/draggable command palette, **184 entries** (`static/graph.gohtml:11072-11437`): 56 `busybof` leaf tools, 51 `builtin`, 29 `module`, 24 `bof`, 11 `catalog`, 11 `helper`, 2 `framework`. This is the **only** `commandRegistry` in the web UI. Entry shape `{name, type, desc, args, alt?}`.
 
 ![Command palette — searchable command reference with BUILTIN / MODULE / HELPER badges](../img/command-palette.png)
 
 - **`ATTACK_TACTICS`** menu → `attackRun()`: MITRE-style tactics (Discovery, Lateral Movement, Collection, Execution, Command & Control, Persistence). Leaf actions dispatch as a command (`{cidr}`/`{ip}` substituted), an RDP/VNC session, a screen stream, a file-browser jump, a `vncbof`, or a paste-ready **hint** for credential-requiring ops (SSH/SMB/NTLM-relay).
-- **Loud-command awareness:** `scan`, `relayscan`, `relay`, `deploy`, `persist` are flagged as loud in the UI.
+- **Loud-command awareness:** `scan`, `relayscan`, `relay`, `deploy`, `persist`, `bootstage`, `dllhunt`, `rly` are flagged as loud in the UI (`LOUD_COMMANDS`, `static/graph.gohtml:11932`).
 - **Audit panel — ATT&CK badges:** command entries are auto-tagged with **MITRE ATT&CK technique badges** (from `pkg/attack`, via the `audit.TechniqueMapper` hook), with a **"TTPs only"** filter toggle in the panel header. When a `-engagement` is active, an **engagement report export** control appears (markdown/json/**html**). See [OpSec and the Honesty Contract](OpSec-and-Honesty-Contract.md#attck-ttp-tagging--the-coverage-tripwire).
 
 ![Operator Log — audit events with MITRE ATT&CK technique badges and report export](../img/audit-log.png)
@@ -227,7 +265,7 @@ entries, checked against the shipped menu by `docs/doccontract_test.go`.
 
 ![Persistence — the catalogue, a technique's builder form, and the teardown ledger](../img/persistence-card.png)
 
-- **🎯 Initial Access (`Tools ▾ → Initial Access`):** a sticky/draggable card grouping **local, no-egress** initial-access payload builders across eight tabs (ExcelCoon · LNK · ISO · **ClickFix designer** · **BITB designer** · Calendar · RaccShells · RaccDrop). Unlike Recon/VersionChecker, **nothing here reaches the internet** — the payloads are *generated on this host for you to deliver out-of-band*. A persistent honesty banner states that the artefacts are inert until a victim opens them and that NTLM/beacon capture needs a **separate listener** (e.g. the `relay` NTLM capture command). Each builder returns its artefact **base64** for a temp-file-free browser download and records the build in the **engagement audit** (`EventExternalTool`, auto-tagged so it surfaces as **performed** in the ATT&CK Coverage matrix). Capability metadata (techniques + rest-gaps per tab) comes from `GET /api/initaccess/info` (`tools:{…}`).
+- **🎯 Initial Access (`Tools ▾ → Initial Access`):** a sticky/draggable card grouping **local, no-egress** initial-access payload builders across thirteen tabs (ExcelCoon · LNK · ISO · VHD · ClickOnce/AppDomainManager · VS Code extension · **ClickFix designer** · **BITB designer** · Calendar · HTA · Stego · RaccShells · RaccDrop; `static/graph.gohtml:9410-9423`). Unlike Recon/VersionChecker, **nothing here reaches the internet** — the payloads are *generated on this host for you to deliver out-of-band*. A persistent honesty banner states that the artefacts are inert until a victim opens them and that NTLM/beacon capture needs a **separate listener** (e.g. the `relay` NTLM capture command). Each builder returns its artefact **base64** for a temp-file-free browser download and records the build in the **engagement audit** (`EventExternalTool`, auto-tagged so it surfaces as **performed** in the ATT&CK Coverage matrix). Capability metadata (techniques + rest-gaps per tab) comes from `GET /api/initaccess/info` (`tools:{…}`).
 
 ![Initial Access — the ExcelCoon forced-auth workbook builder with local-only banner](../img/initial-access.png)
 

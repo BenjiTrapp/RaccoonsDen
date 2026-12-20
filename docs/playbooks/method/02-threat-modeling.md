@@ -18,7 +18,7 @@ human.
 |---|---|---|
 | Project-level threat model exists | ✅ actors, assets, adversaries, rest-gaps | `docs/THREAT-MODEL.md` |
 | ATT&CK technique IDs on offensive features | ✅ **233 unique technique IDs** across Go, Sigma, YARA and the UI templates | `grep -rhoE "T1[0-9]{3}(\.[0-9]{3})?"` |
-| Detection rule corpus | ✅ **127 rule files** — 115 Sigma, 12 YARA | `detection/sigma/`, `detection/yara/` |
+| Detection rule corpus | ✅ **145 rule files** — 128 Sigma (201 rule documents), 17 YARA (54 rules) | `detection/sigma/`, `detection/yara/` |
 | **D3FEND countermeasure mapping** | ❌ **absent** — the string does not occur anywhere in the tree | `grep -rl D3FEND` → no hits |
 | Per-feature STRIDE write-ups | ⚠️ **inconsistent** — present in several blueprints as prose, with no fixed shape and no index |
 | Mechanical enforcement of any of this | ❌ none. No test asserts a feature has a threat model |

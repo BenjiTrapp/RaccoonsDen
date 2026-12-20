@@ -55,7 +55,7 @@ runtime legs.
 
 | | why it matters |
 |---|---|
-| **pySigma conversion** (113/113 at last measurement) | a rule that stops converting fails in front of a human |
+| **pySigma conversion** (113/113 documents at last measurement, predates the current 201-document corpus) | a rule that stops converting fails in front of a human |
 | **Execution tests** behind `RD_SCGEN_EXEC`, `RD_SCWRAP_EXEC`, `RD_FRITTER`, … | the *executed* tier is produced by hand, deliberately |
 | **Real-browser tests** (skipped under `-short`) | CI has no Chrome |
 | **The nim+mingw loader cross-compile** | CI has no nim toolchain |

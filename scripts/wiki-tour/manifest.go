@@ -5,7 +5,8 @@ package main
 //
 // WHAT THIS FILE DOES NOT CONTAIN. The description of each command. Those live in
 // controller/cmdhelp.go and are read at generation time, so the tour cannot drift from the
-// help text and nobody retypes 49 taglines. This file only says HOW to show a thing, and
+// help text and nobody retypes 57 command taglines. This file only says HOW to show a thing,
+// and
 // where that is impossible, WHY.
 //
 // THE FOUR HONEST OUTCOMES. A tour that claims to cover everything has to be explicit about

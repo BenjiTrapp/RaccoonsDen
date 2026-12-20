@@ -15,14 +15,14 @@ capability is the house position across these projects.
 
 | Practice | Verified state | Evidence |
 |---|---|---|
-| Rule corpus | ✅ **127 files** — 115 Sigma, 12 YARA | `detection/sigma/`, `detection/yara/` |
+| Rule corpus | ✅ **145 files** — 128 Sigma (201 rule documents), 17 YARA (54 rules) | `detection/sigma/`, `detection/yara/` |
 | Every YARA rule compiles | ✅ enforced, in CI **and** locally | Security workflow; `ci-local.sh` leg "all YARA rules compile" |
-| Every Sigma rule converts | ✅ 113/113 via pySigma at last measurement | local venv, not in CI |
+| Every Sigma rule converts | ✅ 113/113 via pySigma at last measurement (predates the current 201-document corpus) | local venv, not in CI |
 | Sigma corpus is valid YAML + correct shape | ✅ enforced — **and it was red on `main` for two days** because nothing ran the test | `kitgen/sigma_corpus_test.go`; CI's gate was `./pkg/...` only |
 | Correlation rules supported | ✅ `correlation:` documents, with `type` and `rules` asserted | same test, since 2026-10-15 |
 | Measured false-positive rates | ⚠️ **some** rules, not all. Where measured, the number is in the rule or the test log |
 | A test that fails when a technique has no rule | ❌ **does not exist.** This obligation is prose and is enforced by review |
-| Documentation coverage of the corpus | ⚠️ `docs/wiki/Detection-Engineering.md` names **55 of 127** rule files — measured, not estimated |
+| Documentation coverage of the corpus | ✅ `docs/wiki/Detection-Engineering.md` names **145 of 145** rule files (all 128 Sigma files and all 17 YARA files) — measured, not estimated |
 
 **The honest summary:** the *rules* are mechanically checked — they compile, they
 convert, they parse. The *pairing* is not. Nothing in this tree fails a build
@@ -171,8 +171,9 @@ Then the documentation, in lock-step: the rule is referenced from
 - **Nothing fails a build when a capability ships without its detection.** This
   is prose enforced by review, and PART 0 says so. A mechanical check would need
   a registry mapping capability → rule, which does not exist.
-- **`docs/wiki/Detection-Engineering.md` covers 55 of 127 rule files.** The
-  corpus is ahead of its documentation.
+- **`docs/wiki/Detection-Engineering.md` now names all 145 rule files** (128 Sigma
+  files / 201 documents, 17 YARA files / 54 rules). Keeping that coverage complete as
+  the corpus grows is still manual, enforced by review rather than by a test.
 - **pySigma conversion runs locally, not in CI.** A rule that stops converting
   would be caught by a human, not by a pipeline.
 - **Most rules have no measured FP rate.** Where a number exists it is real;

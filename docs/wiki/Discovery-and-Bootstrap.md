@@ -87,9 +87,9 @@ sequenceDiagram
     participant LAN as Local Network<br/>(multicast 224.0.0.251:5353)
     participant R2 as Rascal B<br/>(already running)
 
-    Note over R1: Start mDNS service<br/>Tag: _services._dns-sd
+    Note over R1: Start mDNS service<br/>Tag: _&lt;12-hex&gt;._udp.local.<br/>(PSK-derived; fallback _p2p-mesh._udp.local.)
 
-    R1->>LAN: mDNS Query: _services._dns-sd._udp.local?
+    R1->>LAN: mDNS Query: _&lt;12-hex&gt;._udp.local?<br/>(fallback _p2p-mesh._udp.local.)
     R2-->>LAN: mDNS Response:<br/>Peer ID + Multiaddrs
 
     Note over R1: HandlePeerFound(R2)<br/>Skip if same ID or already connected

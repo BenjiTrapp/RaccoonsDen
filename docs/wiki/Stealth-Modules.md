@@ -38,7 +38,7 @@ Raccoon's Den's tradecraft is organised as lettered modules. The network-stealth
 | Q | IWA "living off the browser" CDP client | Done |
 | R | SOCKS5 operator tooling (proxy-env/config, krb5) | Done |
 | S | BOF transport/exec OpSec: AES-GCM in-mem cache, fragmentation, verify-before-execute (`--require-signed-bofs`) | **Pragmatic core done**. **Rest-gap:** `memfd_create` anon mapping + deeper loader-buffer scrub not wired |
-| T | Configurable EDR-evasion framework | **Pragmatic core done** (see [Evasion and Kit Generation](Evasion-and-Kit-Generation.md)); Windows launch BOFs = rest-gaps. **Open:** `DisguiseConfig.Apply()` not wired into `rascal/main.go` — process name, argv scrub, and timestomp are implemented but never called at startup (see [container audit O-2/O-3/O-7](OpSec-and-Honesty-Contract.md#open-findings)) |
+| T | Configurable EDR-evasion framework | **Pragmatic core done** (see [Evasion and Kit Generation](Evasion-and-Kit-Generation.md)); Windows launch BOFs = rest-gaps. **Wired:** `rascal/main.go` calls `prof.Disguise.Apply()` (`:735`) and `prof.Launch.Apply()` (`:751`) at startup when a profile is loaded, and `prof.Keying.Evaluate()` runs first (`:725`, mismatch exits `0`). Disguise is native on Linux + macOS; Windows PEB disguise remains a documented rest-gap |
 | U | Post-compile metadata cleaner (Astral-PE Go port + ELF analog) | Done. **Rest-gap:** high-risk PE modules deliberately not ported; behaviour-preservation is structural, not empirically executed on the dev host |
 
 ## Diagrams

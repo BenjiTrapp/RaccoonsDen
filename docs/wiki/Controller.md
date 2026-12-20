@@ -87,7 +87,7 @@ Inherently multi-operator: each operator runs their own controller+rascal and jo
 
 ## Web console
 
-`graph on` (or `-graph`) starts the web UI: an operator console (live REPL + D3 topology graph), a file browser, an evasion-profile builder, and a read-only topology viewer. See [Web UI](Web-UI.md).
+`graph on` (or `-graph`) starts the web UI on loopback: the main operator console (live REPL + D3 force-directed topology graph, with docked cards for BOF Designer, Evasion Builder, Initial Access, Persistence, Loot, BlueCheck, Log Explorer and more), plus the separate pages `/topology`, `/files`, `/smb`, `/evasion`, `/rider`, `/rly`, `/rdpview`, `/tools/raccshells` and `/tools/raccdrop`. The same authorized command surface is reachable through the HTTP API (`POST /api/exec`). See [Web UI](Web-UI.md) and the [HTTP API list](Command-Reference.md#http-api-web-console-backend).
 
 ## MCP mode
 
