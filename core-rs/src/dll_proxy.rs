@@ -173,10 +173,7 @@ fn path_has_prefix_fold(s: &[u8], prefix: &[u8]) -> bool {
             return false;
         }
     }
-    if s.len() > prefix.len() && !is_sep(s[prefix.len()]) {
-        return false;
-    }
-    true
+    s.len() == prefix.len() || is_sep(s[prefix.len()])
 }
 
 /// The length of a UNC volume prefix, counting from `prefix_len`.

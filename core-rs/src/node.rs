@@ -79,7 +79,7 @@
 use std::time::Duration;
 
 use futures::StreamExt;
-use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
+use libp2p::swarm::SwarmEvent;
 use libp2p::{gossipsub, identify, identity, kad, noise, ping, pnet, tcp, yamux};
 use libp2p::{Multiaddr, PeerId, Swarm, SwarmBuilder, Transport as _};
 
@@ -248,18 +248,35 @@ pub enum NodeEvent {
     },
 }
 
-#[derive(NetworkBehaviour)]
-struct Behaviour {
-    gossipsub: gossipsub::Behaviour,
-    /// Inbound and outbound streams on this mesh's own protocol ids. It is what
-    /// lets a Go peer's `--via` reach this core at all: without it the swarm
-    /// answers `protocol not supported` and the operator sees a forward that
-    /// "could not reach", with nothing saying the handler was simply absent.
-    stream: libp2p_stream::Behaviour,
-    kad: kad::Behaviour<kad::store::MemoryStore>,
-    identify: identify::Behaviour,
-    ping: ping::Behaviour,
+// The derive generates the `NetworkBehaviour` impl at module scope and does not
+// forward attributes from the struct, so the lint allowance has to live on a
+// module of its own. It is scoped to this module rather than the whole file so
+// a genuine unreachable-code warning in `node.rs` is still reported.
+mod behaviour {
+    // libp2p-stream 0.5.0-alpha's `on_connection_handler_event` diverges via
+    // `libp2p_core::util::unreachable`, so the derived power-set match has a
+    // diverging arm and rustc reports the arms after it as unreachable code.
+    // The fault is in the dependency's handler signature, not in this wiring.
+    #![allow(unreachable_code)]
+
+    use libp2p::swarm::NetworkBehaviour;
+    use libp2p::{gossipsub, identify, kad, ping};
+
+    #[derive(NetworkBehaviour)]
+    pub(super) struct Behaviour {
+        pub(super) gossipsub: gossipsub::Behaviour,
+        /// Inbound and outbound streams on this mesh's own protocol ids. It is
+        /// what lets a Go peer's `--via` reach this core at all: without it
+        /// the swarm answers `protocol not supported` and the operator sees a
+        /// forward that "could not reach", with nothing saying the handler was
+        /// simply absent.
+        pub(super) stream: libp2p_stream::Behaviour,
+        pub(super) kad: kad::Behaviour<kad::store::MemoryStore>,
+        pub(super) identify: identify::Behaviour,
+        pub(super) ping: ping::Behaviour,
+    }
 }
+use behaviour::{Behaviour, BehaviourEvent};
 
 /// A running mesh node.
 pub struct Node {

@@ -1,2 +1,5 @@
+# JSON vector files are compared byte-for-byte by tests (including on Windows);
+# force LF so a CRLF checkout cannot make a fresh vector file look stale.
+*.json text eol=lf
 *.html linguist-vendored
 *.sh text eol=lf

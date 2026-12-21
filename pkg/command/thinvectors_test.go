@@ -35,9 +35,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -54,6 +54,12 @@ const thinVectorsPath = "testdata/thin-vectors.json"
 const (
 	phDir   = "<DIR>"
 	phMTime = "<MTIME>"
+	// The permission bits of a symlink are host-defined (Linux reports
+	// 0777, macOS 0755), so the symlink row's mode is substituted out. Its
+	// L type letter still has to match: a port that renders the target's
+	// permissions or treats the symlink as a regular file will not produce
+	// this placeholder.
+	phLinkMode = "<LINKMODE>"
 )
 
 type thinVectorFile struct {
@@ -206,6 +212,11 @@ func scrubHostValues(s, dir string) string {
 			s = strings.ReplaceAll(s, inner, phDir)
 		}
 	}
+	// A symlink's own permission bits are host-defined (and meaningless to the
+	// kernel); the type letter and every other entry's mode are still pinned.
+	if md, err := os.Lstat(filepath.Join(dir, "link")); err == nil {
+		s = strings.ReplaceAll(s, md.Mode().String(), phLinkMode)
+	}
 	// lsjson's "modified" is a wall-clock minute; nothing can pin it.
 	//
 	// The scan ADVANCES past each match. An earlier version restarted from the
@@ -276,7 +287,7 @@ func thinScratchExtras(t *testing.T, dir string) {
 	if err := os.WriteFile(filepath.Join(dir, "setgid.bin"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("writing the setgid scratch file: %v", err)
 	}
-	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o644); err != nil {
+	if err := makeThinFifo(filepath.Join(dir, "fifo"), 0o644); err != nil {
 		t.Fatalf("making the scratch fifo: %v", err)
 	}
 	for path, mode := range map[string]os.FileMode{
@@ -385,6 +396,7 @@ func buildThinVectors(t *testing.T) thinVectorFile {
 			"substitution, not when it resembles the Go source. " +
 			"`" + phDir + "` stands for a scratch directory the runner chooses and `" + phMTime +
 			"` for a wall-clock minute; both are substituted out because no file can pin them. " +
+			"`" + phLinkMode + "` stands for the host-defined permission bits of the scratch symlink (Linux reports 0777, macOS 0755); the L type letter is still pinned. " +
 			"WHAT THIS FILE DOES NOT DEFINE: (1) the seven remaining thin-tier commands — ps, kill, " +
 			"purge, scan, run, retime, reident — which are not here; ps and run shell out, scan opens " +
 			"sockets, kill and purge end the process, and retime and reident answer about a polling " +
@@ -438,6 +450,9 @@ func thinTierCommands() []string {
 }
 
 func TestThinVectorsFileIsCurrent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("thin vectors pin unix file-mode rendering; Windows renders the read-only flag instead (see the not_pinned note)")
+	}
 	want := buildThinVectors(t)
 	enc, err := json.MarshalIndent(want, "", "  ")
 	if err != nil {
@@ -472,6 +487,9 @@ func TestThinVectorsFileIsCurrent(t *testing.T) {
 // contract. Without it, the freshness test above would be satisfied by any
 // emitter, correct or not.
 func TestThinVectorsAreSatisfiedByThisImplementation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("thin vectors pin unix file-mode rendering; Windows renders the read-only flag instead (see the not_pinned note)")
+	}
 	raw, err := os.ReadFile(thinVectorsPath)
 	if err != nil {
 		t.Fatalf("reading %s: %v", thinVectorsPath, err)

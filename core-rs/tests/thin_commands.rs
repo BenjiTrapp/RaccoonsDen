@@ -23,6 +23,8 @@ use serde_json::Value;
 
 const PH_DIR: &str = "<DIR>";
 const PH_MTIME: &str = "<MTIME>";
+#[cfg(unix)]
+const PH_LINK_MODE: &str = "<LINKMODE>";
 
 fn vectors() -> Value {
     let p = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/thin-vectors.json");
@@ -125,10 +127,32 @@ fn scratch() -> tempfile::TempDir {
     d
 }
 
+/// The mode string of the host's scratch symlink. Linux reports 0777 while
+/// macOS reports 0755 for a symlink, so both sides substitute the whole mode
+/// with `<LINKMODE>`; the L type letter and every other row stay pinned.
+#[cfg(unix)]
+fn symlink_mode_string(dir: &Path) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let md = fs::symlink_metadata(dir.join("link")).ok()?;
+    let bits = md.permissions().mode() & 0o777;
+    let mut s = String::from("L");
+    for shift in [6, 3, 0] {
+        let g = (bits >> shift) & 0o7;
+        s.push(if g & 0o4 != 0 { 'r' } else { '-' });
+        s.push(if g & 0o2 != 0 { 'w' } else { '-' });
+        s.push(if g & 0o1 != 0 { 'x' } else { '-' });
+    }
+    Some(s)
+}
+
 /// Put the host's values back where the emitter took them out, so the reply can
 /// be compared as a whole.
 fn scrub(s: &str, dir: &Path) -> String {
-    let s = s.replace(&dir.to_string_lossy().to_string(), PH_DIR);
+    let mut s = s.replace(&dir.to_string_lossy().to_string(), PH_DIR);
+    #[cfg(unix)]
+    if let Some(link_mode) = symlink_mode_string(dir) {
+        s = s.replace(&link_mode, PH_LINK_MODE);
+    }
     // The same advance-past-each-match scan the Go emitter uses. Restarting from
     // the beginning replaces the placeholder with itself forever; the Go side
     // learned that the expensive way.

@@ -13,15 +13,16 @@ permissions:
   pages: write
   id-token: write
 
-# One deployment at a time; let an in-flight deployment finish instead of
-# cancelling it halfway.
+# One deployment at a time; cancel a superseded run so a burst of pushes
+# does not queue deployments behind stale builds.
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -45,6 +46,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
