@@ -42,6 +42,7 @@ Evilginx** pipeline:
 | `PORT` | `8802` | Console UI port on the host |
 | `DOMAIN` | `microsoft.com` | Target domain for the E2E test |
 | `EVILGINX_IMAGE` | `isaudits/evilginx` | Evilginx Docker image |
+| `MESH_PSK` | `loginclone-demo-psk-32bytes-ok` | PSK shared by the operator rascal + controller |
 
 ## What the E2E test verifies
 

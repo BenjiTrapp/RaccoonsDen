@@ -15,6 +15,7 @@
 #     PORT=8802
 #     DOMAIN=microsoft.com              # target for the E2E test
 #     EVILGINX_IMAGE=isaudits/evilginx  # Evilginx Docker image
+#     MESH_PSK                          # PSK shared by the operator + controller
 # ──────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -22,6 +23,9 @@ DOCKER="${DOCKER:-docker}"
 PORT="${PORT:-8802}"
 DOMAIN="${DOMAIN:-microsoft.com}"
 EVILGINX_IMAGE="${EVILGINX_IMAGE:-isaudits/evilginx}"
+# rascal + controller in the operator container share this PSK (pnet swarm key,
+# PSK-derived IPC socket, encrypted store). Override to match another operator.
+MESH_PSK="${MESH_PSK:-loginclone-demo-psk-32bytes-ok}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DEMO_DIR="$ROOT/bin/loginclone-demo"
 NETWORK="loginclone-net"
@@ -86,7 +90,7 @@ start_demo() {
     "$DOCKER" run -d --name lc-operator --network "$NETWORK" --restart unless-stopped \
         --platform "linux/${HOST_ARCH}" \
         -p "127.0.0.1:${PORT}:${PORT}" \
-        -e MESH_PSK=loginclone-demo-psk-32bytes-ok \
+        -e "MESH_PSK=${MESH_PSK}" \
         "loginclone-demo:${HOST_ARCH}" \
         --discovery dht --port 4001 --relay --debug >/dev/null
 

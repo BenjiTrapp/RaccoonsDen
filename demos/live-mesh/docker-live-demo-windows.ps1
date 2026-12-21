@@ -12,6 +12,7 @@
 #     $env:DOCKER      = "docker"
 #     $env:NODES       = 4
 #     $env:PORT        = 0               # 0 = auto-detect a free port (default)
+#     $env:MESH_PSK                      # mesh PSK (same default as the bash twin)
 #     $env:MORPH_PUB / $env:MORPH_PRIV   # reuse a fixed keypair
 #     $env:BUSYBOF     = 1               # cgo + BusyBOF (needs bash + cross-cc)
 #     $env:NOBROWSER   = 1               # skip auto-opening the browser
@@ -31,6 +32,10 @@ $ImageRepo = if ($env:IMAGE_REPO) { $env:IMAGE_REPO } else { "raccoon-demo" }
 $BusyBof   = ($env:BUSYBOF -eq "1")
 $ReqPort   = if ($env:PORT)       { [int]$env:PORT }  else { 0 }
 $NoBrowser = ($env:NOBROWSER -eq "1")
+# One PSK for the whole mesh (pnet swarm key + PSK-derived topics/rendezvous +
+# encrypted controller store). Every container MUST get the same value — an
+# operator with a PSK and peers without one cannot complete the handshake.
+$Psk       = if ($env:MESH_PSK) { $env:MESH_PSK } else { "demo-mesh-psk-for-store-encryption-32b" }
 
 $Root    = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $DemoDir = Join-Path $Root "bin\docker-demo"
@@ -306,6 +311,7 @@ function Start-Mesh {
     & $Docker run -d --name operator --network $Network --restart unless-stopped `
         --platform "linux/$HostArch" `
         -p "127.0.0.1:4001:4001" `
+        -e "MESH_PSK=$Psk" `
         $opImg --discovery dht --port 4001 --identity /identity.key --relay --debug | Out-Null
 
     $peerid = ""
@@ -330,6 +336,7 @@ function Start-Mesh {
         $rimg = Image-For-Arch $rarch
         & $Docker run -d --name "rascal-$i" --network $Network --restart unless-stopped `
             --platform "linux/$rarch" `
+            -e "MESH_PSK=$Psk" `
             $rimg --discovery dht --bootstrap $boot --relay --debug | Out-Null
         Write-Host "  [ok] rascal-$i up (linux/$rarch)" -ForegroundColor Green
     }

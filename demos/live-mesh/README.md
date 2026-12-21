@@ -53,6 +53,7 @@ Then open **http://127.0.0.1:8666**.
 | `NODES` | `4` | number of rascal peers. |
 | `AMD64_NODES` | `2` | how many of `NODES` run `linux/amd64` (test native amd64 BOFs on an ARM host; falls back to all-native if emulation is unhealthy). |
 | `PORT` | `8666` | host port for the graph UI. |
+| `MESH_PSK` | `demo-mesh-psk-for-store-encryption-32b` | PSK shared by **every** container in the mesh (libp2p pnet key, PSK-derived topics/rendezvous, encrypted controller store). Must be identical on operator + peers. |
 | `MORPH_PUB` / `MORPH_PRIV` | *(generated)* | reuse a fixed keypair. |
 | `BUSYBOF=1` | off | build the rascal **with cgo** + embed the BusyBOF `.o` objects (so `busybof` works). Auto-picks a cgo cross-compiler (GNU cross-gcc / plain gcc / `zig`); glibc/debian base image. Falls back to the static build with a warning if none. |
 | `VNC_NODE=1` | off | add a cgo `vnc-target` node with a headless Xvfb desktop — the in-mesh analogue of the standalone [`../vnc-bof/`](../vnc-bof/) demo. |

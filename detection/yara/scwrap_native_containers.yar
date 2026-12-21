@@ -44,7 +44,6 @@
  *    the realistic approach: container shape plus payload signature.
  */
 
-import "macho"
 
 rule rd_scwrap_macos_jit_shellcode_container
 {
@@ -106,7 +105,7 @@ rule rd_scwrap_macos_dylib_constructor_container
          * sequence, is a narrower statement than either half alone: a dylib has
          * no reason to make its own memory executable unless it is a runtime.
          */
-        uint32(0) == 0xfeedfacf and macho.filetype == macho.MH_DYLIB
+        uint32(0) == 0xfeedfacf and uint32(12) == 6
         and $jit_toggle and $mprotect
         and filesize < 512KB
 }

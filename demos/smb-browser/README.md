@@ -34,7 +34,8 @@ the tested `.sh` via WSL / Git-Bash (this project never ships untested "native"
 PowerShell; see [`../README.md`](../README.md)).
 
 Env overrides: `PORT` (default 8666), `PIVOT` (default 1 — set `0` to skip the
-pivot rascal), `SMB_USER` / `SMB_PASS`, `ARCH`, `DOCKER`.
+pivot rascal), `SMB_USER` / `SMB_PASS`, `ARCH`, `DOCKER`, `MESH_PSK` (shared by
+the operator and pivot rascal; defaults to `smb-demo-psk`).
 
 ## Auto-fill (one-click prefill)
 

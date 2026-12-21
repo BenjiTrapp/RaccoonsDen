@@ -34,6 +34,7 @@
 #     PIVOT=1                           # also start a pivot rascal (set 0 to skip)
 #     SMB_USER=demo  SMB_PASS=Passw0rd! # the Samba account the demo creates
 #     ARCH=amd64|arm64                  # override the daemon arch (default: host)
+#     MESH_PSK                          # PSK shared by every mesh container
 # ──────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -45,6 +46,10 @@ PIVOT="${PIVOT:-1}"
 SMB_USER="${SMB_USER:-demo}"
 SMB_PASS="${SMB_PASS:-Passw0rd!}"
 SMB_SHARE="share"
+# One PSK for the whole mesh: rascal uses it as the libp2p pnet swarm key and
+# for PSK-derived topics/rendezvous; the controller uses it for its store.
+# Every rascal container MUST get the same value, or the libp2p handshake fails.
+MESH_PSK="${MESH_PSK:-smb-demo-psk}"
 SIGN_PKG="internal/sync-mesh/pkg/signing"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -237,6 +242,7 @@ start_stack() {
     "$DOCKER" run -d --name smb-operator --network "$NETWORK" --restart unless-stopped \
         --platform "linux/${ARCH}" \
         -p "127.0.0.1:${PORT}:${PORT}" \
+        -e "MESH_PSK=${MESH_PSK}" \
         "$op_img" --discovery dht --port 4001 --identity /identity.key --relay --debug >/dev/null
 
     local peerid=""
@@ -258,6 +264,7 @@ start_stack() {
         echo -e "  ${C_GRAY}[stack] Starting pivot rascal (smb-pivot → dials SMB from inside the net)...${C_RESET}"
         "$DOCKER" run -d --name smb-pivot --network "$NETWORK" --restart unless-stopped \
             --platform "linux/${ARCH}" \
+            -e "MESH_PSK=${MESH_PSK}" \
             "$op_img" --discovery dht --bootstrap "$boot" --relay --debug >/dev/null
         for i in $(seq 1 30); do
             PIVOT_PEER="$("$DOCKER" logs smb-pivot 2>&1 | sed -n 's/.*Node started: \([0-9A-Za-z]*\).*/\1/p' | head -1 || true)"

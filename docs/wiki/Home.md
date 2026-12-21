@@ -2,13 +2,13 @@
 
 ![Operator Console feature tour — mesh topology, command palette, engagement planning & threat intel, offensive tooling, and multi-operator chat](../img/tour.gif)
 
-**Raccoon's Den** is a **Purple Team C2 Framework** built with Go and Rust for authorized security exercises. Rascal agents form a peer network without a central team server. The Controller brings the exercise plan, operator activity, ATT&CK matrix and report editor together. Red and Blue can compare the activity record with independent host events and alerts, then document their findings.
-
-**Armory** tracks component sources. Embedded tools and team-managed collections are distinct from the 14 external references in the catalog. A catalog entry describes a project. Establishing what ran and what defenders observed requires evidence from the exercise.
+Raccoon's Den is a Purple Team C2 framework written in Go and Rust for authorized security exercises. Rascal agents form a peer network with no central team server; the Controller brings the exercise plan, operator activity, ATT&CK matrix and report editor together so Red and Blue can compare the activity record with independent host events and alerts.
 
 > ⚠️ **For authorized security testing only.** Use exclusively against systems you have written permission to test, within an engagement's rules-of-engagement scope.
 
-*Figure — Classic client–server C2 — one server is the single point of failure.*
+## Mesh model
+
+Classic client–server C2 concentrates risk in one server:
 
 ```mermaid
 graph TD
@@ -18,11 +18,9 @@ graph TD
     C2 --> pc3[Computer]
     C2 --> pc4[Computer]
     C2 --> pc5[Computer]
-
-    style C2 fill:#8B0000,color:#fff,stroke:#ff4444
 ```
 
-*Figure — Raccoon's Den — a flat peer mesh with no center to seize or block.*
+Raccoon's Den uses a flat peer mesh with no center to seize or block:
 
 ```mermaid
 graph LR
@@ -46,25 +44,27 @@ graph LR
     n1 --- n9
 ```
 
-## The honesty contract
+## Status labels
 
-This wiki follows the project's honesty contract. Every capability is labelled:
+Every capability in this wiki carries one of these labels:
 
-- **Verified** — implemented and exercised in code/tests (runtime claims scoped to the tested host/arch).
-- **Compile-only** — builds/cross-compiles clean, but not detonated end-to-end on the dev host.
-- **Rest-gap** — a deliberately documented residual gap. **Not** a working feature.
-- **Fallback** — a no-PSK / dev-only path.
+| Label | Meaning |
+|---|---|
+| **Verified** | Implemented and exercised in code/tests (runtime claims scoped to the tested host/arch). |
+| **Compile-only** | Builds/cross-compiles clean, not detonated end-to-end on the dev host. |
+| **Rest-gap** | A deliberately documented residual gap. **Not** a working feature. |
+| **Fallback** | A no-PSK / dev-only path. |
 
-The project asks contributors to provide paired detection content or explain gaps. Start with [OpSec and Honesty Contract](OpSec-and-Honesty-Contract.md) to calibrate trust in every other page.
+See [OpSec and Honesty Contract](OpSec-and-Honesty-Contract.md) for the ground rules.
 
-## Start here
+## Key pages
 
-- **[Getting Started](Getting-Started.md)** — build → key → implant → mesh → console.
-- **[Recommendations & Deployment Playbook](Recommendations.md)** — best practices before you point it at anything real.
-- **[Installation and Build](Installation-and-Build.md)** — toolchain, garble, signing anchor.
-- **[Architecture](Architecture.md)** — the serverless mesh model.
+- [Getting Started](Getting-Started.md) — build → key → implant → mesh → console.
+- [Installation and Build](Installation-and-Build.md) — toolchain, garble, signing anchor.
+- [Architecture](Architecture.md) — the serverless mesh model.
+- [Recommendations & Deployment Playbook](Recommendations.md) — operating guidance.
 
-## The three binaries
+## Binaries
 
 | Binary | Role | Page |
 |---|---|---|
@@ -74,16 +74,16 @@ The project asks contributors to provide paired detection content or explain gap
 
 ## Feature map
 
-**Interface** — [Command Reference](Command-Reference.md) · [Web UI](Web-UI.md)
+| Area | Pages |
+|---|---|
+| Interface | [Command Reference](Command-Reference.md) · [Web UI](Web-UI.md) |
+| Delivery | [Deployment Modes](Deployment-Modes.md) · [Staging and Crypto](Staging-and-Crypto.md) · [Living off Trusted Sites](Living-off-Trusted-Sites.md) |
+| Networking | [Transport and Networking](Transport-and-Networking.md) · [Discovery and Bootstrap](Discovery-and-Bootstrap.md) |
+| Tradecraft | [Stealth Modules](Stealth-Modules.md) · [BOFs](BOFs.md) · [Persistence](Persistence.md) · [Evasion and Kit Generation](Evasion-and-Kit-Generation.md) |
+| Analysis | [Kubernetes Attack Paths](Kubernetes-Attack-Paths.md) · [Web Traffic Analysis](Web-Traffic-Analysis.md) |
+| Blue team | [Detection Engineering](Detection-Engineering.md) |
+| Governance | [OpSec and Honesty Contract](OpSec-and-Honesty-Contract.md) |
 
-**Delivery** — [Deployment Modes](Deployment-Modes.md) · [Staging and Crypto](Staging-and-Crypto.md) · [Living off Trusted Sites](Living-off-Trusted-Sites.md)
+## Armory
 
-**Networking** — [Transport and Networking](Transport-and-Networking.md) · [Discovery and Bootstrap](Discovery-and-Bootstrap.md)
-
-**Tradecraft** — [Stealth Modules](Stealth-Modules.md) · [BOFs](BOFs.md) · [Persistence](Persistence.md) · [Evasion and Kit Generation](Evasion-and-Kit-Generation.md)
-
-**Analysis** — [Kubernetes Attack Paths](Kubernetes-Attack-Paths.md) · [Web Traffic Analysis](Web-Traffic-Analysis.md)
-
-**Blue team** — [Detection Engineering](Detection-Engineering.md)
-
-**Governance** — [OpSec and Honesty Contract](OpSec-and-Honesty-Contract.md)
+Armory tracks component sources. Embedded tools and team-managed collections are distinct from the 14 external references in the catalog; a catalog entry describes a project only. Establishing what ran and what defenders observed requires evidence from the exercise.

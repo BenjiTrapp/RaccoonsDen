@@ -3,6 +3,19 @@
 Non-demo helper scripts, grouped by purpose. (Runnable **demos** live under
 [`../demos/`](../demos/), each in its own folder with a README.)
 
+### `init.sh` / `init.ps1` — `make init` OS bootstrap
+
+Prepares a fresh workstation for the controller, rascal/kitgen builds and local
+demos. Linux/macOS/Git Bash use `init.sh`; Windows uses `init.ps1`. They install
+missing build tools via the native package manager (apt/dnf/pacman/zypper/apk,
+Homebrew, or winget/choco/scoop), download the Go toolchain pinned in `go.mod`
+when missing, run `go mod download`, install optional `garble`, check/install
+Docker, create `detection/.venv` with PyYAML + yara-python, and generate an
+operator keypair + `MESH_PSK` in the gitignored `bin/operator-key.env` when none
+exists. Individual steps can be skipped with `INIT_SKIP_PACKAGES`,
+`INIT_SKIP_MODULES`, `INIT_SKIP_DETECTION`, `INIT_SKIP_GARBLE`,
+`INIT_SKIP_DOCKER`, `INIT_SKIP_KEYS`, or `INIT_NO_PATH_EDIT`.
+
 ### `ci-local.sh` — run CI's commands before CI does
 
 CI pins the Go version from `go.mod` (currently **1.27.4**) and runs `-race -short`,

@@ -68,6 +68,10 @@ host is the anomaly. The implant's own lookups are untouched.
   demo needs **no cgo cross-compiler**.
 - `docker buildx` only if you cross-build a foreign arch (`ARCH` ≠ host).
 
+Env overrides include `PORT`, `ARCH`, `DOCKER`, `RDP_USER` / `RDP_PASS`, and
+`MESH_PSK` (shared by the operator and pivot rascal; defaults to
+`rdp-mesh-demo-psk`).
+
 ## Run
 
 ```sh

@@ -3,6 +3,7 @@
 # ──────────────────────────────────────────────────────────────
 #
 # Usage:
+#   make init                Install OS prerequisites (Go, Python, Docker, keys)
 #   make kitgen              Build kitgen (downloads toolchain + vendors deps)
 #   make controller          Build the controller
 #   make GARBLE=1 controller Build with garble obfuscation
@@ -15,6 +16,9 @@
 #   - garble (optional, install: go install mvdan.cc/garble@latest)
 # ──────────────────────────────────────────────────────────────
 
+.DEFAULT_GOAL := help
+
+ifneq ($(filter-out init quickstart help,$(or $(MAKECMDGOALS),default)),)
 GO_VERSION   := 1.27.4
 # Target OS/Arch for the embedded toolchain and the kitgen binary itself.
 # These can be overridden: make kitgen HOST_OS=windows HOST_ARCH=amd64
@@ -60,11 +64,7 @@ ifdef RD_OPERATOR_PUBKEY
   LDFLAGS := $(LDFLAGS) -X $(SIGN_PKG).publicKeyB64=$(RD_OPERATOR_PUBKEY)
 endif
 
-.PHONY: kitgen controller clean help
-
-help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
-		awk 'BEGIN {FS = ":.*?## "}; {printf "  %-15s %s\n", $$1, $$2}'
+.PHONY: kitgen controller clean
 
 # ──────────────────────────────────────────────────────────────
 # kitgen — Agent Generator
@@ -221,3 +221,25 @@ clean: ## Remove build artifacts
 	rm -rf $(KITGEN_ASSETS)/source.tar.gz
 	rm -rf $(KITGEN_ASSETS)/rust-toolchain.*
 	rm -rf vendor/
+
+endif
+
+# Prepare the workstation for building/running the controller and demos.
+# OS-aware: PowerShell on Windows, bash on Linux/macOS (including Git Bash).
+.PHONY: init
+init: ## Install OS prerequisites (Go, Python venv, Docker, keys, ...)
+ifeq ($(OS),Windows_NT)
+	@powershell -NoProfile -ExecutionPolicy Bypass -File scripts/init.ps1
+else
+	@bash scripts/init.sh
+endif
+
+.PHONY: quickstart
+quickstart: init ## Run init, then verify the detection rule dependencies
+	@echo "Quick check: Sigma structure and YARA compilation"
+	@if test -x detection/.venv/bin/python; then detection/.venv/bin/python scripts/check-detection.py; else detection/.venv/Scripts/python.exe scripts/check-detection.py; fi
+
+.PHONY: help
+help: ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  %-15s %s\n", $$1, $$2}'

@@ -53,6 +53,7 @@
 #     PORT=8669                         # host port for the console
 #     ARCH=arm64|amd64                  # default: host arch
 #     RDP_USER / RDP_PASS               # target account (default demo/Passw0rd!)
+#     MESH_PSK                          # PSK shared by every mesh container
 # ──────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -64,6 +65,10 @@ PORT="${PORT:-8669}"
 RDP_USER="${RDP_USER:-demo}"
 RDP_PASS="${RDP_PASS:-Passw0rd!}"
 GEOMETRY="${GEOMETRY:-1024x768x16}"
+# One PSK for the whole mesh: rascal uses it as the libp2p pnet swarm key and
+# for PSK-derived topics/rendezvous; the controller uses it for its store.
+# Every rascal container MUST get the same value, or the libp2p handshake fails.
+MESH_PSK="${MESH_PSK:-rdp-mesh-demo-psk}"
 SIGN_PKG="internal/sync-mesh/pkg/signing"
 
 _host_arch="$(uname -m)"
@@ -218,6 +223,7 @@ start_mesh() {
   step "[mesh] operator (bootstrap + console on :${PORT})..."
   "$DOCKER" run -d --name desk-operator --network "$NET_OPS" --restart unless-stopped \
     --platform "linux/${ARCH}" -p "127.0.0.1:${PORT}:${PORT}" \
+    -e "MESH_PSK=${MESH_PSK}" \
     "$(image_ops)" --discovery dht --port 4001 --identity /identity.key --relay --debug >/dev/null
   OPS_PEER="$(wait_peerid desk-operator operator)"
   ok "operator peer: ${OPS_PEER}"
@@ -226,6 +232,7 @@ start_mesh() {
   step "[mesh] pivot (legs in BOTH networks — the only route to the target)..."
   "$DOCKER" run -d --name desk-pivot --network "$NET_OPS" --restart unless-stopped \
     --platform "linux/${ARCH}" \
+    -e "MESH_PSK=${MESH_PSK}" \
     "$(image_ops)" --discovery dht --bootstrap "$boot" --relay --debug >/dev/null
   "$DOCKER" network connect "$NET_SEG" desk-pivot
   PIVOT_PEER="$(wait_peerid desk-pivot pivot)"

@@ -1,26 +1,10 @@
 # Evasion Architecture Diagrams
 
-This page bundles Raccoon's Den's evasion architecture into ten
-Mermaid diagrams — from build-time polymorphism through network and
-runtime evasion to operational burn detection. It complements the prose pages
-[Evasion and Kit Generation](Evasion-and-Kit-Generation.md),
-[Stealth Modules](Stealth-Modules.md) and
-[Transport and Networking](Transport-and-Networking.md) with the overall view.
+Mermaid diagrams of Raccoon's Den's evasion architecture, from build-time polymorphism through network and runtime evasion to burn detection. Companion pages: [Evasion and Kit Generation](Evasion-and-Kit-Generation.md), [Stealth Modules](Stealth-Modules.md), [Transport and Networking](Transport-and-Networking.md).
 
-> **Honesty contract.** The diagrams show the *implemented* design. Where a
-> building block has a documented rest-gap, the labeling of the respective
-> feature page and the [OpSec and Honesty Contract](OpSec-and-Honesty-Contract.md)
-> applies — a documented gap is not a shipped capability. In particular,
-> sleep-masking (the Ekko-style BOF and the Nim-loader `sleepMask`/`sleepMaskEx`
-> primitive) **only masks a region it is handed** — never the separate Go
-> rascal's runtime image, stacks or heap — and the Nim-loader primitive is
-> compile-verified only, with no resident-payload variant calling it yet.
+The diagrams show the implemented design. Where a building block has a documented rest-gap, the labeling of the feature page and the [OpSec and Honesty Contract](OpSec-and-Honesty-Contract.md) apply. In particular, sleep-masking (the Ekko-style BOF and the Nim-loader `sleepMask`/`sleepMaskEx` primitive) masks only a region it is handed — never the separate Go rascal's runtime image, stacks or heap — and the Nim-loader primitive is compile-verified only, with no resident-payload variant calling it yet.
 
----
-
-## 1. Evasion Stack Overview
-
-*Figure — the six evasion layers from build time to operational security.*
+## 1. Evasion stack overview
 
 ```mermaid
 graph TB
@@ -78,11 +62,7 @@ graph TB
     BC --> AM --> EK --> SD
 ```
 
----
-
-## 2. Build Pipeline (kitgen to Binary)
-
-*Figure — kitgen extracts, injects junk, garbles, mutates and bakes in the Ed25519 key; then the delivery modes branch off.*
+## 2. Build pipeline
 
 ```mermaid
 flowchart LR
@@ -101,11 +81,9 @@ flowchart LR
     WNIMC --> INST[Trojanized installer]
 ```
 
----
+## 3. Junk-code retention
 
-## 3. Junk-Code Retention (Opaque Predicate)
-
-*Figure — why the linker keeps dead junk code: an opaque predicate over an ldflags variable that the compiler cannot prove away.*
+An opaque predicate over an ldflags variable keeps dead junk code in the binary: the compiler cannot prove it away.
 
 ```mermaid
 flowchart TD
@@ -117,11 +95,9 @@ flowchart TD
     RETAIN --> TEXT[.text contains real basic blocks<br/>zero runtime cost]
 ```
 
----
+## 4. Nim-loader sleep-masking cycle
 
-## 4. Nim-Loader Sleep-Masking Cycle
-
-*Figure — Nim-loader `sleepMask`/`sleepMaskEx` primitive (compile-verified only): masks only the region it is handed, not the separate Go rascal process.*
+`sleepMask`/`sleepMaskEx` (compile-verified only) masks only the region it is handed, not the separate Go rascal process.
 
 ```mermaid
 sequenceDiagram
@@ -142,11 +118,9 @@ sequenceDiagram
     Note over L,M: COMPILE-VERIFIED ONLY — no resident-payload variant calls it yet
 ```
 
----
+## 5. Indirect syscalls (Hell's Gate + Halo's Gate)
 
-## 5. Indirect Syscalls (Hells Gate + Halos Gate)
-
-*Figure — SSN resolution via Hells Gate; if the stub is hooked, fall back to Halos Gate (neighbor scan); the syscall runs through an ntdll gadget, RIP stays in ntdll.*
+SSN resolution via Hell's Gate; if the stub is hooked, Halo's Gate scans neighbouring stubs. The syscall runs through an ntdll gadget, so RIP stays in ntdll.
 
 ```mermaid
 flowchart TD
@@ -166,22 +140,20 @@ flowchart TD
     FAIL --> API[kernel32 VirtualAlloc<br/>RIP points to loader]
 ```
 
----
+## 6. BlueCheck auto-morph lifecycle
 
-## 6. BlueCheck Auto-Morph Lifecycle
-
-*Figure — periodic VT lookup (GET-only); on detected burn, rebuild with a new permutation, Ed25519 signature and optional mesh push.*
+Periodic VT lookup (GET only); on a detected burn, rebuild with a new permutation and Ed25519 signature, optionally pushing to the mesh.
 
 ```mermaid
 flowchart LR
-    BUILD[kitgen generate<br/>--permutate] --> DEPLOY[Deploy<br/>Hash abc123]
+    BUILD[kitgen generate] --> DEPLOY[Deploy<br/>Hash abc123]
     DEPLOY --> TRACK[BlueCheck tracks<br/>Hash abc123]
     TRACK --> POLL[Periodic<br/>VT-Lookup<br/>GET only]
     POLL -->|200 sample known| BURN[BURNED<br/>3/72 Detections]
     POLL -->|404 unknown| CLEAN[CLEAN]
     CLEAN --> POLL
     BURN -->|OnBurn notify| WEBHOOK[Slack/Teams Webhook]
-    BURN -->|OnBurn rebuild| REBUILD[kitgen generate<br/>--permutate<br/>new hash def456]
+    BURN -->|OnBurn rebuild| REBUILD[kitgen generate<br/>new hash def456]
     BURN -->|OnBurn morph| MORPH[Rebuild +<br/>Mesh-Push to peers]
     REBUILD --> SIGN2[morph-sign Ed25519]
     MORPH --> SIGN2
@@ -189,11 +161,9 @@ flowchart LR
     NEWTRACK --> POLL
 ```
 
----
+## 7. Network evasion stack
 
-## 7. Network Evasion Stack
-
-*Figure — from the application layer to the egress layer; the transport cascade is mesh-first with CDN/Polling/LoTS as fallbacks.*
+Application layer to egress; the transport cascade is mesh-first with CDN, polling and LoTS as fallbacks.
 
 ```mermaid
 flowchart TB
@@ -229,11 +199,9 @@ flowchart TB
     POLLR --> EGRR
 ```
 
----
+## 8. Delivery paths
 
-## 8. Delivery Paths
-
-*Figure — kitgen's delivery modes and the Nim-Loader's three disguise formats.*
+kitgen's delivery modes and the Nim-loader's disguise formats.
 
 ```mermaid
 flowchart TD
@@ -258,11 +226,9 @@ flowchart TD
     SMB2 --> TARGET
 ```
 
----
+## 9. IAT-camouflage polymorphism
 
-## 9. IAT-Camouflage Polymorphism
-
-*Figure — each hardened Nim-loader build gets a different IAT fingerprint from a 19-entry pool across 5 DLLs via a per-build bitmask (524288 combinations); kitgen forces at least one symbol per non-kernel DLL group.*
+Each hardened Nim-loader build gets a different IAT fingerprint from a 19-entry pool across 5 DLLs via a per-build bitmask (524288 combinations). kitgen forces at least one symbol per non-kernel DLL group.
 
 ```mermaid
 flowchart LR
@@ -285,11 +251,9 @@ flowchart LR
     B1K -.->|Each build has<br/>a different IAT fingerprint<br/>524288 combinations| B2K
 ```
 
----
+## 10. Detection vs. evasion matrix
 
-## 10. Detection vs. Evasion Matrix
-
-*Figure — what a Defender/EDR observes vs. how the accompanying purple-team material maps to it.*
+What a Defender/EDR observes, mapped to the accompanying purple-team material.
 
 ```mermaid
 flowchart LR

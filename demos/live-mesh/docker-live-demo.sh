@@ -92,6 +92,12 @@ AMD64_NODES="${AMD64_NODES:-2}"
 case "$AMD64_NODES" in ''|*[!0-9]*) echo "AMD64_NODES must be an integer" >&2; exit 1 ;; esac
 [ "$AMD64_NODES" -gt "$NODES" ] && AMD64_NODES="$NODES"
 PORT="${PORT:-8666}"
+# One PSK for the whole mesh: rascal uses $MESH_PSK both as the libp2p pnet
+# swarm key and for PSK-derived topics/rendezvous, and the controller uses it
+# for the encrypted store. Every container MUST get the same value — an
+# operator with PSK and peers without cannot complete the libp2p handshake
+# ("failed to negotiate security protocol: incoming message was too large").
+MESH_PSK="${MESH_PSK:-demo-mesh-psk-for-store-encryption-32b}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DEMO_DIR="$ROOT/bin/docker-demo"
 KEY_ENV="$DEMO_DIR/demo-key.env"
@@ -403,7 +409,7 @@ start_mesh() {
     "$DOCKER" run -d --name operator --network "$NETWORK" --restart unless-stopped \
         --platform "linux/${HOST_ARCH}" \
         -p "127.0.0.1:${PORT}:${PORT}" \
-        -e MESH_PSK=demo-mesh-psk-for-store-encryption-32b \
+        -e "MESH_PSK=${MESH_PSK}" \
         "$op_img" --discovery dht --port 4001 --identity /identity.key --relay --debug >/dev/null
 
     # Wait for the operator to announce its peer ID.
@@ -434,6 +440,7 @@ start_mesh() {
         local rimg; rimg="$(image_for_arch "$rarch")"
         "$DOCKER" run -d --name "rascal-$i" --network "$NETWORK" --restart unless-stopped \
             --platform "linux/${rarch}" \
+            -e "MESH_PSK=${MESH_PSK}" \
             "$rimg" --discovery dht --bootstrap "$boot" --relay --debug >/dev/null
         if [ "$rarch" = "amd64" ] && [ "$HOST_ARCH" != "amd64" ]; then
             echo -e "  ${C_GREEN}✓${C_RESET} rascal-$i up ${C_YELLOW}(linux/amd64, emulated)${C_RESET}"
@@ -449,6 +456,7 @@ start_mesh() {
         echo -e "  ${C_GRAY}[mesh] Starting vnc-target (cgo rascal + Xvfb desktop ${VNC_GEOMETRY}, native linux/${HOST_ARCH})...${C_RESET}"
         "$DOCKER" run -d --name vnc-target --network "$NETWORK" --restart unless-stopped \
             --platform "linux/${HOST_ARCH}" -e "VNC_GEOMETRY=${VNC_GEOMETRY}" \
+            -e "MESH_PSK=${MESH_PSK}" \
             "$(image_vnc)" --discovery dht --bootstrap "$boot" --relay --debug >/dev/null
         for i in $(seq 1 30); do
             VNC_TARGET_PEER="$("$DOCKER" logs vnc-target 2>&1 | sed -n 's/.*Node started: \([0-9A-Za-z]*\).*/\1/p' | head -1 || true)"

@@ -34,6 +34,7 @@
 #     VNC_GEOMETRY=1280x800x24          # Xvfb screen geometry on the target
 #     CC="zig cc -target ..."           # force the cgo cross-compiler
 #     MORPH_PUB=... MORPH_PRIV=...      # reuse a fixed signing keypair
+#     MESH_PSK                          # PSK shared by every mesh container
 # ──────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -42,6 +43,10 @@ NETWORK="${NETWORK:-raccoon-vnc}"
 IMAGE_REPO="${IMAGE_REPO:-raccoon-vnc-demo}"
 PORT="${PORT:-8666}"
 VNC_GEOMETRY="${VNC_GEOMETRY:-1280x800x24}"
+# One PSK for the whole mesh: rascal uses it as the libp2p pnet swarm key and
+# for PSK-derived topics/rendezvous; the controller uses it for its store.
+# Every rascal container MUST get the same value, or the libp2p handshake fails.
+MESH_PSK="${MESH_PSK:-vnc-bof-demo-psk}"
 SIGN_PKG="internal/sync-mesh/pkg/signing"
 
 _host_arch="$(uname -m)"
@@ -218,6 +223,7 @@ start_mesh() {
     echo -e "  ${C_GRAY}[mesh] Starting operator (bootstrap, graph UI on :${PORT})...${C_RESET}"
     "$DOCKER" run -d --name operator --network "$NETWORK" --restart unless-stopped \
         --platform "linux/${ARCH}" -p "127.0.0.1:${PORT}:${PORT}" \
+        -e "MESH_PSK=${MESH_PSK}" \
         "$(image_operator)" --discovery dht --port 4001 --identity /identity.key --relay --debug >/dev/null
 
     local peerid="" i
@@ -233,6 +239,7 @@ start_mesh() {
     echo -e "  ${C_GRAY}[mesh] Starting target (cgo rascal + Xvfb desktop, ${VNC_GEOMETRY})...${C_RESET}"
     "$DOCKER" run -d --name vnc-target --network "$NETWORK" --restart unless-stopped \
         --platform "linux/${ARCH}" -e "VNC_GEOMETRY=${VNC_GEOMETRY}" \
+        -e "MESH_PSK=${MESH_PSK}" \
         "$(image_target)" --discovery dht --bootstrap "$boot" --relay --debug >/dev/null
 
     TARGET_PEER=""
@@ -247,9 +254,15 @@ start_mesh() {
 }
 
 start_graph() {
-    echo -e "  ${C_GRAY}[graph] Launching controller graph UI + socat inside operator...${C_RESET}"
+    echo -e "  ${C_GRAY}[graph] Launching controller graph UI + auto sign-in + socat inside operator...${C_RESET}"
+    # Write the operator private key to a file over STDIN (kept off process argv,
+    # mode 600). Its public half is baked into the binaries, so signing in here
+    # unlocks the OpSec-gated VNC BOF dispatch from the graph UI.
+    printf '%s' "$PRIV" | "$DOCKER" exec -i operator sh -c 'umask 077; cat > /op.key'
+    # The 4s pause lets the controller attach to the local rascal IPC before
+    # `sign` runs; then sleep infinity holds the REPL's stdin open.
     "$DOCKER" exec -d operator sh -c \
-        'sleep infinity | controller --graph --audit /tmp/audit.jsonl > /tmp/controller.log 2>&1'
+        '{ sleep 4; echo "sign -path /op.key"; sleep infinity; } | controller --graph --audit /tmp/audit.jsonl > /tmp/controller.log 2>&1'
     local gport="" i
     for i in $(seq 1 60); do
         gport="$("$DOCKER" exec operator sh -c 'cat /tmp/controller.log 2>/dev/null' \
@@ -262,6 +275,15 @@ start_graph() {
     fi
     "$DOCKER" exec -d operator sh -c "socat TCP-LISTEN:${PORT},fork,reuseaddr TCP:127.0.0.1:${gport}"
     echo -e "  ${C_GREEN}✓${C_RESET} graph UI bridged: host 127.0.0.1:${PORT} → operator :${gport}"
+    local signed="" j
+    for j in $(seq 1 15); do
+        if "$DOCKER" exec operator sh -c 'cat /tmp/controller.log 2>/dev/null' | grep -q "Signed in as operator"; then
+            signed="yes"; break
+        fi
+        sleep 1
+    done
+    [ -n "$signed" ] && echo -e "  ${C_GREEN}✓${C_RESET} signed in as operator — OpSec-gated VNC actions unlocked" \
+                     || echo -e "  ${C_YELLOW}!${C_RESET} sign-in not confirmed — paste the private key (printed above) into the UI sign-in"
 }
 
 print_recipe() {

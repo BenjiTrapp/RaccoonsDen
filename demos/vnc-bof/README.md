@@ -80,6 +80,7 @@ vncbof linux-arm64 bind 0.0.0.0 5900
 | `VNC_GEOMETRY` | `1280x800x24` | Xvfb screen geometry on the target |
 | `CC` | auto | force the cgo cross-compiler |
 | `DOCKER` | `docker` | docker binary/path |
+| `MESH_PSK` | `vnc-bof-demo-psk` | PSK shared by the operator and target rascal |
 | `MORPH_PUB` / `MORPH_PRIV` | fresh | reuse a fixed signing keypair |
 
 ## Honesty / rest-gaps

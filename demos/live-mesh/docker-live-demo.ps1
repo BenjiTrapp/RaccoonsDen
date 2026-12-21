@@ -27,6 +27,7 @@
 #                                        #   if not, falls back to all-native.
 #                                        #   Ignored when the host is already amd64.
 #     $env:PORT        = 8666            # host port published for the graph UI
+#     $env:MESH_PSK                      # mesh PSK (same default as the bash twin)
 #     $env:MORPH_PUB / $env:MORPH_PRIV   # reuse a fixed keypair instead of gen
 #     $env:BUSYBOF     = 1               # build rascal WITH cgo + embed BusyBOF .o
 #                                        #   objects. HONEST WINDOWS NOTE: the object
@@ -51,6 +52,11 @@ $Network   = if ($env:NETWORK) { $env:NETWORK } else { "raccoon-mesh" }
 $ImageRepo = if ($env:IMAGE_REPO) { $env:IMAGE_REPO } else { "raccoon-demo" }
 $BusyBof   = if ($env:BUSYBOF -eq "1") { $true } else { $false }
 $Port      = if ($env:PORT) { [int]$env:PORT } else { 8666 }
+# One PSK for the whole mesh: rascal uses $MESH_PSK as the libp2p pnet swarm
+# key and for PSK-derived topics/rendezvous, and the controller uses it for the
+# encrypted store. Every container MUST get the same value — an operator with a
+# PSK and peers without one cannot complete the libp2p handshake.
+$Psk       = if ($env:MESH_PSK) { $env:MESH_PSK } else { "demo-mesh-psk-for-store-encryption-32b" }
 
 $Root    = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $DemoDir = Join-Path $Root "bin\docker-demo"
@@ -316,6 +322,7 @@ function Start-Mesh {
     & $Docker run -d --name operator --network $Network --restart unless-stopped `
         --platform "linux/$HostArch" `
         -p "127.0.0.1:${Port}:${Port}" `
+        -e "MESH_PSK=$Psk" `
         $opImg --discovery dht --port 4001 --identity /identity.key --relay --debug | Out-Null
 
     # Wait for the operator to announce its peer ID.
@@ -345,6 +352,7 @@ function Start-Mesh {
         $rimg = Image-For-Arch $rarch
         & $Docker run -d --name "rascal-$i" --network $Network --restart unless-stopped `
             --platform "linux/$rarch" `
+            -e "MESH_PSK=$Psk" `
             $rimg --discovery dht --bootstrap $boot --relay --debug | Out-Null
         if ($rarch -eq "amd64" -and $HostArch -ne "amd64") {
             Write-Host "  [ok] rascal-$i up (linux/amd64, emulated)" -ForegroundColor Green
