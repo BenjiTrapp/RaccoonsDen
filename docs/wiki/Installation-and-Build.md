@@ -5,7 +5,7 @@ Raccoon's Den builds three binaries — `kitgen`, `controller`, `rascal` — fro
 ## Prerequisites
 
 - Go 1.27.4 (the module pins the toolchain).
-- Dependencies are vendored (`vendor/`), so builds are offline-capable with `GOFLAGS=-mod=vendor`.
+- `vendor/` is **not** in the repository (it is gitignored); `make vendor` or `make kitgen` creates it from `go.mod`/`go.sum`. Once it exists, builds are offline-capable with `GOFLAGS=-mod=vendor` — a fresh clone is not, and needs network for the first module fetch.
 - Optional: `garble` for obfuscated builds; cross-gcc/mingw for compiling C BOFs.
 
 ## Makefile targets
@@ -38,9 +38,35 @@ make GARBLE=1 …
 GARBLE=1 ./build.sh
 ```
 
-This swaps `go build` for `garble -tiny -seed=random build`; `GARBLE_LITERALS=1` adds the much slower `-literals` pass on top. `scripts/build/garble-build.sh` is the one-line wrapper goreleaser uses as its `gobinary` (`exec garble -tiny -seed=random "$@"`); `.gitattributes` forces LF and the execute bit on it.
+This swaps `go build` for `garble -tiny -seed=random build`; `GARBLE_LITERALS=1` adds the much slower `-literals` pass on top. `scripts/build/garble-build.sh` is the one-line wrapper goreleaser uses as its build `tool` (`exec garble -tiny -seed=random "$@"`); `.gitattributes` forces LF and the execute bit on it.
 
-`-literals` is deliberately **not** in the release path: on the full tree it never finished inside the release job's 30-minute budget (29m17s and still building when run 50846273054 was killed), which is why release v1.2.06 shipped with no binaries attached. The controller additionally needs `GOGARBLE=internal/sync-mesh` — without it garble cannot resolve go-sqlite3's cross-package `//go:linkname` and the link fails outright.
+`-literals` is deliberately **not** in the release path: on the full tree it never finished inside the release job's 30-minute budget (29m17s and still building when run 50846273054 was killed), and that run attached no binaries at all. The controller additionally needs `GOGARBLE=internal/sync-mesh` — without it garble cannot resolve go-sqlite3's cross-package `//go:linkname` and the link fails outright, producing no binary. With both corrected, the same pipeline completed in 1m14s and v1.2.06 now carries its full asset set (see [Released artifacts](#released-artifacts) below).
+
+## Released artifacts
+
+A tag push runs [`release.yml`](https://github.com/BenjiTrapp/RaccoonsDen/blob/main/.github/workflows/release.yml), which builds `kitgen` through the two-phase Makefile pipeline and lets goreleaser handle `controller` and `demo`. Per release you get:
+
+| Asset | Platforms | Built by |
+| --- | --- | --- |
+| `kitgen-<os>-<arch>` (`.exe` on windows) | linux, darwin, windows × amd64/arm64 (no windows/arm64) | `make GARBLE=1 kitgen`, attached by `softprops/action-gh-release` |
+| `raccoons-den_<os>_<arch>.tar.gz` (`.zip` on windows) | same, minus windows/arm64 | goreleaser `archives` — contains `controller`, `demo`, `LICENSE`, `README.md` |
+| `raccoons-den-controller_<version>_<arch>.deb` / `.rpm` | linux amd64, arm64 | goreleaser `nfpms` (pure-Go nfpm, installs to `/usr/bin`) |
+| `checksums.txt` | — | SHA-256 over the goreleaser artifacts (not the `kitgen` binaries) |
+
+Note the gap in the last row: `checksums.txt` is produced by goreleaser and therefore covers the archives and packages only. The `kitgen` binaries are attached by a separate step and are **not** listed in it.
+
+## Container image
+
+```
+docker pull ghcr.io/benjitrapp/raccoons-den:latest
+docker run --rm ghcr.io/benjitrapp/raccoons-den:latest --help
+```
+
+`ghcr.io/benjitrapp/raccoons-den:<version>` and `:latest` are multi-arch manifests covering `linux/amd64` and `linux/arm64`. The image holds the garbled, `CGO_ENABLED=0`, `-s -w` stripped **controller** on `alpine:3.20` and runs as the unprivileged `raccoon` user; `kitgen` and `rascal` are not in it.
+
+Per-architecture tags (`:<version>-amd64`, `:latest-arm64`, …) **no longer exist**. They were intermediates of the old `dockers:` + `docker_manifests:` scheme, which had to push per-arch images before stitching a manifest from them. Since the move to goreleaser's `dockers_v2`, one `docker buildx build --push` publishes the manifest directly, so pin the plain tag.
+
+> ⚠ Running this exposes the operator control plane (web UI, file browser, mesh bootstrap). Bind it to a trusted network and pass secrets via the environment (`$MESH_PSK`, …), never on argv.
 
 ## Signing trust anchor (fail-closed)
 
@@ -58,4 +84,4 @@ go vet ./pkg/...
 
 CI vets against `go.mod` (Go 1.27.4). A non-constant format string passed to a `Printf`-style logger is a vet error since Go 1.24 — use `logger.Warn("…%v…", err)`, not string concatenation.
 
-_Source: `Makefile`, `build.sh`, `scripts/build/garble-build.sh`, `pkg/signing/signing.go`._
+_Source: `Makefile`, `build.sh`, `scripts/build/garble-build.sh`, `pkg/signing/signing.go`, `.goreleaser.yaml`, `Dockerfile`, `.github/workflows/release.yml`._

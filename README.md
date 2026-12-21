@@ -281,12 +281,20 @@ explains why a decentralized design cannot guarantee anonymity or uninterrupted 
 | Understand the design | [Compare topologies](#why-decentralized-c2) · [Process boundaries](#how-it-works) · [Trust model](#trust-model) |
 | Review exercise data | [Engagement records](#engagement-data) · [Collaborative editing](#collaborative-editing) · [Report generation](#report-generation) |
 | Check a claim | [Threat model](docs/THREAT-MODEL.md) · [Verification status](docs/wiki/Verification-Status.md) · [Detection rules](detection/README.md) |
+| Install or run it | [Build from source](docs/wiki/Installation-and-Build.md) · [Released artifacts](docs/wiki/Installation-and-Build.md#released-artifacts) · [Container image](docs/wiki/Installation-and-Build.md#container-image) |
 | Read online | Open the [GitHub Pages wiki](https://benjitrapp.github.io/RaccoonsDen/). |
 | Read offline | Download the [single-file HTML wiki](docs/wiki/raccoons-den-wiki.html) and open it in a browser. |
 
 ## Demo
 
 [**Open the illustrated demo**](docs/C2_DEMO.md) for the full gallery and video chapters.
+
+To run something yourself instead of watching it, [`demos/`](demos/) holds nine
+self-standing lab demos — live mesh, multi-operator collaboration, RDP/VNC
+pivoting, the SMB browser, the evasion builder, the report engine and more. Each
+brings up its own containers and tears them down again; read
+[`demos/README.md`](demos/README.md) first for the one exception that leaves the
+lab.
 
 | English video | Length | What you’ll see |
 | --- | --- | --- |
@@ -706,7 +714,7 @@ above link to those definitions and make no claim about the latest run.
 | Collaboration | [Engagement comparison tests](pkg/engsync/engsync_test.go) | [Multi-operator notes](docs/wiki/Multi-Operator.md) describe state that stays local. |
 | Reporting | [PDF freshness tests](controller/reportcompile_test.go) | Check the stored build against the current sources. |
 | Detection | [Security workflow](.github/workflows/security.yml) | Rule checks and fuzz tests cover different failure modes. Neither measures field false-positive rates. |
-| Releases | [Release workflow](.github/workflows/release.yml) · [GoReleaser configuration](.goreleaser.yaml) | A release configuration alone cannot confirm publication. |
+| Releases | [Release workflow](.github/workflows/release.yml) · [GoReleaser configuration](.goreleaser.yaml) · [published assets](https://github.com/BenjiTrapp/RaccoonsDen/releases/latest) | A release configuration alone cannot confirm publication — check the assets on the release itself. `v1.2.06` carries the `kitgen` binaries, archives, `.deb`/`.rpm` and `checksums.txt`; `ghcr.io/benjitrapp/raccoons-den:1.2.06` resolves to a `linux/amd64` + `linux/arm64` manifest. `checksums.txt` covers the goreleaser artifacts only, not the `kitgen` binaries. |
 | Governance | [Code of conduct](CODE_OF_CONDUCT.md) · [Issue templates](.github/ISSUE_TEMPLATE/) · [Security policy](SECURITY.md) | Report vulnerabilities through the private channel in the security policy. |
 
 ### Documentation maintenance
