@@ -20,7 +20,7 @@ import (
 	"bytes"
 	"debug/macho"
 	"fmt"
-	"path/filepath"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -134,7 +134,7 @@ func dylibProxySearchDirsFrom(hostDir string, rpaths []string) (dirs, skipped []
 	seen := map[string]bool{hostDir: true}
 	dirs = []string{hostDir}
 	for _, rp := range rpaths {
-		if !strings.HasPrefix(rp, "@") && !filepath.IsAbs(rp) {
+		if !strings.HasPrefix(rp, "@") && !path.IsAbs(rp) {
 			skipped = append(skipped, rp)
 			continue
 		}
@@ -144,8 +144,8 @@ func dylibProxySearchDirsFrom(hostDir string, rpaths []string) (dirs, skipped []
 			skipped = append(skipped, rp)
 			continue
 		}
-		expanded = filepath.Clean(expanded)
-		if !filepath.IsAbs(expanded) {
+		expanded = path.Clean(expanded)
+		if !path.IsAbs(expanded) {
 			skipped = append(skipped, rp)
 			continue
 		}
@@ -166,7 +166,7 @@ func dylibProxySearchDirsFrom(hostDir string, rpaths []string) (dirs, skipped []
 // empty reason reads like a missing one.
 func dylibProxyLoadableReasonFrom(position, hostBinary, hostDir string, rpaths []string) string {
 	dirs, skipped := dylibProxySearchDirsFrom(hostDir, rpaths)
-	posDir := filepath.Dir(filepath.Clean(position))
+	posDir := path.Dir(path.Clean(position))
 	for _, d := range dirs {
 		if d == posDir {
 			return ""
@@ -384,7 +384,7 @@ func dylibProxyLibraryProblemFrom(f dylibLibraryFacts) (problem string, readable
 		// THE SLOT CASE: the genuine library is about to be renamed aside, so
 		// the proxy MUST forward to its new name or every symbol the host
 		// resolves through it disappears.
-		want := persistwire.DarwinForwardPrefix + filepath.Base(f.Backup)
+		want := persistwire.DarwinForwardPrefix + path.Base(f.Backup)
 		if len(f.Reexports) == 0 {
 			return fmt.Sprintf("dylib-proxy-slot: %s carries no LC_REEXPORT_DYLIB at all — it "+
 				"forwards nothing, so every symbol the host program resolves through %s would be "+
@@ -396,7 +396,7 @@ func dylibProxyLibraryProblemFrom(f dylibLibraryFacts) (problem string, readable
 					"the genuine library to %s, so the proxy must re-export %q — a proxy forwarding "+
 					"to a name nothing will ever create breaks the host program on its next load; "+
 					"rebuild it with --forward-to %s",
-					f.Library, got, f.Backup, want, filepath.Base(f.Backup)), true
+					f.Library, got, f.Backup, want, path.Base(f.Backup)), true
 			}
 		}
 	}

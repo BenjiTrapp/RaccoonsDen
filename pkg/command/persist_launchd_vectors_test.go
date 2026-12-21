@@ -38,6 +38,7 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,8 +95,8 @@ func launchdVerdict(data []byte) string {
 	}
 	program, ok := darwinPlistProgramPath(data)
 	switch {
-	case ok && program != "" && filepath.IsAbs(program):
-		return "target dir: " + filepath.Dir(program)
+	case ok && program != "" && path.IsAbs(program):
+		return "target dir: " + path.Dir(program)
 	case ok:
 		return "problem: not an absolute path"
 	case bytes.Contains(data, []byte("<key>Program")):

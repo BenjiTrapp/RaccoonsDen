@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strings"
 	"unicode"
@@ -361,7 +361,7 @@ func systemdUnitPath(scope, name string) (string, error) {
 	}
 	switch scope {
 	case "system":
-		return filepath.Join("/etc/systemd/system", name+".service"), nil
+		return path.Join("/etc/systemd/system", name+".service"), nil
 	case "user":
 		// Resolve (pkg/persist) deliberately keeps "~/" symbolic because it
 		// runs on the operator's machine, not this host; expanding it here
@@ -373,7 +373,7 @@ func systemdUnitPath(scope, name string) (string, error) {
 		if home == "" {
 			return "", errors.New("systemd-unit scope=user needs $HOME set, and refuses to guess")
 		}
-		return filepath.Join(home, ".config", "systemd", "user", name+".service"), nil
+		return path.Join(home, ".config", "systemd", "user", name+".service"), nil
 	default:
 		return "", fmt.Errorf("systemd-unit scope must be %q or %q, got %q", "user", "system", scope)
 	}
@@ -529,8 +529,8 @@ WantedBy=default.target
 // `persist revert`, bypassing the console entirely) is exactly the input
 // this guards against.
 func scopeAndNameFromUnitPath(locator string) (scope, name string, err error) {
-	dir := filepath.Dir(locator)
-	base := filepath.Base(locator)
+	dir := path.Dir(locator)
+	base := path.Base(locator)
 	name = strings.TrimSuffix(base, ".service")
 	if name == base || name == "" {
 		return "", "", fmt.Errorf("%s: not a .service unit path", locator)
@@ -541,7 +541,7 @@ func scopeAndNameFromUnitPath(locator string) (scope, name string, err error) {
 		return "system", name, nil
 	}
 	if home := os.Getenv("HOME"); home != "" {
-		if userDir := filepath.Join(home, ".config", "systemd", "user"); dir == userDir {
+		if userDir := path.Join(home, ".config", "systemd", "user"); dir == userDir {
 			return "user", name, nil
 		}
 	}
@@ -611,9 +611,9 @@ func shellProfilePath(profile string) (string, error) {
 	}
 	switch profile {
 	case "bashrc":
-		return filepath.Join(home, ".bashrc"), nil
+		return path.Join(home, ".bashrc"), nil
 	case "zshrc":
-		return filepath.Join(home, ".zshrc"), nil
+		return path.Join(home, ".zshrc"), nil
 	default:
 		return "", fmt.Errorf("shell-profile profile must be %q or %q, got %q", "bashrc", "zshrc", profile)
 	}
@@ -639,9 +639,9 @@ func shellProfileFromPath(locator string) (profile string, err error) {
 		return "", errors.New("shell-profile needs $HOME set, and refuses to guess")
 	}
 	switch locator {
-	case filepath.Join(home, ".bashrc"):
+	case path.Join(home, ".bashrc"):
 		return "bashrc", nil
-	case filepath.Join(home, ".zshrc"):
+	case path.Join(home, ".zshrc"):
 		return "zshrc", nil
 	default:
 		return "", fmt.Errorf("%s: not a shell-profile location this family would have created "+

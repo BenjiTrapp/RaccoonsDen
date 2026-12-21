@@ -19,7 +19,10 @@
 # where it refuses an unconfigured image exactly as it does natively.
 #
 # On a Linux host these sections are harmless: the same rust-lld is used and the
-# result is the same static binary.
+# result is the same static binary. ring's C/assembly build still needs a
+# compiler for the target: on Linux, cc defaults to `aarch64-linux-musl-gcc`
+# unless told otherwise, so CI sets `CC_aarch64_unknown_linux_musl=clang`.
+# clang then cross-compiles without a musl sysroot (ring adds `-nostdlibinc`).
 #
 # RUN THE BUILD FROM THIS DIRECTORY. Cargo discovers config from the CURRENT
 # WORKING DIRECTORY upward, not from the manifest's directory -- so

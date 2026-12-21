@@ -111,12 +111,12 @@ type stubAnswerVec struct {
 // standInAnswers builds a stand-in's five answers for a given platform from the
 // one TEMPLATE every stand-in uses.
 //
-// DERIVED FOR THE TWO PLATFORMS THE TESTS ARE NOT RUNNING ON, and MEASURED for
-// the one they are — and TestTheDerivedStandInRowsAgreeWithTheMeasuredOne
-// compares the two for the host, so whichever platform runs the suite validates
-// the derivation. Without that, the rows for the other platforms would be a
-// transcription nothing checks; with it, every platform's row is one assertion
-// away from a real measurement.
+// THIS IS THE DERIVED FORM. The generator overwrites it with a live measurement
+// for the host platform and preserves rows already measured on other platforms
+// (derived=false in the committed file); any platform not yet measured keeps
+// this template row marked derived. TestTheDerivedStandInRowsAgreeWithTheMeasuredOne
+// checks every recorded row against this template on every host, so a template
+// change that contradicts a preserved measurement reds immediately.
 func standInAnswers(family, requires, goos string) stubAnswerVec {
 	msg := fmt.Sprintf("%s requires %s, running on %s", family, requires, goos)
 	return stubAnswerVec{
@@ -379,8 +379,9 @@ func buildRegistryVectors(t *testing.T) registryVectorFile {
 		}
 	}
 
-	// What a stand-in answers, for every platform: MEASURED on this host and
-	// DERIVED for the other two from the same template.
+	// What a stand-in answers, for every platform: measured live on this host,
+	// preserved from the committed file when another host already measured it,
+	// and template-derived only for a platform not measured yet.
 	var stubs []stubAnswerVec
 	standIns := []struct{ family, requires string }{
 		{"systemd-unit", "linux"},

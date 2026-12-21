@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -287,11 +288,11 @@ func linuxUnitPath() string {
 	if home == "" {
 		home = "/root"
 	}
-	return filepath.Join(home, ".config", "systemd", "user", linuxServiceName+".service")
+	return path.Join(home, ".config", "systemd", "user", linuxServiceName+".service")
 }
 
 func linuxTargetBinary() string {
-	return filepath.Join(linuxInstallDir, linuxBinaryName)
+	return path.Join(linuxInstallDir, linuxBinaryName)
 }
 
 // linuxUnitContent renders the systemd user unit. Extracted as a pure function
@@ -339,7 +340,7 @@ func linuxInstall() (string, error) {
 	}
 
 	// Create systemd unit directory
-	unitDir := filepath.Dir(linuxUnitPath())
+	unitDir := path.Dir(linuxUnitPath())
 	if err := os.MkdirAll(unitDir, 0755); err != nil {
 		return "", fmt.Errorf("mkdir unit dir: %w", err)
 	}
@@ -546,15 +547,15 @@ func darwinHome() string {
 }
 
 func darwinPlistPath() string {
-	return filepath.Join(darwinHome(), "Library", "LaunchAgents", darwinLabel+".plist")
+	return path.Join(darwinHome(), "Library", "LaunchAgents", darwinLabel+".plist")
 }
 
 func darwinInstallDir() string {
-	return filepath.Join(darwinHome(), "Library", "Application Support", darwinVendorDir)
+	return path.Join(darwinHome(), "Library", "Application Support", darwinVendorDir)
 }
 
 func darwinTargetBinary() string {
-	return filepath.Join(darwinInstallDir(), darwinBinaryName)
+	return path.Join(darwinInstallDir(), darwinBinaryName)
 }
 
 // darwinPlistContent renders the user-LaunchAgent plist. Extracted as a pure
@@ -635,7 +636,7 @@ func darwinInstall() (string, error) {
 	safeArgs := strings.Fields(sanitizeArgs())
 	plist := darwinPlistContent(darwinLabel, target, safeArgs)
 
-	plistDir := filepath.Dir(darwinPlistPath())
+	plistDir := path.Dir(darwinPlistPath())
 	if err := os.MkdirAll(plistDir, 0755); err != nil {
 		return "", fmt.Errorf("mkdir plist dir: %w", err)
 	}

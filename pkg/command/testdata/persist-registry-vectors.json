@@ -13,10 +13,11 @@
     "shell_profile_has_stub": false,
     "stub_locate_is_an_answer": true,
     "stub_reply_shape": "\u003cfamily\u003e requires \u003cos\u003e, running on \u003cgoos\u003e",
-    "stub_rows_are_derived_off_host": true,
+    "stub_rows_are_derived_off_host": false,
     "stub_rows_measured_on": [
       "darwin",
-      "linux"
+      "linux",
+      "windows"
     ],
     "stub_scan_finds_nothing": true,
     "stub_verify_verdict": "unknown",
@@ -300,7 +301,7 @@
       "verify_verdict": "unknown",
       "locate_wire": "feasible=false occupied=false reason=dylib-proxy requires darwin, running on windows",
       "scan_reply": "no dylib-proxy locators found",
-      "derived": true,
+      "derived": false,
       "why": "APPLY AND REVERT FAIL, verify answers UNKNOWN and locate answers with feasible=false and the reason as prose — a port that failed all five would turn \"I cannot look\" into \"it is gone\""
     },
     {
@@ -312,7 +313,7 @@
       "verify_verdict": "unknown",
       "locate_wire": "feasible=false occupied=false reason=systemd-unit requires linux, running on windows",
       "scan_reply": "no systemd-unit locators found",
-      "derived": true,
+      "derived": false,
       "why": "APPLY AND REVERT FAIL, verify answers UNKNOWN and locate answers with feasible=false and the reason as prose — a port that failed all five would turn \"I cannot look\" into \"it is gone\""
     }
   ]

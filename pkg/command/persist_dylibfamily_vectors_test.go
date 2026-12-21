@@ -36,6 +36,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 
@@ -98,7 +99,7 @@ func buildDylibFamilyVectors(t *testing.T) dylibFamilyVectorFile {
 	const host = "/Applications/App.app/Contents/MacOS/App"
 	const genuine = "/Applications/App.app/Contents/Frameworks/libFoo.dylib"
 	const backup = genuine + ".rd-0123456789abcdef"
-	wantFwd := persistwire.DarwinForwardPrefix + filepath.Base(backup)
+	wantFwd := persistwire.DarwinForwardPrefix + path.Base(backup)
 
 	libs := []libraryProblemVec{
 		{Name: "discrete-clean", Library: lib, HostBinary: host,
@@ -440,7 +441,7 @@ func TestTheTwoKeysForwardingRulesAreOpposite(t *testing.T) {
 		LibMachine: "arm64", LibCPUType: 0x0100000c, HostMachines: []string{"arm64"},
 	}
 	backup := "/A/Frameworks/libFoo.dylib.rd-00"
-	fwd := persistwire.DarwinForwardPrefix + filepath.Base(backup)
+	fwd := persistwire.DarwinForwardPrefix + path.Base(backup)
 
 	// Discrete: no forward is right, a forward is wrong.
 	discreteBare := base

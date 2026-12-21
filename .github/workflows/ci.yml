@@ -1197,6 +1197,16 @@ jobs:
           rustup default stable
           rustc --version && cargo --version
 
+      # The Windows target below is `x86_64-pc-windows-gnu`: rustc's default
+      # linker there is `x86_64-w64-mingw32-gcc`, and ring compiles its C
+      # sources through the same prefix. ubuntu-latest has clang but no MinGW
+      # cross GCC, so install the toolchain rather than letting the link fail on
+      # a command the runner never had.
+      - name: Install MinGW-w64 cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+
       # A 236-crate tree, so the cache is the difference between 3 minutes and
       # 20. Keyed on the lockfile: a dependency change invalidates it, a source
       # change does not.
@@ -1249,8 +1259,16 @@ jobs:
       # LINKED, NOT RUN. A musl or Windows test binary cannot execute on this
       # runner; what these catch is a dependency or a cfg that does not survive
       # the target, which is the failure mode that has actually happened here.
+      #
+      # ring compiles its C and AArch64 assembly through cc, which on a Linux
+      # host defaults to `aarch64-linux-musl-gcc` — a cross compiler the runner
+      # does not have. clang cross-compiles to aarch64-unknown-linux-musl
+      # without a target sysroot (ring sets -nostdlibinc for exactly this
+      # shape), and rust-lld still does the link via core-rs/.cargo/config.toml.
       - name: cargo test --no-run (aarch64-unknown-linux-musl)
         working-directory: core-rs
+        env:
+          CC_aarch64_unknown_linux_musl: clang
         run: cargo test --no-run --target aarch64-unknown-linux-musl
 
       - name: cargo test --no-run (x86_64-pc-windows-gnu)

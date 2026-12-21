@@ -307,6 +307,18 @@ func (c *CDPClient) send(ctx context.Context, method string, params json.RawMess
 
 	data, _ := json.Marshal(msg)
 	if _, err := c.wsConn.Write(data); err != nil {
+		// CloseWithCause marks the client closed BEFORE closing the socket, so
+		// a write racing with a close can fail with "use of closed network
+		// connection" even though finish already handed this call its close
+		// error on ch. Report that error rather than a bare write failure: the
+		// call was waiting when the client closed and must be told why. A write
+		// failure on an open client is a genuine not-sent error.
+		c.mu.Lock()
+		closed, closeErr := c.closed, c.closeErr
+		c.mu.Unlock()
+		if closed {
+			return nil, fmt.Errorf("%s: %w", method, closeErr)
+		}
 		// A frame that failed to write is not one Chrome acts on: it reads
 		// whole frames.
 		return nil, &notSentError{method: method, err: fmt.Errorf("write: %w", err)}

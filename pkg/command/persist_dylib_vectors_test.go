@@ -47,6 +47,7 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 
@@ -278,9 +279,9 @@ func buildDylibVectors(t *testing.T) dylibVectorFile {
 		{In: "///", Why: "however many"},
 	}
 	for i := range cleans {
-		cleans[i].Out = filepath.Clean(cleans[i].In)
-		cleans[i].Dir = filepath.Dir(cleans[i].In)
-		cleans[i].Base = filepath.Base(cleans[i].In)
+		cleans[i].Out = path.Clean(cleans[i].In)
+		cleans[i].Dir = path.Dir(cleans[i].In)
+		cleans[i].Base = path.Base(cleans[i].In)
 	}
 
 	const loc = "/Applications/App.app/Contents/Frameworks/libFoo.dylib"
@@ -563,13 +564,13 @@ func TestDylibVectorsAreSatisfiedByThisImplementation(t *testing.T) {
 	}
 
 	for _, c := range vf.Cleans {
-		if got := filepath.Clean(c.In); got != c.Out {
+		if got := path.Clean(c.In); got != c.Out {
 			t.Errorf("clean_paths/%q: %q, the file says %q. %s", c.In, got, c.Out, c.Why)
 		}
-		if got := filepath.Dir(c.In); got != c.Dir {
+		if got := path.Dir(c.In); got != c.Dir {
 			t.Errorf("clean_paths/%q dir: %q, the file says %q", c.In, got, c.Dir)
 		}
-		if got := filepath.Base(c.In); got != c.Base {
+		if got := path.Base(c.In); got != c.Base {
 			t.Errorf("clean_paths/%q base: %q, the file says %q", c.In, got, c.Base)
 		}
 	}
