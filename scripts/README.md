@@ -57,6 +57,12 @@ green pipeline.
 | `build-rascal-cgo.sh` | Cross-build cgo-enabled rascals (linux amd64/arm64) so the ELF BOF loader is compiled in (`bof.LoaderActive`). |
 | `build-busybof.sh` | Clone the upstream BusyBOF repo and cross-compile all 64 tools for x64 + arm64 into the embed dirs. |
 
+## `docshots/` — re-capture the documentation screenshots
+
+| Script | Purpose |
+|--------|---------|
+| `shoot.sh` + `manifest.txt` | Re-take the `docs/img/` console screenshots from a **running** console over CDP (`cmd/uishot`), one manifest line per image: viewport, the JS that opens the card, and the selector to verify. Before this, 44 PNGs sat in `docs/img/` with no generator at all, so a picture could not be re-taken when the UI moved. Refuses to write a card that closed itself again or that shows its empty state ("no active engagement"), because such a shot replaces a committed one that had real content. Run it against `demos/live-mesh`, never a host-run mesh — a rascal reports the OS hostname and has no override, so host peers draw the operator's own machine name and LAN subnet into a published picture. |
+
 ## `test/` — integration & detonation harnesses
 
 | Script | Purpose |

@@ -1,0 +1,70 @@
+# manifest.txt — one documentation screenshot per line.
+#
+#   <name> | <viewport WxH> | <JS step>>><JS step>>>... | <selector to verify>
+#
+# <name> is the file written to docs/img/<name>.png. The viewport is in CSS
+# pixels; uishot captures at deviceScaleFactor 3 and shoot.sh resamples to 2x,
+# so 1600x900 lands as 3200x1800 — the width the images already in the tree use.
+# Steps run in order against the already-authenticated console.
+#
+# THE SELECTOR IS THE POINT, not decoration. shoot.sh checks it is still visible
+# when the shutter opens, because the engagement-data cards call a loader that
+# closes them again when the controller has no active engagement — a naive run
+# writes a picture of the bare console under the card's name. Where no selector
+# is given, shoot.sh falls back to "does this differ from a bare console", which
+# is too blunt for a small dropdown.
+#
+# ONLY WHAT THIS RIG CAN HONESTLY TAKE IS LISTED. Images that need a surface the
+# live-mesh demo does not provide are named at the bottom with what they need,
+# rather than given a recipe that would photograph an empty card.
+
+operator-console      | 1600x900  |                            |
+command-palette       | 1600x900  | openCmdPalette()           | #cmdPaletteOverlay
+engagement-menu       | 1600x900  | toggleHdrMenu('eng-menu')  | #eng-menu .hdr-menu-item
+tools-menu            | 1600x1000 | toggleHdrMenu('tools-menu')| #tools-menu .hdr-menu-item
+planner               | 1600x870  | openPlanner()              | #planner-card
+threat-profile        | 1600x870  | openThreat()               | #threat-card
+attack-flow           | 1600x870  | openFlow()                 | #flow-card
+attack-matrix         | 1600x870  | openMatrix()               | #matrix-card
+recon                 | 1600x870  | openRecon()                | #recon-card
+operator-chat         | 1600x900  | openChat()                 | #chat-card
+bof-designer          | 1600x870  | openBofDesigner()          | #bof-card
+initial-access        | 1600x870  | openInitialAccess()        | #ia-card
+persistence-card      | 1600x870  | openPersistCard()          | #pc-card
+versionchecker        | 1600x870  | openVersionChecker()       | #vc-card
+k8s-card              | 1600x870  | openK8sCard()              | #k8s-card
+pretext-designer      | 1600x870  | openPretextCard()          | #pretext-card
+route-card            | 1600x870  | openRouteCard()            | #rr-card
+
+# REJECTED BY THE EMPTY-STATE GUARD until an engagement exists in the container
+# the console runs in. They open fine; their bodies read "no active engagement",
+# "no store" or "no peer selected", and a screenshot of that REPLACES a committed
+# one that had real content. Seed an engagement (demos/reporting-seed, run inside
+# the operator container so the controller can decrypt it) and re-run.
+loot-card             | 1600x870  | openLootCard()             | #loot-card
+notepad               | 1600x870  | openNotepad()              | #notepad-card
+report-writer         | 1600x870  | rwOpen()                   | #rw-card
+log-explorer          | 1600x870  | openLogExplorer()          | #logx-card
+
+# NOT IN THIS MANIFEST, and why — each needs a surface demos/live-mesh has not got:
+#
+#   ad-breaker-*, ad-card-*, ad-segments   a reachable Active Directory (GOAD or
+#                                          equivalent). No AD, no honest picture.
+#   topology-overlay                       a peer on the Ratatoskr overlay
+#                                          transport (scripts/full-live-demo.sh,
+#                                          mesh A, runs one; live-mesh does not).
+#   file-browser                           /files against a peer whose filesystem
+#                                          is worth showing.
+#   report-cover, report-pdf,              a compiled LaTeX project
+#   report-template                        (demos/report-engine).
+#   evasion-builder                        the Evasion Builder build station
+#                                          (demos/evasion-builder, needs nim +
+#                                          mingw-w64 on the host).
+#   traffic-bender                         a live Traffic Bender session.
+#   c2-topologies                          a hand-drawn diagram, not a capture.
+#   *.gif                                  cmd/uifilm records these; each needs
+#                                          the workflow it films to be live
+#                                          (scripts/film-overlay.sh is the worked
+#                                          example).
+#   *.mp4                                  narrated and captioned; not a capture
+#                                          this rig can reproduce.
