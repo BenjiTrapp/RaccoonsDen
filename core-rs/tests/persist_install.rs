@@ -482,6 +482,7 @@ fn install_then_status_then_remove_leaves_nothing() {
     // BOTH FILES, and their modes: 0755 for the binary and 0644 for the
     // definition. A definition at 0755 is itself mildly anomalous.
     let bin_meta = fs::metadata(&target).unwrap_or_else(|e| panic!("{target} missing: {e}"));
+    #[cfg(unix)]
     let art_meta = fs::metadata(&artefact).unwrap_or_else(|e| panic!("{artefact} missing: {e}"));
     #[cfg(unix)]
     {

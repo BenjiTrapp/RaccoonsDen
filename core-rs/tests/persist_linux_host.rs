@@ -1,5 +1,13 @@
+#![cfg(unix)]
 // The Linux families' PERMISSION BITS, in a binary of their own because the
 // test has to move the process umask.
+//
+// WHY UNIX ONLY, AND WHY THAT IS NOT SKIPPING WINDOWS COVERAGE: `umask(2)` and
+// the Unix mode bits are what this file exists to assert, and neither exists
+// on Windows; the Linux families are not registered there either, so their
+// Windows-side stand-ins carry the coverage. Compiling this binary empty is
+// what lets `cargo test --no-run` for `x86_64-pc-windows-gnu` stay green rather
+// than failing on `std::os::unix` before any test can run.
 //
 // WHY A SEPARATE BINARY. `umask(2)` is per-PROCESS, like `$HOME`, and cargo
 // runs the tests of one binary on several threads. A umask of 0 inside

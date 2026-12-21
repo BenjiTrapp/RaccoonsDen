@@ -97,7 +97,13 @@ fn run_quiet(program: &str, args: &[&str]) {
 /// An UNSET `$PATH` is the not-found case, as it is in Go: `os.Getenv` gives
 /// `""` and `SplitList("")` is an empty list, so the loop simply finds nothing.
 fn look_path(name: &str) -> Result<(), String> {
+    // `denied` is only ever set in the Unix metadata branch below. On Windows
+    // the loop uses `is_file()` and never touches it, so declaring it mutable
+    // there is an `unused_mut` warning under `-D warnings`.
+    #[cfg(unix)]
     let mut denied = false;
+    #[cfg(not(unix))]
+    let denied = false;
     if let Some(raw) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&raw) {
             // AN EMPTY ENTRY MEANS THE CURRENT DIRECTORY, which is Go's rule
