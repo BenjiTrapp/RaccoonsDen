@@ -383,10 +383,18 @@ jobs:
       # this one step cost 36.2 minutes in run 38584823104.
       - name: Build controller (garble, this module only)
         run: |
-          GOGARBLE=internal/sync-mesh garble -tiny -seed=random build -ldflags="-s -w" -o bin/controller ./controller
+          GOGARBLE=internal/sync-mesh garble -tiny -seed=random build -ldflags="-s -w" -o "bin/controller${EXT}" ./controller
         shell: bash
         env:
           CGO_ENABLED: "0"
+          # `go build -o <path>` writes EXACTLY <path> — it does not append .exe
+          # on windows the way an extension-less `go build` does. Without this
+          # the windows leg produced bin/controller while the smoke-test below
+          # looked for bin/controller.exe, so every tag push and every schedule
+          # died with a bare `exit code 127` (bash: command not found, with the
+          # message swallowed by the step's own 2>&1 redirect into the .help
+          # file). Runs 50795364522 and 50846273002 both failed exactly there.
+          EXT: ${{ runner.os == 'Windows' && '.exe' || '' }}
 
       # THE DEFAULT PATH, full tree — this is what `kitgen --garble` produces.
       # No GOGARBLE: the rascal has no ncruces dependency, so the whole tree
@@ -400,11 +408,12 @@ jobs:
       # given GOGARBLE for tidiness.
       - name: Build rascal, demo (garble, default path)
         run: |
-          garble -tiny -seed=random build -ldflags="-s -w" -o bin/rascal ./rascal
-          garble -tiny -seed=random build -ldflags="-s -w" -o bin/demo ./cmd/demo
+          garble -tiny -seed=random build -ldflags="-s -w" -o "bin/rascal${EXT}" ./rascal
+          garble -tiny -seed=random build -ldflags="-s -w" -o "bin/demo${EXT}" ./cmd/demo
         shell: bash
         env:
           CGO_ENABLED: "0"
+          EXT: ${{ runner.os == 'Windows' && '.exe' || '' }}
 
       # RUN THEM. Until now this job built three binaries and executed none,
       # while its own comment claimed it verified "working binaries".
