@@ -146,7 +146,7 @@ tests from compile checks and known gaps.
 
 ## Console modules
 
-These four screenshots supplement the lab tour. The [capability overview](../README.md#offensive-capabilities)
+These screenshots supplement the lab tour. The [capability overview](../README.md#offensive-capabilities)
 also covers remote execution, credential access, lateral movement, browser
 sessions, persistence and cloud assessments.
 
@@ -183,5 +183,25 @@ The screenshot shows **ExcelCoon**, the workbook generator. **Login Clone**
 and **Teams Phishing** are separate social engineering modules.
 
 [![Initial Access panel with the ExcelCoon workbook form and local scope notice](img/initial-access.png)](img/initial-access.png)
+
+### RaccoonRoute
+
+The pivot planner reads what the mesh has observed and emits the commands for a
+route; it does not establish one. The card says so itself, and separates the two
+kinds of pivot it can emit — a command that runs **on** a rascal, against
+`--via`/`socks` forwarding, where the forward peer's host and EDR see traffic it
+never initiated. The exits offered here are the four peers of the lab mesh.
+
+[![RaccoonRoute planner listing the lab mesh peers as candidate exits](img/route-card.png)](img/route-card.png)
+
+### Kubernetes Attack Paths
+
+The module reasons over a report produced inside a pod rather than enumerating
+the cluster itself. Its own note records what the bundled lab measured: the
+foothold alone yields no paths, a read-only reviewer identity yields one trivial
+path, and the two merged yield five — which is why the second identity is
+described as the normal case rather than an extra.
+
+[![Kubernetes Attack Paths with the report input and the measured path counts](img/k8s-card.png)](img/k8s-card.png)
 
 [Back to the demo](#demo) · [All screenshots](FEATURES.md)

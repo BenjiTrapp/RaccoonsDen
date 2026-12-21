@@ -47,11 +47,18 @@ identically through the controller, the web-UI store API, and the engagement
   ```
   The script prints the PSK it used (default `demo-engagement-psk-2026`; override
   by exporting `MESH_PSK` before running).
-- **`--view` needs a local rascal for the *full* REPL.** The controller refuses
-  to start its interactive REPL without a running local rascal
-  (`✗ No running rascal found`). The **read-only graph tabs render the seeded
-  store regardless** — so the Engagement / Report / Threat Profile / Attack Flow
-  views work even with no rascal; only the live command REPL needs one.
+- **`--view` needs a local rascal, full stop.** The controller connects to a
+  running rascal over its PSK-derived IPC socket *before* it starts anything
+  else, and exits with `✗ No running rascal found` when there is none — the
+  graph server never comes up, so the read-only tabs are not reachable either.
+  An earlier version of this note claimed they render "regardless"; they do not.
+  Start a rascal with the SAME PSK first:
+  ```bash
+  MESH_PSK=<same-psk> rascal -doh "" &
+  MESH_PSK=<same-psk> controller --graph -engagement demo-nordbruecke
+  ```
+  Only the live command REPL additionally needs a peer; the tabs themselves read
+  the seeded store once the controller is up.
 - **Fictional data only.** Every value (client *Nordbrücke Finanz AG*, findings,
   credentials, threat actors) is invented demo content for an authorized-lab
   walkthrough. The seeded "harvest findings" include fake cleartext credentials
