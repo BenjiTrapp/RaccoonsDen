@@ -308,9 +308,10 @@ verify_artifact() {
     #      module path is deliberately generic (internal/sync-mesh) so they don't.
     #      This is the enforced CI gate; any hit is a hard failure.
     #   2. internal/sync-mesh import paths are baked in by the Go linker regardless
-    #      of -trimpath; only a production `garble -literals -tiny` build strips
-    #      them. So they are EXPECTED in a GARBLE=0 build and only a failure when
-    #      GARBLE=1 was requested.
+    #      of -trimpath; only a garbled build strips them. This demo posts
+    #      {"garble": true} without "garbleLiterals", so GARBLE=1 means
+    #      `garble -tiny -seed=random` here — not -literals. So they are EXPECTED
+    #      in a GARBLE=0 build and only a failure when GARBLE=1 was requested.
     hdr "OPSEC string check"
     if ! command -v strings >/dev/null 2>&1; then
         warn "'strings' not available — skipped OPSEC scan"; return
@@ -332,7 +333,7 @@ verify_artifact() {
         ok "garble stripped all internal package paths (production-grade)"
     else
         say "note: ${paths} 'internal/sync-mesh' import paths are present — expected for a"
-        say "      non-garbled build; the production ${C_CYAN}GARBLE=1${C_GRAY} (garble -literals -tiny) build strips them."
+        say "      non-garbled build; the ${C_CYAN}GARBLE=1${C_GRAY} (garble -tiny -seed=random) build strips them."
         say "      re-run with ${C_CYAN}GARBLE=1${C_GRAY} to verify a hardened payload."
     fi
 }

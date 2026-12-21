@@ -315,7 +315,7 @@ function Verify-Artifact {
         Ok 'garble stripped all internal package paths (production-grade)'
     } else {
         Say "note: $paths 'internal/sync-mesh' import paths are present — expected for a non-garbled"
-        Say "      build; the production GARBLE=1 (garble -literals -tiny) build strips them."
+        Say "      build; the GARBLE=1 (garble -tiny -seed=random) build strips them."
         Say "      re-run with GARBLE=1 to verify a hardened payload."
     }
 }

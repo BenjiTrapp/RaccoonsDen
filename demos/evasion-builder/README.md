@@ -43,12 +43,17 @@ to experiment). Skip the prompt with an argument or the env var — see below.
 ./evasion-builder-demo.sh interactive
 INTERACTIVE=1 ./evasion-builder-demo.sh    # env var — never prompts
 
-# Hardened, production-style build (garble -literals -tiny inside the container)
-# HONEST WARNING: garble -literals -tiny over the full libp2p tree is SLOW and
-# silent — expect ~10-20+ min with no stage output while it churns. The demo's
-# SSE follow waits up to 20 min (--max-time 1200); a very slow host may still
-# time out with "stream ended without a 'done' event" even though the build is
-# fine. Leave GARBLE=0 (default) for a quick end-to-end smoke test.
+# Hardened, production-style build (garble -tiny -seed=random inside the container)
+# WHICH FLAGS, from the code rather than from memory: the demo posts
+# {"garble": true} and never sets "garbleLiterals", so buildengine.go takes the
+# `--garble` branch and runs `garble -tiny -seed=random`. It does NOT pass
+# -literals; that needs "garbleLiterals": true, which only the Evasion Builder UI
+# sends. This block used to claim `-literals -tiny` and warn about ~10-20+ min —
+# that warning belonged to the -literals path the demo does not take, so treat it
+# as an upper bound rather than an expectation. The demo's SSE follow still waits
+# up to 20 min (--max-time 1200); a very slow host may time out with "stream ended
+# without a 'done' event" even though the build is fine.
+# Leave GARBLE=0 (default) for a quick end-to-end smoke test.
 GARBLE=1 ./evasion-builder-demo.sh
 
 # Keep the built artifact + generated key to inspect them
@@ -74,7 +79,7 @@ $env:GARBLE = '1'; pwsh ./evasion-builder-demo.ps1
 | `STRATEGY` | `docker` | `docker` \| `host-kitgen` \| `raw-host` \| `release-download` |
 | `TARGET_OS` / `TARGET_ARCH` | `linux` / `amd64` | cross-compile target |
 | `MODE` | `stageless` | `stageless` \| `staged` \| `nim-loader` |
-| `GARBLE` | `0` | `1` = obfuscate (`garble -literals -tiny`) — **slow: ~10-20+ min, silent** (see the warning above) |
+| `GARBLE` | `0` | `1` = obfuscate (`garble -tiny -seed=random`; the demo does not post `garbleLiterals`, so `-literals` is NOT used) — still slow and silent (see the note above) |
 | `KEEP` | `0` | `1` = keep the work dir (artifact + key) on exit |
 | `INTERACTIVE` | *(asks on a TTY)* | `1` = after the automated run, keep the rascal + graph UI running so you can experiment in the browser (and the run's signing key is printed); Ctrl-C tears down (combine with `KEEP=1` to retain the artifact). Unset on a TTY → the script prompts; also settable via the `headless`/`interactive` arg (`.sh`) or `-Run` (`.ps1`) |
 | `DOCKER` | autodetected | path to the docker CLI |
@@ -97,7 +102,7 @@ $env:GARBLE = '1'; pwsh ./evasion-builder-demo.ps1
   tripwire.
 - **`internal/sync-mesh` import paths** ARE present in a **non-garbled** build:
   the Go linker bakes module import paths in regardless of `-trimpath`. Only the
-  production `garble -literals -tiny` build (`GARBLE=1`) strips them. The demo
+  garbled build (`GARBLE=1`, `garble -tiny -seed=random`) strips them. The demo
   reports this honestly rather than pretending a plain build is production-grade.
 - The auto-generated signing private key is shown **once**, over loopback only,
   and written `0600` into the work dir — never to a log or to `argv`.

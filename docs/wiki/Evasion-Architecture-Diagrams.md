@@ -9,7 +9,7 @@ The diagrams show the implemented design. Where a building block has a documente
 ```mermaid
 graph TB
     subgraph "Layer 1: Build-Time Polymorphism"
-        G[garble -literals -tiny -seed=random]
+        G[garble -tiny -seed=random<br/>-literals only with --garble-literals]
         JG[Junk-Globals — Random .data Layout]
         JC[Junk-Code Injection — 3-6 functions, Platform-Flavored]
         BP[Build-Permutation — Random Stamp, unique Hash]

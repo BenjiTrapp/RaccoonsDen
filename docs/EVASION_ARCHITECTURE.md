@@ -25,7 +25,7 @@ burn detection. Prose context: [`THREAT-MODEL.md`](THREAT-MODEL.md) and the feat
 ```mermaid
 graph TB
     subgraph "Layer 1: Build-Time Polymorphism"
-        G[garble -literals -tiny -seed=random]
+        G[garble -tiny -seed=random<br/>-literals only with --garble-literals]
         JG[Junk-Globals — Random .data Layout]
         JC[Junk-Code Injection — 3-6 functions, Platform-Flavored]
         BP[Build-Permutation — Random Stamp, unique Hash]
@@ -89,7 +89,7 @@ flowchart LR
     OP[Operator] -->|kitgen generate| KG[kitgen]
     KG -->|Step 1| SRC[Source Extraction]
     SRC -->|Step 2| JUNK[Junk-Injection<br/>junk.go + junkcode.go<br/>Platform-Flavored]
-    JUNK -->|Step 3| GARBLE[garble build<br/>-literals -tiny<br/>-seed=random]
+    JUNK -->|Step 3| GARBLE[garble build<br/>-tiny -seed=random<br/>-literals only with --garble-literals]
     GARBLE -->|Step 4| MUTATE[Binary-Mutation<br/>PE/ELF Metadata-Cleaner]
     MUTATE -->|Step 5| SIGN[Ed25519-Key<br/>bake in via ldflags]
     SIGN -->|stageless| RASCAL[Go-Rascal Binary]
