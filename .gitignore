@@ -164,6 +164,10 @@ stub-src/shellcode/stub.packed.bin.manifest.json
 # binaries. /tools/* rather than /tools/ because git does not descend into an
 # excluded directory.
 /tools/*
+!/tools/genreport/
+/tools/genreport/*
+!/tools/genreport/main.go
+!/static/test-report.html
 
 # Isolated worktrees for superpowers plan execution (scratch, never committed)
 .worktrees/

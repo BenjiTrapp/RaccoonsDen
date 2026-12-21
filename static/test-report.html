@@ -1,0 +1,796 @@
+<title>Test Report</title>
+<style>
+:root {
+  --bg: #0a0a0f;
+  --bg-raised: #111118;
+  --bg-panel: #13131c;
+  --bg-input: #0c0c12;
+  --accent: #00ff88;
+  --accent-dim: rgba(0, 255, 136, 0.15);
+  --accent-mid: rgba(0, 255, 136, 0.35);
+  --text: #e0e0e0;
+  --text-muted: #666;
+  --text-dim: #444;
+  --red: #ff4466;
+  --orange: #ffaa00;
+  --yellow: #ffd700;
+  --purple: #b464ff;
+  --blue: #00bfff;
+  --border: rgba(255,255,255,0.06);
+  --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', 'Consolas', 'Monaco', monospace;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  width: 100%; min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  line-height: 1.5;
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--accent-dim); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent-mid); }
+
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+/* ── Header ── */
+#header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  height: 52px;
+  background: var(--bg-raised);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.brand {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--accent);
+  text-shadow: 0 0 12px rgba(0,255,136,0.4);
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand-badge {
+  padding: 2px 8px;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-mid);
+  border-radius: 3px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.header-stats {
+  display: flex;
+  gap: 16px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.header-stats .val { font-weight: 600; }
+.header-stats .val.green { color: var(--accent); }
+.header-stats .val.red { color: var(--red); }
+.header-stats .val.orange { color: var(--orange); }
+
+.header-meta {
+  font-size: 0.65rem;
+  color: var(--text-dim);
+  text-align: right;
+}
+
+/* ── Status Bar ── */
+#status-bar {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  font-size: 0.65rem;
+  background: var(--bg-raised);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.status-indicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.status-dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+  animation: pulse-dot 2.2s ease-in-out infinite;
+}
+.status-dot.warn { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
+.status-dot.fail { background: var(--red); box-shadow: 0 0 6px var(--red); }
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.status-text { color: var(--text-muted); }
+.status-text .hl { color: var(--accent); font-weight: 600; }
+
+/* ── Summary Cards ── */
+#summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.summary-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 14px 16px;
+  position: relative;
+  overflow: hidden;
+}
+.summary-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 2px;
+}
+.summary-card.card-pass::before { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.summary-card.card-fail::before { background: var(--red); box-shadow: 0 0 8px var(--red); }
+.summary-card.card-cov::before { background: var(--blue); box-shadow: 0 0 8px var(--blue); }
+.summary-card.card-pkg::before { background: var(--purple); box-shadow: 0 0 8px var(--purple); }
+.summary-card.card-new::before { background: var(--orange); box-shadow: 0 0 8px var(--orange); }
+
+.sc-label {
+  font-size: 0.6rem;
+  color: var(--text-muted);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+.sc-value {
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.sc-value.green { color: var(--accent); text-shadow: 0 0 10px rgba(0,255,136,0.3); }
+.sc-value.red { color: var(--red); }
+.sc-value.blue { color: var(--blue); }
+.sc-value.purple { color: var(--purple); }
+.sc-value.orange { color: var(--orange); }
+
+.sc-sub {
+  font-size: 0.62rem;
+  color: var(--text-dim);
+  margin-top: 4px;
+}
+
+/* ── Coverage Comparison ── */
+#coverage-section {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.section-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.section-title {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.section-badge {
+  padding: 1px 7px;
+  background: rgba(0,191,255,0.12);
+  border: 1px solid rgba(0,191,255,0.3);
+  border-radius: 3px;
+  font-size: 0.55rem;
+  font-weight: 700;
+  color: var(--blue);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cov-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+}
+.cov-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.cov-row:hover {
+  border-color: var(--accent-mid);
+  background: rgba(0,255,136,0.03);
+}
+.cov-row.fail-pkg {
+  border-left: 2px solid var(--red);
+}
+.cov-row.improved {
+  border-left: 2px solid var(--accent);
+}
+
+.cov-name {
+  min-width: 110px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cov-bar-wrap {
+  flex: 1;
+  height: 8px;
+  background: rgba(255,255,255,0.04);
+  border-radius: 4px;
+  overflow: hidden;
+  position: relative;
+}
+.cov-bar {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.6s ease;
+  position: relative;
+}
+.cov-bar.high { background: var(--accent); box-shadow: 0 0 6px rgba(0,255,136,0.4); }
+.cov-bar.med { background: var(--orange); box-shadow: 0 0 6px rgba(255,170,0,0.3); }
+.cov-bar.low { background: var(--red); box-shadow: 0 0 4px rgba(255,68,102,0.3); }
+.cov-bar.zero { background: var(--text-dim); }
+
+.cov-pct {
+  min-width: 45px;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cov-pct.high { color: var(--accent); }
+.cov-pct.med { color: var(--orange); }
+.cov-pct.low { color: var(--red); }
+.cov-pct.zero { color: var(--text-dim); }
+
+.cov-delta {
+  min-width: 55px;
+  text-align: right;
+  font-size: 0.62rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cov-delta.up { color: var(--accent); }
+.cov-delta.same { color: var(--text-dim); }
+
+.cov-status-icon {
+  width: 16px;
+  text-align: center;
+  font-size: 0.7rem;
+}
+
+/* ── Test Results ── */
+#tests-section {
+  padding: 16px 20px;
+  flex: 1;
+}
+
+.pkg-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+.pkg-card:hover {
+  border-color: rgba(255,255,255,0.1);
+}
+.pkg-card.pkg-fail {
+  border-color: rgba(255,68,102,0.2);
+}
+
+.pkg-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s;
+}
+.pkg-header:hover {
+  background: rgba(255,255,255,0.02);
+}
+
+.pkg-chevron {
+  color: var(--text-dim);
+  font-size: 0.65rem;
+  transition: transform 0.2s;
+  width: 14px;
+  text-align: center;
+}
+.pkg-card.open .pkg-chevron {
+  transform: rotate(90deg);
+}
+
+.pkg-name {
+  flex: 1;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.pkg-name .pkg-path {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.pkg-counts {
+  display: flex;
+  gap: 8px;
+  font-size: 0.65rem;
+  font-variant-numeric: tabular-nums;
+}
+.pkg-count-pass { color: var(--accent); }
+.pkg-count-fail { color: var(--red); }
+.pkg-count-skip { color: var(--orange); }
+
+.pkg-cov {
+  font-size: 0.68rem;
+  font-weight: 600;
+  min-width: 50px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pkg-time {
+  font-size: 0.62rem;
+  color: var(--text-dim);
+  min-width: 45px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pkg-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 0.55rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.pkg-badge.pass {
+  background: rgba(0,255,136,0.12);
+  color: var(--accent);
+  border: 1px solid rgba(0,255,136,0.3);
+}
+.pkg-badge.fail {
+  background: rgba(255,68,102,0.12);
+  color: var(--red);
+  border: 1px solid rgba(255,68,102,0.3);
+}
+.pkg-badge.skip {
+  background: rgba(255,170,0,0.12);
+  color: var(--orange);
+  border: 1px solid rgba(255,170,0,0.3);
+}
+
+/* Test list inside package */
+.test-list {
+  display: none;
+  border-top: 1px solid var(--border);
+}
+.pkg-card.open .test-list {
+  display: block;
+}
+
+.test-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px 5px 38px;
+  font-size: 0.7rem;
+  border-bottom: 1px solid rgba(255,255,255,0.02);
+  transition: background 0.1s;
+}
+.test-row:last-child { border-bottom: none; }
+.test-row:hover { background: rgba(255,255,255,0.015); }
+
+.test-icon {
+  width: 14px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.test-icon.pass { color: var(--accent); }
+.test-icon.fail { color: var(--red); }
+.test-icon.skip { color: var(--orange); }
+
+.test-name {
+  flex: 1;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.test-time {
+  color: var(--text-dim);
+  font-size: 0.62rem;
+  font-variant-numeric: tabular-nums;
+  min-width: 50px;
+  text-align: right;
+}
+
+.test-empty {
+  padding: 12px 14px 12px 38px;
+  font-size: 0.68rem;
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+/* ── Known Issues Panel ── */
+.known-issues {
+  margin-top: 8px;
+  padding: 10px 14px;
+  background: rgba(255,170,0,0.04);
+  border: 1px solid rgba(255,170,0,0.12);
+  border-radius: 6px;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.known-issues strong {
+  color: var(--orange);
+  font-weight: 600;
+}
+
+/* ── Footer ── */
+#footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  height: 24px;
+  background: var(--bg-raised);
+  border-top: 1px solid var(--border);
+  font-size: 0.6rem;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+.footer-accent { color: var(--accent); }
+
+/* ── Responsive ── */
+@media (max-width: 768px) {
+  #summary-grid { grid-template-columns: repeat(2, 1fr); }
+  .cov-grid { grid-template-columns: 1fr; }
+  .header-stats { display: none; }
+  .pkg-time { display: none; }
+  .cov-delta { display: none; }
+}
+</style>
+
+<div id="app">
+
+<!-- Header -->
+<div id="header">
+  <div class="brand">
+    Raccoon's Den <span class="brand-badge">Test Report</span>
+  </div>
+  <div class="header-stats">
+    <span>Tests: <span class="val green" id="hdr-tests">—</span></span>
+    <span>Failed: <span class="val red" id="hdr-failed">—</span></span>
+    <span>Packages: <span class="val green" id="hdr-pkgs">—</span></span>
+  </div>
+  <div class="header-meta" id="hdr-meta"></div>
+</div>
+
+<!-- Status Bar -->
+<div id="status-bar">
+  <div class="status-indicator">
+    <div class="status-dot" id="status-dot"></div>
+    <span class="status-text" id="status-text"></span>
+  </div>
+  <span class="status-text" id="status-branch"></span>
+</div>
+
+<!-- Summary Cards (computed from DATA by JS) -->
+<div id="summary-grid"></div>
+
+<!-- Coverage Comparison -->
+<div id="coverage-section">
+  <div class="section-header">
+    <span class="section-title">Coverage by Package</span>
+    <span class="section-badge">Before / After</span>
+  </div>
+  <div class="cov-grid" id="cov-grid"></div>
+</div>
+
+<!-- Test Results -->
+<div id="tests-section">
+  <div class="section-header">
+    <span class="section-title">Test Results</span>
+    <span class="section-badge" id="tests-badge">—</span>
+  </div>
+  <div id="test-cards"></div>
+
+  <div class="known-issues" id="known-issues" style="display:none"></div>
+</div>
+
+<!-- Footer -->
+<div id="footer">
+  <span>Raccoon's Den Test Report &middot; <span id="footer-time"></span></span>
+  <span>go test ./pkg/... -short -cover <span class="footer-accent">&middot;</span> self-contained report</span>
+</div>
+
+</div>
+
+<script>
+const DATA = {
+  _meta: { goVersion: "go1.26.6", platform: "windows-amd64", timestamp: "2026-08-18 12:30 CEST", branch: "main", commit: "88c2fb7" },
+  "pkg/signing":   { cov: 94.1, prev: 94.1, status: "pass", elapsed: 0.138, tests: [
+    {n:"TestSignAndVerify_WithCorrectKey",s:"pass"},{n:"TestSignWithKey_InvalidEncoding",s:"pass"},
+    {n:"TestSignWithKey_WrongKeySize",s:"pass"},{n:"TestVerify_EmptySignature",s:"pass"},
+    {n:"TestVerify_InvalidBase64",s:"pass"},{n:"TestVerify_WrongMessage",s:"pass"},
+    {n:"TestGetPublicKeyBase64_NotEmpty",s:"pass"}
+  ]},
+  "pkg/tui":       { cov: 100.0, prev: 0.0, status: "pass", elapsed: 0.115, tests: [
+    {n:"TestC_WrapsWithColor",s:"pass"},{n:"TestC_EmptyText",s:"pass"},{n:"TestTag_Format",s:"pass"},
+    {n:"TestOk",s:"pass"},{n:"TestErr",s:"pass"},{n:"TestWarn",s:"pass"},{n:"TestInfo",s:"pass"},
+    {n:"TestPeer_ShortID",s:"pass"},{n:"TestPeer_LongID",s:"pass"},{n:"TestPeer_Exactly16",s:"pass"},
+    {n:"TestCmd",s:"pass"},{n:"TestDesc",s:"pass"},{n:"TestHeader",s:"pass"},
+    {n:"TestSection_ContainsText",s:"pass"},{n:"TestTable_Format",s:"pass"},
+    {n:"TestAllFunctions_EndWithReset",s:"pass"}
+  ]},
+  "pkg/logger":    { cov: 90.6, prev: 0.0, status: "pass", elapsed: 0.370, tests: [
+    {n:"TestLevel_String",s:"pass"},{n:"TestLevel_Ordering",s:"pass"},
+    {n:"TestSetLevel_FiltersMessages",s:"pass",t:0.18},{n:"TestDebug_VisibleAtDebugLevel",s:"pass"},
+    {n:"TestDebug_HiddenAtInfoLevel",s:"pass"},{n:"TestSetDebug_EnablesDebugLevel",s:"pass"},
+    {n:"TestInfo_IncludesPrefix",s:"pass"},{n:"TestWarn_IncludesPrefix",s:"pass"},
+    {n:"TestError_IncludesPrefix",s:"pass"},{n:"TestLogf_FormatArgs",s:"pass"}
+  ]},
+  "pkg/node":      { cov: 30.0, prev: 30.0, status: "pass", elapsed: 0.602, tests: [
+    {n:"TestTransportMode_Values",s:"pass"},{n:"TestDiscoveryMode_Values",s:"pass"},
+    {n:"TestNodeConfig_Defaults",s:"pass"},{n:"TestConstants",s:"pass"},
+    {n:"TestPeerManager_IsFull",s:"pass"},{n:"TestPeerManager_ParsePeer_Invalid",s:"pass"},
+    {n:"TestPeerManager_ParsePeer_Empty",s:"pass"},{n:"TestPeerManager_AddAndCount",s:"pass",t:0.19},
+    {n:"TestPeerManager_AddDuplicate",s:"pass"},{n:"TestPeerManager_Remove",s:"pass"},
+    {n:"TestPeerManager_RemoveNonexistent",s:"pass"},{n:"TestPeerManager_MaxPeers",s:"pass"},
+    {n:"TestPeerManager_AddAfterRemove",s:"pass"},{n:"TestPeerManager_Has",s:"pass"},
+    {n:"TestPeerManager_List",s:"pass"},{n:"TestPeerManager_Callback",s:"pass"}
+  ]},
+  "pkg/bof":       { cov: 17.6, prev: 17.6, status: "pass", elapsed: 0.130, tests: [
+    {n:"TestBeaconOutput_ResetAndGet",s:"pass"},{n:"TestBeaconOutput_AppendAndGet",s:"pass"},
+    {n:"TestDataParser_Empty",s:"pass"},{n:"TestDataParser_TooSmall",s:"pass"},
+    {n:"TestDataParser_Int",s:"pass"},{n:"TestDataParser_Short",s:"pass"},
+    {n:"TestDataParser_Extract",s:"pass"},{n:"TestDataParser_Extract_Empty",s:"pass"},
+    {n:"TestFormatBuffer_Printf",s:"pass"},{n:"TestFormatBuffer_Reset",s:"pass"},
+    {n:"TestFormatBuffer_Append",s:"pass"},{n:"TestFormatBuffer_Int",s:"pass"},
+    {n:"TestPackArgs_Int32",s:"pass"},{n:"TestPackArgs_String",s:"pass"},
+    {n:"TestPackArgs_Bytes",s:"pass"},{n:"TestPackArgs_Multiple",s:"pass"},
+    {n:"TestPackArgs_Empty",s:"pass"},{n:"TestParse_TooSmall",s:"pass"},
+    {n:"TestParse_UnsupportedMachine",s:"pass"},{n:"TestSymbol_IsDefined",s:"pass"},
+    {n:"TestSymbol_IsExternal",s:"pass"},{n:"TestReaderAt",s:"pass"},
+    {n:"TestReaderAt_EOF",s:"pass"},{n:"TestReaderAt_Partial",s:"pass"},
+    {n:"TestCOFF_SectionName",s:"pass"},{n:"TestCOFF_SectionName_Full",s:"pass"},
+    {n:"TestCOFF_SectionData_Empty",s:"pass"},{n:"TestCOFF_SymbolName_Inline",s:"pass"},
+    {n:"TestCOFF_SectionRelocations_None",s:"pass"},{n:"TestMachineConstants",s:"pass"}
+  ]},
+  "pkg/ipc":       { cov: 17.4, prev: 17.4, status: "pass", elapsed: 0.163, tests: [
+    {n:"TestParseInput_SimpleCommand",s:"pass"},{n:"TestParseInput_CommandWithArgs",s:"pass"},
+    {n:"TestParseInput_EmptyString",s:"pass"},{n:"TestParseInput_WhitespaceOnly",s:"pass"},
+    {n:"TestParseInput_ExtraSpaces",s:"pass"},{n:"TestParseInput_DoubleQuotes",s:"pass"},
+    {n:"TestParseInput_SingleQuotes",s:"pass"},{n:"TestParseInput_Tabs",s:"pass"},
+    {n:"TestParseInput_MixedQuotes",s:"pass"},{n:"TestParseInput_SingleWord",s:"pass"},
+    {n:"TestParseInput_QuotedEmpty",s:"pass"},{n:"TestMessage_JSONRoundtrip",s:"pass"},
+    {n:"TestMessage_OmitEmpty",s:"pass"},{n:"TestMessage_EmptyArgs",s:"pass"},
+    {n:"TestMessage_NilVsEmptyArgs",s:"pass"}
+  ]},
+  "pkg/command":   { cov: 15.7, prev: 8.3, status: "pass", elapsed: 0.669, tests: [
+    {n:"TestLimitWriter_UnderLimit",s:"pass"},{n:"TestLimitWriter_ExactLimit",s:"pass"},
+    {n:"TestLimitWriter_OverLimit",s:"pass"},{n:"TestLimitWriter_MultipleWrites",s:"pass"},
+    {n:"TestLimitWriter_AfterLimitReached",s:"pass"},{n:"TestLimitWriter_ZeroLimit",s:"pass"},
+    {n:"TestExecutor_Dispatch",s:"pass",t:0.1},{n:"TestExecutor_NoArgs",s:"pass"},
+    {n:"TestCopyWithProgress_FullCopy",s:"pass"},{n:"TestCopyWithProgress_EmptySource",s:"pass"},
+    {n:"TestCopyWithProgress_ProgressCallback",s:"pass"},{n:"TestCopyWithProgress_DefaultInterval",s:"pass"},
+    {n:"TestCopyWithProgress_ReadError",s:"pass"},{n:"TestEmitTransferProgress_NoCallback",s:"pass"},
+    {n:"TestEmitTransferProgress_WithCallback",s:"pass"},{n:"TestEmitTransferProgress_DefaultType",s:"pass"}
+  ]},
+  "pkg/protocol":  { cov: 15.5, prev: 15.5, status: "pass", elapsed: 0.655, tests: [
+    {n:"TestRandStr_Length",s:"pass"},{n:"TestRandStr_ActuallyRandom",s:"pass"},
+    {n:"TestRandStr_ValidChars",s:"pass"},{n:"TestGenerateID_Unique",s:"pass",t:0.19},
+    {n:"TestGenerateID_Format",s:"pass"},{n:"TestNewMessage_Fields",s:"pass"},
+    {n:"TestNewMessage_TimestampRecent",s:"pass"},{n:"TestMarshalUnmarshal_Roundtrip",s:"pass"},
+    {n:"TestMarshalUnmarshal_CmdID_OmitEmpty",s:"pass"},{n:"TestUnmarshalMessage_InvalidJSON",s:"pass"},
+    {n:"TestAddVisited",s:"pass"},{n:"TestHasVisited",s:"pass"},
+    {n:"TestMessageType_String",s:"pass"},{n:"TestSignableContent_Deterministic",s:"pass"},
+    {n:"TestSignableContent_ExcludesVisitedAndSignature",s:"pass"},
+    {n:"TestTTL_Exhaustion",s:"pass"},{n:"TestTTL_GoesNegative",s:"pass"},
+    {n:"TestUnmarshalMessage_EmptyPayload",s:"pass"},{n:"TestUnmarshalMessage_TruncatedJSON",s:"pass"},
+    {n:"TestUnmarshalMessage_EmptyBytes",s:"pass"},{n:"TestUnmarshalMessage_ExtraFields",s:"pass"},
+    {n:"TestMarshal_ValidJSON",s:"pass"},{n:"TestVisited_SourceInList",s:"pass"},
+    {n:"TestProtocolID",s:"pass"},{n:"TestMessage_SignAndVerify",s:"pass"},
+    {n:"TestMessage_VerifySignature_Unsigned",s:"pass"},{n:"TestMessage_VerifySignature_Tampered",s:"pass"},
+    {n:"TestMessage_SignWithKey_InvalidKey",s:"pass"},{n:"TestMessage_CmdID_Correlation",s:"pass"},
+    {n:"TestMessage_TTL_DecreasesOnHop",s:"pass"},{n:"TestNewMessage_AllTypes",s:"pass"}
+  ]},
+  "pkg/discovery": { cov: 9.5, prev: 4.1, status: "pass", elapsed: 0.470, tests: [
+    {n:"TestTruncate_Short",s:"pass"},{n:"TestTruncate_Exact",s:"pass"},
+    {n:"TestTruncate_Long",s:"pass"},{n:"TestRandInt_InRange",s:"pass"},
+    {n:"TestRandInt_SingleValue",s:"pass"},{n:"TestRandInt_Distribution",s:"pass"},
+    {n:"TestDhtRandInt_InRange",s:"pass"},{n:"TestDhtRandInt_SingleValue",s:"pass"},
+    {n:"TestDhtRandInt_Distribution",s:"pass"},{n:"TestDhtRandInt_LargeRange",s:"pass"},
+    {n:"TestDefaultServiceTag_NotMeshC2",s:"pass"},{n:"TestRendezvousPrefix",s:"pass"},
+    {n:"TestIPFSBootstrapPeers_NotEmpty",s:"pass"},{n:"TestIPFSBootstrapPeers_ValidFormat",s:"pass"}
+  ]},
+  "pkg/pubsub":    { cov: 9.1, prev: 9.1, status: "pass", elapsed: 0.251, tests: [
+    {n:"TestDefaultTopic",s:"pass"},{n:"TestGossipParams",s:"pass"},
+    {n:"TestGossipParams_Invariants",s:"pass"},{n:"TestGossipConstants",s:"pass"}
+  ]},
+  "pkg/screen":    { cov: 0.0, prev: 0.0, status: "pass", elapsed: 0.374, tests: [
+    {n:"TestStreamConfig_JSON_Roundtrip",s:"pass"},{n:"TestStreamConfig_JSON_ShortKeys",s:"pass"},
+    {n:"TestFrameConstants",s:"pass"},{n:"TestMaxFrameSize",s:"pass"},
+    {n:"TestStreamProtocolID",s:"pass"}
+  ]},
+  "pkg/mcp":       { cov: 0.0, prev: 0.0, status: "fail", elapsed: 0.478, tests: [
+    {n:"TestToolsList",s:"fail"},{n:"TestListPeersTool",s:"fail"},
+    {n:"TestAsyncTool_RunCommand",s:"fail"},{n:"TestTopologyTool_JSONFormat",s:"fail"}
+  ]},
+  "pkg/banner":    { cov: 0.0, prev: 0.0, status: "pass", elapsed: 1.327, tests: [] },
+  "pkg/rdpview":   { cov: 0.0, prev: 0.0, status: "pass", elapsed: 1.476, tests: [] }
+};
+
+function covClass(pct) {
+  if (pct >= 70) return 'high';
+  if (pct >= 20) return 'med';
+  if (pct > 0) return 'low';
+  return 'zero';
+}
+
+function esc(s) {
+  const d = document.createElement('span');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+// ── Compute stats from DATA ──
+const _meta = DATA._meta || {};
+const _pkgEntries = Object.entries(DATA).filter(([k]) => !k.startsWith('_'));
+let _totalPass = 0, _totalFail = 0, _totalSkip = 0, _totalElapsed = 0;
+let _passPkgs = 0, _failPkgs = 0, _noPkgs = 0;
+let _covSum = 0, _covCount = 0;
+const _failPkgNames = [];
+_pkgEntries.forEach(([name, d]) => {
+  d.tests.forEach(t => {
+    if (t.s === 'pass') _totalPass++;
+    else if (t.s === 'fail') _totalFail++;
+    else if (t.s === 'skip') _totalSkip++;
+  });
+  _totalElapsed += d.elapsed || 0;
+  if (d.status === 'pass') _passPkgs++;
+  else if (d.status === 'fail') { _failPkgs++; _failPkgNames.push(name); }
+  if (d.tests.length === 0) _noPkgs++;
+  if (d.cov > 0 || d.tests.length > 0) { _covSum += d.cov; _covCount++; }
+});
+const _totalTests = _totalPass + _totalFail + _totalSkip;
+const _passRate = _totalTests > 0 ? (_totalPass / _totalTests * 100).toFixed(1) : '0.0';
+const _avgCov = _covCount > 0 ? (_covSum / _covCount).toFixed(1) : '0.0';
+
+document.getElementById('hdr-tests').textContent = _totalPass + ' passed';
+document.getElementById('hdr-failed').textContent = _totalFail;
+document.getElementById('hdr-pkgs').textContent = _pkgEntries.length;
+document.getElementById('hdr-meta').innerHTML =
+  esc(_meta.goVersion || 'local') + ' / ' + esc(_meta.platform || 'local') + '<br>' +
+  esc(_meta.timestamp || new Date().toLocaleString());
+
+const _sDot = document.getElementById('status-dot');
+const _sText = document.getElementById('status-text');
+if (_totalFail > 0) {
+  _sDot.className = 'status-dot warn';
+  _sText.innerHTML = 'Build: <span class="hl">WARN</span> &middot; ' + _totalFail + ' failures in ' + _failPkgNames.join(', ');
+} else {
+  _sDot.className = 'status-dot pass';
+  _sText.innerHTML = 'Build: <span class="hl">PASS</span> &middot; All ' + _totalTests + ' tests passed';
+}
+document.getElementById('status-branch').innerHTML =
+  'branch: <span class="hl">' + esc(_meta.branch || 'local') + '</span> &middot; commit: <span class="hl">' + esc(_meta.commit || 'local') + '</span>';
+
+document.getElementById('summary-grid').innerHTML =
+  '<div class="summary-card card-pass"><div class="sc-label">Tests Passed</div><div class="sc-value green">' + _totalPass + '</div><div class="sc-sub">' + _passRate + '% pass rate</div></div>' +
+  '<div class="summary-card card-fail"><div class="sc-label">Tests Failed</div><div class="sc-value red">' + _totalFail + '</div><div class="sc-sub">' + (_totalFail > 0 ? _failPkgNames.join(', ') : 'none') + '</div></div>' +
+  '<div class="summary-card card-cov"><div class="sc-label">Avg Coverage</div><div class="sc-value blue">' + _avgCov + '%</div><div class="sc-sub">across testable packages</div></div>' +
+  '<div class="summary-card card-pkg"><div class="sc-label">Packages</div><div class="sc-value purple">' + _pkgEntries.length + '</div><div class="sc-sub">' + _passPkgs + ' pass / ' + _failPkgs + ' fail' + (_noPkgs > 0 ? ' / ' + _noPkgs + ' no tests' : '') + '</div></div>' +
+  '<div class="summary-card card-new"><div class="sc-label">Total Time</div><div class="sc-value orange">' + _totalElapsed.toFixed(1) + 's</div><div class="sc-sub">' + _totalTests + ' tests across ' + _pkgEntries.length + ' packages</div></div>';
+
+document.getElementById('tests-badge').textContent = _totalTests + ' Total';
+
+const _kiEl = document.getElementById('known-issues');
+if (_totalFail > 0) {
+  _kiEl.innerHTML = '<strong>Known Issue:</strong> ' + _totalFail + ' test(s) failed in ' + _failPkgNames.join(', ');
+  _kiEl.style.display = 'block';
+}
+
+document.getElementById('footer-time').textContent = _meta.timestamp || new Date().toLocaleString();
+
+// Render coverage grid
+const covGrid = document.getElementById('cov-grid');
+const sorted = Object.entries(DATA).filter(([k]) => !k.startsWith('_')).sort((a,b) => b[1].cov - a[1].cov);
+sorted.forEach(([pkg, d]) => {
+  const delta = d.cov - d.prev;
+  const cls = covClass(d.cov);
+  const short = pkg.replace('pkg/','');
+  const deltaStr = delta > 0 ? `+${delta.toFixed(1)}%` : (delta === 0 ? '--' : `${delta.toFixed(1)}%`);
+  const row = document.createElement('div');
+  row.className = 'cov-row' + (d.status === 'fail' ? ' fail-pkg' : '') + (delta > 0 ? ' improved' : '');
+  row.innerHTML = `
+    <span class="cov-status-icon">${d.status === 'pass' ? '<span style="color:var(--accent)">&#x2713;</span>' : '<span style="color:var(--red)">&#x2717;</span>'}</span>
+    <span class="cov-name" title="${esc(pkg)}">${esc(short)}</span>
+    <div class="cov-bar-wrap"><div class="cov-bar ${cls}" style="width:${Math.max(d.cov, 1)}%"></div></div>
+    <span class="cov-pct ${cls}">${d.cov.toFixed(1)}%</span>
+    <span class="cov-delta ${delta > 0 ? 'up' : 'same'}">${deltaStr}</span>
+  `;
+  covGrid.appendChild(row);
+});
+
+// Render test cards
+const cardsEl = document.getElementById('test-cards');
+sorted.forEach(([pkg, d]) => {
+  const short = pkg.replace('pkg/','');
+  const passCount = d.tests.filter(t => t.s === 'pass').length;
+  const failCount = d.tests.filter(t => t.s === 'fail').length;
+  const skipCount = d.tests.filter(t => t.s === 'skip').length;
+
+  const card = document.createElement('div');
+  card.className = 'pkg-card' + (d.status === 'fail' ? ' pkg-fail' : '');
+
+  let testsHtml = '';
+  if (d.tests.length === 0) {
+    testsHtml = `<div class="test-empty">No test functions in this package</div>`;
+  } else {
+    d.tests.forEach(t => {
+      const icon = t.s === 'pass' ? '&#x2713;' : (t.s === 'fail' ? '&#x2717;' : '&#x25CB;');
+      const time = t.t ? `${(t.t * 1000).toFixed(0)}ms` : '<1ms';
+      testsHtml += `<div class="test-row">
+        <span class="test-icon ${t.s}">${icon}</span>
+        <span class="test-name">${esc(t.n)}</span>
+        <span class="test-time">${time}</span>
+      </div>`;
+    });
+  }
+
+  const covCls = covClass(d.cov);
+  card.innerHTML = `
+    <div class="pkg-header" onclick="this.parentElement.classList.toggle('open')">
+      <span class="pkg-chevron">&#x25B6;</span>
+      <span class="pkg-name"><span class="pkg-path">pkg/</span>${esc(short)}</span>
+      <div class="pkg-counts">
+        ${passCount > 0 ? `<span class="pkg-count-pass">&#x2713; ${passCount}</span>` : ''}
+        ${failCount > 0 ? `<span class="pkg-count-fail">&#x2717; ${failCount}</span>` : ''}
+        ${skipCount > 0 ? `<span class="pkg-count-skip">&#x25CB; ${skipCount}</span>` : ''}
+      </div>
+      <span class="pkg-cov ${covCls}">${d.cov.toFixed(1)}%</span>
+      <span class="pkg-time">${d.elapsed.toFixed(2)}s</span>
+      <span class="pkg-badge ${d.status}">${d.status.toUpperCase()}</span>
+    </div>
+    <div class="test-list">${testsHtml}</div>
+  `;
+  cardsEl.appendChild(card);
+});
+</script>
