@@ -98,54 +98,43 @@ nfpms:
     file_name_template: >-
       {{ .PackageName }}_{{ .Version }}_{{ .Arch }}
 
-# Per-arch container images for the controller, stitched into one multi-arch
-# manifest below. Requires QEMU + buildx + a GHCR login in the release workflow;
-# `docker build`/push only fire on a real (non-snapshot) release.
-dockers:
-  - id: controller-amd64
-    goos: linux
-    goarch: amd64
+# One multi-arch image for the controller, built and pushed by a single
+# `docker buildx build --push`. Requires QEMU + buildx + a GHCR login in the
+# release workflow, which release.yml already sets up.
+#
+# MIGRATED from `dockers:` + `docker_manifests:`, which goreleaser is phasing
+# out in favour of this. Two behaviour changes worth knowing:
+#
+#   1. Images are built in the PUBLISH phase now, not the build phase. Anything
+#      that skips publishing (`goreleaser build`, `release --skip=publish`)
+#      no longer builds them. `release --snapshot` still does, per platform.
+#   2. The per-arch tags `:<version>-amd64` / `:<version>-arm64` and their
+#      `latest-*` counterparts are GONE. They only ever existed because the old
+#      scheme had to push per-arch images before stitching a manifest from
+#      them; `:<version>` and `:latest` are now multi-arch manifests directly.
+#      Anything pinning a `-amd64` tag has to move to the plain tag.
+#
+# The Dockerfile takes the binary from `$TARGETPLATFORM/` because the build
+# context is a temp dir holding one subdirectory per target platform.
+dockers_v2:
+  - id: controller
     ids:
       - controller
     dockerfile: Dockerfile
-    use: buildx
-    image_templates:
-      - "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}-amd64"
-      - "ghcr.io/benjitrapp/raccoons-den:latest-amd64"
-    build_flag_templates:
-      - "--platform=linux/amd64"
-      - "--label=org.opencontainers.image.title={{ .ProjectName }}"
-      - "--label=org.opencontainers.image.version={{ .Version }}"
-      - "--label=org.opencontainers.image.revision={{ .FullCommit }}"
-      - "--label=org.opencontainers.image.source=https://github.com/BenjiTrapp/raccoons-den"
-      - "--label=org.opencontainers.image.licenses=GPL-3.0-or-later"
-  - id: controller-arm64
-    goos: linux
-    goarch: arm64
-    ids:
-      - controller
-    dockerfile: Dockerfile
-    use: buildx
-    image_templates:
-      - "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}-arm64"
-      - "ghcr.io/benjitrapp/raccoons-den:latest-arm64"
-    build_flag_templates:
-      - "--platform=linux/arm64"
-      - "--label=org.opencontainers.image.title={{ .ProjectName }}"
-      - "--label=org.opencontainers.image.version={{ .Version }}"
-      - "--label=org.opencontainers.image.revision={{ .FullCommit }}"
-      - "--label=org.opencontainers.image.source=https://github.com/BenjiTrapp/raccoons-den"
-      - "--label=org.opencontainers.image.licenses=GPL-3.0-or-later"
-
-docker_manifests:
-  - name_template: "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}"
-    image_templates:
-      - "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}-amd64"
-      - "ghcr.io/benjitrapp/raccoons-den:{{ .Version }}-arm64"
-  - name_template: "ghcr.io/benjitrapp/raccoons-den:latest"
-    image_templates:
-      - "ghcr.io/benjitrapp/raccoons-den:latest-amd64"
-      - "ghcr.io/benjitrapp/raccoons-den:latest-arm64"
+    images:
+      - "ghcr.io/benjitrapp/raccoons-den"
+    tags:
+      - "{{ .Version }}"
+      - "latest"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: "{{ .ProjectName }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.source: "https://github.com/BenjiTrapp/raccoons-den"
+      org.opencontainers.image.licenses: "GPL-3.0-or-later"
 
 checksum:
   name_template: "checksums.txt"
