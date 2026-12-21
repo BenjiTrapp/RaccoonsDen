@@ -53,7 +53,7 @@ green pipeline.
 | Script | Purpose |
 |--------|---------|
 | `build-all.sh` / `build-all.ps1` | Build all three binaries (rascal, controller, kitgen) for the host. |
-| `garble-build.sh` | One-line garble wrapper (`exec garble -literals -tiny -seed=random "$@"`). Used as goreleaser's `gobinary`. |
+| `garble-build.sh` | One-line garble wrapper (`exec garble -tiny -seed=random "$@"`). Used as goreleaser's `gobinary`. `-literals` is intentionally absent — on the full tree it outlives the release job's 30-minute timeout. |
 | `build-rascal-cgo.sh` | Cross-build cgo-enabled rascals (linux amd64/arm64) so the ELF BOF loader is compiled in (`bof.LoaderActive`). |
 | `build-busybof.sh` | Clone the upstream BusyBOF repo and cross-compile all 64 tools for x64 + arm64 into the embed dirs. |
 

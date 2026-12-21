@@ -10,11 +10,25 @@ builds:
   # It is generated at runtime by kitgen with the operator's public key.
 
   - id: controller
-    gobinary: scripts/build/garble-build.sh
+    tool: scripts/build/garble-build.sh
     main: ./controller
     binary: controller
     env:
       - CGO_ENABLED=0
+      # THE CONTROLLER CANNOT BE GARBLED WITHOUT THIS, and it is a build
+      # failure, not a quality setting. go-sqlite3/internal/sqlite3_wrap reaches
+      # into go-sqlite3/vfs with //go:linkname and without importing it; garble
+      # resolves the target relative to the package being compiled, leaves the
+      # reference unobfuscated, obfuscates vfs anyway, and the link dies:
+      #
+      #   relocation target github.com/ncruces/go-sqlite3/vfs.vfsFetch not defined
+      #   garble/tool/link: too many errors
+      #
+      # Reproduced outside CI: no GOGARBLE -> no binary at all; with GOGARBLE a
+      # 55 MB stripped ELF in 14.5 s. ci.yml's `garble` job has carried this env
+      # var since it was written — the release was the only build path missing
+      # it, which is why no controller asset has ever been attached.
+      - GOGARBLE=internal/sync-mesh
     goos:
       - linux
       - windows
@@ -29,7 +43,7 @@ builds:
       - -s -w
 
   - id: demo
-    gobinary: scripts/build/garble-build.sh
+    tool: scripts/build/garble-build.sh
     main: ./cmd/demo
     binary: demo
     env:
@@ -52,12 +66,12 @@ builds:
   # The release workflow attaches kitgen binaries to the GitHub release separately.
 
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
     name_template: >-
       {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
 
 # OS packages (.deb / .rpm) for the controller. Pure-Go via nfpm — no docker
 # needed. GoReleaser only feeds it the linux builds; darwin/windows are skipped

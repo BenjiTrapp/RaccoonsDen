@@ -38,7 +38,9 @@ make GARBLE=1 …
 GARBLE=1 ./build.sh
 ```
 
-This swaps `go build` for `garble -literals -tiny -seed=random build`. `scripts/build/garble-build.sh` is a one-line wrapper (`exec garble -literals -tiny -seed=random "$@"`); `.gitattributes` forces LF and the execute bit on it.
+This swaps `go build` for `garble -tiny -seed=random build`; `GARBLE_LITERALS=1` adds the much slower `-literals` pass on top. `scripts/build/garble-build.sh` is the one-line wrapper goreleaser uses as its `gobinary` (`exec garble -tiny -seed=random "$@"`); `.gitattributes` forces LF and the execute bit on it.
+
+`-literals` is deliberately **not** in the release path: on the full tree it never finished inside the release job's 30-minute budget (29m17s and still building when run 50846273054 was killed), which is why release v1.2.06 shipped with no binaries attached. The controller additionally needs `GOGARBLE=internal/sync-mesh` — without it garble cannot resolve go-sqlite3's cross-package `//go:linkname` and the link fails outright.
 
 ## Signing trust anchor (fail-closed)
 

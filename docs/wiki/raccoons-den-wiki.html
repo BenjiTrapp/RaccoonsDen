@@ -551,7 +551,7 @@ make help</code></pre>
 <h2 id="obfuscated-builds-garble">Obfuscated builds (garble)</h2>
 <pre><code>make GARBLE=1 …
 GARBLE=1 ./build.sh</code></pre>
-<p>Swaps <code>go build</code> for <code>garble -literals -tiny -seed=random build</code>. <code>scripts/build/garble-build.sh</code> is the one-line wrapper (<code>exec garble -literals -tiny -seed=random "$@"</code>); <code>.gitattributes</code> forces LF + the execute bit on it.</p>
+<p>Swaps <code>go build</code> for <code>garble -tiny -seed=random build</code> (<code>GARBLE_LITERALS=1</code> adds the much slower <code>-literals</code> pass). <code>scripts/build/garble-build.sh</code> is the one-line wrapper goreleaser uses as its <code>gobinary</code> (<code>exec garble -tiny -seed=random "$@"</code>); <code>.gitattributes</code> forces LF + the execute bit on it. <code>-literals</code> is deliberately absent from the release path: on the full tree it outlives the release job's 30-minute budget. The controller also needs <code>GOGARBLE=internal/sync-mesh</code>, without which garble cannot resolve go-sqlite3's cross-package <code>//go:linkname</code> and the link fails.</p>
 <h2 id="signing-trust-anchor-fail-closed">Signing trust anchor (fail-closed)</h2>
 <p>The operator public key is baked at build time via <code>-X internal/sync-mesh/pkg/signing.publicKeyB64=$RD_OPERATOR_PUBKEY</code>. <strong>No default key ships in source</strong> (<code>publicKeyB64 = ""</code>), so a binary built without <code>RD_OPERATOR_PUBKEY</code> runs <strong>fail-closed</strong>: it rejects every command, and <code>build.sh</code> warns loudly.</p>
 <blockquote>
