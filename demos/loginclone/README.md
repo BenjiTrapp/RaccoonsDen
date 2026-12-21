@@ -40,9 +40,17 @@ Evilginx** pipeline:
 |----------|---------|---------|
 | `DOCKER` | `docker` | Docker binary path |
 | `PORT` | `8802` | Console UI port on the host |
-| `DOMAIN` | `microsoft.com` | Target domain for the E2E test |
+| `DOMAIN` | `microsoft.com` | Target domain for the E2E test — **leaves the lab**, see below |
 | `EVILGINX_IMAGE` | `isaudits/evilginx` | Evilginx Docker image |
 | `MESH_PSK` | `loginclone-demo-psk-32bytes-ok` | PSK shared by the operator rascal + controller |
+
+> ⚠ **This demo is not self-contained.** The containers are, but `test` points
+> headless Chrome at the real `DOMAIN` and runs tenant discovery against it. With
+> the default that is `microsoft.com`: a third party's login page is fetched over
+> the public internet and the request carries your IP into their logs. It is
+> read-only reconnaissance, not an attack, and nothing is sent to the target — but
+> it is not a lab-only action. Set `DOMAIN` to infrastructure you are authorized
+> to probe.
 
 ## What the E2E test verifies
 
