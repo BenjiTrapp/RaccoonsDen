@@ -62,6 +62,10 @@ __pycache__/
 # Binaries
 /bin
 /bindgen
+# goreleaser's output directory. `goreleaser build`/`release --snapshot` drops
+# ~500 MB here (10 garbled binaries + archives + deb/rpm), and it was NOT
+# ignored: a local release dry-run showed up as `?? dist/` ready to be staged.
+/dist
 # Binaries that `go build ./cmd/<x>/` drops in the REPO ROOT. One of these (a
 # 9.4 MB cdpeval) made it into a commit before this list existed: /bin is
 # ignored, so building into bin/ is safe and building here was not, and nothing
